@@ -24,7 +24,7 @@ export const GET = withErrorHandling(async () => {
     },
     select: { id: true, ruleCode: true, severity: true, audience: true, status: true, title: true, href: true, firstSeenAt: true, signalClearedAt: true, resolvedWhileFiring: true, currentValue: true },
   });
-  const card = buildCard(rows, variant, rulesOff());
+  const card = buildCard(rows, variant, rulesOff(), user); // user: each "Fix" link only to a page this login can open
   // The coordinator's card never carries a dollar figure (each line is checked too - lib/findings/card.ts onCard).
   if (variant === "COORDINATOR" && !cardIsMoneyFree(card)) return NextResponse.json({ ...card, top: [], more: [], counts: { urgent: 0, toDo: 0, dataGaps: 0 } });
   return NextResponse.json(card);

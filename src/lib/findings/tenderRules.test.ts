@@ -1,0 +1,404 @@
+// Tender register checks (Ilies, 28 Nov 2026: "approve tender checks"; lib/findings/tenderRules.ts): every rule and
+// its edges, no money anywhere, the engine's opening / closing / leaving alone when Estimating is down, never a push,
+// the card and who sees it, the kill switch. `npm test`.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  TENDER_HREF, TENDER_RULES, normQuoteNo, tenderBoardPeriod, tenderNotChecked, tenderSignals, toTenderInputs, workingDaysUntil,
+  type TenderBoardInput, type TenderInput,
+} from "./tenderRules";
+import { buildSignals, notChecked, type Signal } from "./signals";
+import { TENDER_KINDS, rulesOff, verifyAfterDays } from "./config";
+import { alertsDue, latestByKey, planRun, type FindingState, type Op } from "./engine";
+import { buildCard, cardHref, cardVariant, onCard, type CardFinding } from "./card";
+import { kpiOfRule } from "./view";
+import { assertNoMoney } from "../moneyGuard";
+import { BOARD_MAX_TENDERS, toBoardDto } from "../tenders/rules";
+
+const FRI = "2026-11-27"; // a Friday (Sydney)
+const t = (x: Partial<TenderInput> & { id: string }): TenderInput => ({
+  quoteNo: `26_${x.id}`, name: `Job ${x.id}`, status: "received", receivedDate: "2026-11-20", dueDate: null, assignee: null, daysOpen: null, ...x,
+});
+const board = (tenders: TenderInput[], over: Partial<TenderBoardInput> = {}): TenderBoardInput => ({
+  tenders, people: [{ key: "yoel", name: "Yoel" }, { key: "nick", name: "Nick" }], routingConfigured: true, cutOff: false, ...over,
+});
+// buildSignals with everything else empty.
+const EMPTY = {
+  today: FRI, rules: { watchAt: 0.8, actAt: 1, recentDays: 30, noContractMinSpend: 1000, hireUninvoicedDays: 10 },
+  projects: [], idleHire: [], overdueHire: [], dates: [], starts: [], supervisorGaps: [], crewShortDays: [], crewAvailable: 0, daysNotClosed: [],
+  plant: { fleetPct: null, confidence: "HIGH" as const, allocatedDays: 0, machines: 0, workingDays: 0, from: FRI, to: FRI },
+};
+const cf = (x: Partial<CardFinding>): CardFinding => ({
+  id: x.ruleCode ?? "f", ruleCode: "TENDER_OVERDUE", severity: "HIGH", audience: "COMMERCIAL", status: "OPEN", title: "Tender 26_1 Job was due 2026-11-20 and is still received",
+  href: TENDER_HREF, firstSeenAt: new Date("2026-11-27T00:00:00Z"), signalClearedAt: null, resolvedWhileFiring: false, currentValue: "{}", ...x,
+});
+const kinds = (s: Signal[], kind: string) => s.filter((x) => x.kind === kind);
+
+// ---------- the helpers ----------
+
+test("working days: Mon-Fri after today up to the due day", () => {
+  assert.equal(workingDaysUntil(FRI, FRI), 0, "due today");
+  assert.equal(workingDaysUntil(FRI, "2026-11-28"), 0, "due Saturday - no working day in between");
+  assert.equal(workingDaysUntil(FRI, "2026-11-29"), 0, "due Sunday");
+  assert.equal(workingDaysUntil(FRI, "2026-11-30"), 1, "due Monday over the weekend");
+  assert.equal(workingDaysUntil(FRI, "2026-12-01"), 2);
+  assert.equal(workingDaysUntil(FRI, "2026-12-02"), 3);
+  assert.equal(workingDaysUntil(FRI, "2026-12-03"), 4);
+  assert.equal(workingDaysUntil(FRI, "2026-11-26"), -1, "a day gone");
+  assert.equal(workingDaysUntil("2026-11-28", "2026-11-30"), 1, "from a Saturday, Monday is the next working day");
+});
+
+test("the period asked of Estimating: from 1 January last year, to a year ahead", () => {
+  assert.deepEqual(tenderBoardPeriod("2026-11-28"), { from: "2025-01-01", to: "2027-11-29" });
+  assert.deepEqual(tenderBoardPeriod("2027-01-02"), { from: "2026-01-01", to: "2028-01-03" });
+});
+
+test("quote numbers compare trimmed, any case, no inner spaces; blank is no number", () => {
+  assert.equal(normQuoteNo("  26_408-a "), "26_408-A");
+  assert.equal(normQuoteNo("26 _408"), "26_408");
+  assert.equal(normQuoteNo(null), "");
+  assert.equal(normQuoteNo("   "), "");
+});
+
+// ---------- T1 ----------
+
+test("T1 TENDER_OVERDUE: due day passed and still received / assigned / estimating (any case) - HIGH", () => {
+  const s = tenderSignals(board([
+    t({ id: "a", dueDate: "2026-11-26" }), // yesterday, received
+    t({ id: "b", dueDate: "2026-11-20", status: " Estimating ", assignee: "yoel" }),
+    t({ id: "c", dueDate: "2026-11-26", status: "ASSIGNED" }),
+    t({ id: "d", dueDate: FRI }), // due today - not overdue yet
+    ...["submitted", "won", "lost", "declined", "withdrawn", "notQuoted", "something-new"].map((status, i) => t({ id: `x${i}`, dueDate: "2026-11-01", status })),
+  ]), FRI);
+  const o = kinds(s, "TENDER_OVERDUE");
+  assert.deepEqual(o.map((x) => x.subject.id).sort(), ["a", "b", "c"]);
+  const b = o.find((x) => x.subject.id === "b")!;
+  assert.equal(b.severity, "HIGH");
+  assert.equal(b.audience, "COMMERCIAL");
+  assert.equal(b.dedupeKey, "TENDER_OVERDUE:TENDER:b", "no date in the key: a new due date in the future clears it");
+  assert.equal(b.href, TENDER_HREF);
+  assert.equal(b.projectId, null);
+  assert.match(b.title, /^Tender 26_b Job b was due 2026-11-20 and is still being estimated \(Yoel\)$/);
+  assert.match(o.find((x) => x.subject.id === "a")!.title, /nobody assigned/);
+  assert.deepEqual(b.values, { quoteNo: "26_B", dueDate: "2026-11-20", status: "estimating", assignee: "Yoel" });
+  // An overdue tender is only T1 - never also "due soon".
+  assert.equal(s.filter((x) => x.subject.id === "a").length, 1);
+});
+
+test("T1 agrees with the feed's own `overdue` for Estimating's statuses (received / estimating, dueDate < as_at)", () => {
+  const feedOverdue = (x: TenderInput, asAt: string) => (x.status === "received" || x.status === "estimating") && !!x.dueDate && x.dueDate < asAt;
+  const list = ["received", "estimating", "submitted", "won", "lost", "withdrawn", "declined"].flatMap((status) =>
+    ["2026-11-26", FRI, "2026-11-30", null].map((dueDate, i) => t({ id: `${status}${i}`, status, dueDate })));
+  const mine = new Set(kinds(tenderSignals(board(list), FRI), "TENDER_OVERDUE").map((x) => x.subject.id));
+  for (const x of list) assert.equal(mine.has(x.id), feedOverdue(x, FRI), x.id);
+});
+
+// ---------- T2 ----------
+
+test("T2 TENDER_DUE_SOON_UNASSIGNED: due within 3 working days, nobody assigned, not submitted - MEDIUM, dated", () => {
+  const s = tenderSignals(board([
+    t({ id: "today", dueDate: FRI }),
+    t({ id: "sun", dueDate: "2026-11-29" }), // over the weekend: 0 working days left
+    t({ id: "wed", dueDate: "2026-12-02", status: "estimating" }), // 3 working days
+    t({ id: "thu", dueDate: "2026-12-03" }), // 4 - not yet
+    t({ id: "mine", dueDate: "2026-11-30", assignee: "nick" }), // assigned - not this rule
+    t({ id: "sent", dueDate: "2026-11-30", status: "submitted" }),
+    t({ id: "nodue" }),
+  ]), FRI);
+  const u = kinds(s, "TENDER_DUE_SOON_UNASSIGNED");
+  assert.deepEqual(u.map((x) => x.subject.id).sort(), ["sun", "today", "wed"]);
+  const wed = u.find((x) => x.subject.id === "wed")!;
+  assert.equal(wed.severity, "MEDIUM");
+  assert.equal(wed.dedupeKey, "TENDER_DUE_SOON_UNASSIGNED:TENDER:wed:2026-12-02", "the due day ends the key (a passed day closes as LAPSED)");
+  assert.match(wed.title, /due 2026-12-02 \(in 3 working days\) and nobody is assigned/);
+  assert.match(u.find((x) => x.subject.id === "today")!.title, /\(today\)/);
+  assert.match(u.find((x) => x.subject.id === "sun")!.title, /\(before the next working day\)/);
+  assert.equal(TENDER_RULES.dueSoonUnassignedWorkingDays, 3);
+});
+
+test("T2 / T3 aren't run when Estimating's tender routing isn't set up (nobody can be assigned)", () => {
+  const b = board([t({ id: "a", dueDate: FRI }), t({ id: "b", dueDate: "2026-11-26" })], { routingConfigured: false });
+  const s = tenderSignals(b, FRI);
+  assert.equal(kinds(s, "TENDER_DUE_SOON_UNASSIGNED").length, 0);
+  assert.equal(kinds(s, "TENDER_OVERDUE").length, 1, "the others still run");
+  assert.deepEqual(tenderNotChecked(b), ["TENDER_DUE_SOON_UNASSIGNED", "TENDER_DUE_SOON_NOT_STARTED"]);
+});
+
+// ---------- T3 ----------
+
+test("T3 TENDER_DUE_SOON_NOT_STARTED: assigned, due within 2 working days, still received / assigned - MEDIUM", () => {
+  const s = tenderSignals(board([
+    t({ id: "mon", dueDate: "2026-11-30", assignee: "yoel" }), // due Monday over the weekend: 1 working day
+    t({ id: "tue", dueDate: "2026-12-01", assignee: "nick", status: "Assigned" }), // 2
+    t({ id: "wed", dueDate: "2026-12-02", assignee: "yoel" }), // 3 - not yet
+    t({ id: "est", dueDate: "2026-11-30", assignee: "yoel", status: "estimating" }), // started
+    t({ id: "none", dueDate: "2026-11-30" }), // unassigned: T2 instead
+    t({ id: "gone", dueDate: "2026-11-30", assignee: "someone-left" }), // a key that's not in routing shows the key
+  ]), FRI);
+  const n = kinds(s, "TENDER_DUE_SOON_NOT_STARTED");
+  assert.deepEqual(n.map((x) => x.subject.id).sort(), ["gone", "mon", "tue"]);
+  const mon = n.find((x) => x.subject.id === "mon")!;
+  assert.match(mon.title, /due 2026-11-30 \(in 1 working day\) and Yoel hasn't started estimating it/);
+  assert.equal(mon.dedupeKey, "TENDER_DUE_SOON_NOT_STARTED:TENDER:mon:2026-11-30");
+  assert.equal(mon.severity, "MEDIUM");
+  assert.match(n.find((x) => x.subject.id === "gone")!.title, /someone-left hasn't started/);
+  assert.equal(kinds(s, "TENDER_DUE_SOON_UNASSIGNED").map((x) => x.subject.id).join(), "none");
+});
+
+// ---------- T4 ----------
+
+test("T4 TENDER_DUPLICATE_NUMBER: one finding per shared number; withdrawn and blank numbers left out", () => {
+  const s = tenderSignals(board([
+    t({ id: "a", quoteNo: "26_100", name: "Mosman strip-out", status: "won" }),
+    t({ id: "b", quoteNo: " 26_100 ", name: "Mosman demo", status: "submitted" }),
+    t({ id: "c", quoteNo: "26_200-a", name: "Split A" }),
+    t({ id: "d", quoteNo: "26_200-A", name: "Split A again", status: "declined" }),
+    t({ id: "e", quoteNo: "26_300", name: "Live" }),
+    t({ id: "f", quoteNo: "26_300", name: "Withdrawn copy", status: "Withdrawn" }), // withdrawn - not a clash
+    t({ id: "g", quoteNo: null, name: "No number 1" }),
+    t({ id: "h", quoteNo: "  ", name: "No number 2" }),
+    t({ id: "i", quoteNo: "26_400", name: "W1", status: "withdrawn" }), t({ id: "j", quoteNo: "26_400", name: "W2", status: "withdrawn" }),
+  ]), FRI);
+  const d = kinds(s, "TENDER_DUPLICATE_NUMBER");
+  assert.deepEqual(d.map((x) => x.subject.id).sort(), ["26_100", "26_200-A"]);
+  const one = d.find((x) => x.subject.id === "26_100")!;
+  assert.equal(one.dedupeKey, "TENDER_DUPLICATE_NUMBER:TENDER:26_100");
+  assert.equal(one.severity, "MEDIUM");
+  assert.equal(one.subject.name, "26_100");
+  assert.equal(one.title, "Quote number 26_100 is used by 2 tenders: Mosman strip-out; Mosman demo");
+  assert.deepEqual(one.evidence.map((e) => e.recordId).sort(), ["a", "b"]);
+  assert.deepEqual(one.values, { quoteNo: "26_100", tenders: 2 });
+});
+
+test("T4: many tenders on one number list five names and a count", () => {
+  const s = tenderSignals(board(Array.from({ length: 7 }, (_, i) => t({ id: `n${i}`, quoteNo: "26_500", name: `Name ${i}`, status: "lost" }))), FRI);
+  const d = kinds(s, "TENDER_DUPLICATE_NUMBER");
+  assert.equal(d.length, 1);
+  assert.match(d[0].title, /used by 7 tenders: Name 0; Name 1; Name 2; Name 3; Name 4; and 2 more$/);
+});
+
+// ---------- T5 ----------
+
+test("T5 TENDER_NO_DUE_DATE: not submitted, open more than 7 days, no due date - INFO (a data gap)", () => {
+  const s = tenderSignals(board([
+    t({ id: "old", receivedDate: "2026-11-19" }), // 8 days
+    t({ id: "week", receivedDate: "2026-11-20" }), // 7 days - not yet
+    t({ id: "est", receivedDate: "2026-10-01", status: "estimating" }),
+    t({ id: "sent", receivedDate: "2026-10-01", status: "submitted" }), // submitted - not this rule
+    t({ id: "days", receivedDate: null, daysOpen: 12 }), // no received date: the feed's daysOpen
+    t({ id: "unknown", receivedDate: null, daysOpen: null }), // can't tell - left alone
+    t({ id: "dated", receivedDate: "2026-10-01", dueDate: "2026-12-20" }),
+  ]), FRI);
+  const g = kinds(s, "TENDER_NO_DUE_DATE");
+  assert.deepEqual(g.map((x) => x.subject.id).sort(), ["days", "est", "old"]);
+  const old = g.find((x) => x.subject.id === "old")!;
+  assert.equal(old.severity, "INFO");
+  assert.equal(old.provisional, true);
+  assert.equal(old.values.missing, "dueDate");
+  assert.equal(old.dedupeKey, "TENDER_NO_DUE_DATE:TENDER:old");
+  assert.equal(old.title, "Tender 26_old Job old has no due date (open 8 days)");
+  assert.equal(TENDER_RULES.noDueDateAfterDays, 7);
+});
+
+// ---------- no money ----------
+
+test("no money: the feed's values never reach the rules, and an amount typed into a name is taken out", () => {
+  // The DTO Estimating's feed becomes (with prices) -> the rules' inputs (without).
+  const dto = toBoardDto({
+    schema_version: "tenders-board.v1", routing: { configured: true, people: [{ key: "yoel", name: "Yoel" }] },
+    tenders: [
+      { id: "m1", quoteNo: "26_900", name: "Fitout $1.2M (budget $850k)", status: "received", dueDate: "2026-11-20", receivedDate: "2026-11-01", valueEstimate: 1200000, submittedValue: 990000 },
+      { id: "m2", quoteNo: "26_900", name: "Second $5,000 copy", status: "submitted", dueDate: "2026-11-30", valueEstimate: 5000, submittedValue: 5000 },
+      { id: "m3", quoteNo: "$26_901", name: "Unassigned $10", status: "received", dueDate: "2026-11-30", valueEstimate: 10 },
+      { id: "m4", quoteNo: "26_902", name: "No date $99", status: "received", receivedDate: "2026-10-01", valueEstimate: 99 },
+      { id: "m5", quoteNo: "26_903", name: "Not started $7", status: "received", dueDate: "2026-11-30", assignee: "yoel", valueEstimate: 7 },
+    ],
+  });
+  const inputs = toTenderInputs(dto);
+  assert.ok(!JSON.stringify(inputs).match(/valueEstimate|submittedValue|1200000|990000/), "no value field reaches the rules");
+  const s = tenderSignals(inputs, FRI);
+  assert.deepEqual([...new Set(s.map((x) => x.kind))].sort(), [...TENDER_KINDS].sort(), "every rule fired on the priced feed");
+  const MONEY_KEYS = /cost|rate|forecast|spent|invoic|contract|estimate|locked|stillToCome|value|price|amount/i;
+  for (const x of s) {
+    const text = JSON.stringify(x);
+    assert.ok(assertNoMoney(x.title) && assertNoMoney(JSON.stringify(x.values)) && assertNoMoney(text) && !text.includes("$"), `no $ in ${x.dedupeKey}: ${x.title}`);
+    assert.ok(!Object.keys(x.values).some((k) => MONEY_KEYS.test(k)), `no money-named value in ${x.dedupeKey}`);
+    assert.ok(!/1200000|990000|850|5,000|\b5000\b/.test(text), `no figure in ${x.dedupeKey}`);
+  }
+});
+
+// ---------- Estimating down / cut off ----------
+
+test("Estimating down (null), or a list cut off at the cap: no tender check runs, all five left as they are", () => {
+  assert.deepEqual(tenderSignals(null, FRI), []);
+  assert.deepEqual(tenderNotChecked(null), [...TENDER_KINDS]);
+  const full = board(Array.from({ length: 3 }, (_, i) => t({ id: `c${i}`, dueDate: "2026-11-01" })), { cutOff: true });
+  assert.deepEqual(tenderSignals(full, FRI), []);
+  assert.deepEqual(tenderNotChecked(full), [...TENDER_KINDS]);
+  assert.deepEqual(tenderNotChecked(board([])), [], "answered properly: all checked");
+  assert.deepEqual(tenderNotChecked(undefined), [], "not passed (an older caller): nothing to leave alone");
+  // The whole-run helpers carry it through.
+  assert.deepEqual(notChecked({ wonTenders: [], labourVsBudget: [], tenders: null }), [...TENDER_KINDS]);
+  assert.deepEqual(notChecked({ wonTenders: [], labourVsBudget: [] }), []);
+  // toTenderInputs marks a full list as cut off.
+  const many = toBoardDto({ schema_version: "tenders-board.v1", tenders: Array.from({ length: BOARD_MAX_TENDERS + 5 }, (_, i) => ({ id: `t${i}`, status: "won" })) });
+  assert.equal(toTenderInputs(many).cutOff, true);
+  assert.equal(toTenderInputs(toBoardDto({ schema_version: "tenders-board.v1", tenders: [{ id: "x", status: "won" }] })).cutOff, false);
+});
+
+// ---------- the engine: opening, closing, leaving alone, never pushing ----------
+
+type Row = FindingState & { openKey: string | null; createdAt: Date; events: string[]; notes: string[] };
+class Store {
+  rows: Row[] = [];
+  private n = 0;
+  run(signals: Signal[], day: string, notCheckedCodes: readonly string[] = [], hour = 9): Op[] {
+    const now = new Date(`${day}T${String(hour).padStart(2, "0")}:00:00+11:00`);
+    const ops = planRun(signals, latestByKey(this.rows), { now, today: day, sydneyDay: (d) => new Date(d.getTime() + 11 * 3_600_000).toISOString().slice(0, 10) }, notCheckedCodes);
+    for (const op of ops) {
+      if (op.type === "create") {
+        this.rows.push({
+          id: `f${++this.n}`, dedupeKey: String(op.data.dedupeKey), ruleCode: String(op.data.ruleCode), severity: op.data.severity as Row["severity"],
+          status: "OPEN", currentValue: String(op.data.currentValue), signalClearedAt: null, clearRuns: 0, resolvedWhileFiring: false, resolvedAt: null,
+          verifiedAt: null, dismissKind: null, suppressUntil: null, seenCount: 1, openKey: String(op.data.openKey), createdAt: now, audience: String(op.data.audience),
+          events: op.events.map((e) => e.action), notes: op.events.map((e) => e.note ?? ""),
+        });
+      } else {
+        const r = this.rows.find((x) => x.id === op.id)!;
+        Object.assign(r, op.data);
+        r.events.push(...op.events.map((e) => e.action));
+        r.notes.push(...op.events.map((e) => e.note ?? ""));
+      }
+    }
+    return ops;
+  }
+  one(key: string) { return this.rows.find((r) => r.dedupeKey === key)!; }
+}
+
+const problems = () => board([
+  t({ id: "late", dueDate: "2026-11-20" }), // T1
+  t({ id: "soon", dueDate: "2026-11-30" }), // T2
+  t({ id: "slow", dueDate: "2026-11-30", assignee: "yoel" }), // T3
+  t({ id: "d1", quoteNo: "26_777" }), t({ id: "d2", quoteNo: "26_777", status: "lost", dueDate: "2026-10-01" }), // T4
+  t({ id: "nodate", receivedDate: "2026-11-01" }), // T5
+]);
+const fixed = () => board([
+  t({ id: "late", dueDate: "2026-11-20", status: "submitted" }),
+  t({ id: "soon", dueDate: "2026-11-30", assignee: "nick", status: "estimating" }),
+  t({ id: "slow", dueDate: "2026-11-30", assignee: "yoel", status: "estimating" }),
+  t({ id: "d1", quoteNo: "26_777" }), t({ id: "d2", quoteNo: "26_778", status: "lost", dueDate: "2026-10-01" }),
+  t({ id: "nodate", receivedDate: "2026-11-01", dueDate: "2026-12-10" }),
+]);
+const K = {
+  T1: "TENDER_OVERDUE:TENDER:late", T2: "TENDER_DUE_SOON_UNASSIGNED:TENDER:soon:2026-11-30", T3: "TENDER_DUE_SOON_NOT_STARTED:TENDER:slow:2026-11-30",
+  T4: "TENDER_DUPLICATE_NUMBER:TENDER:26_777", T5: "TENDER_NO_DUE_DATE:TENDER:nodate",
+};
+
+test("engine: raised from the board, never a phone alert, left alone while Estimating is down, closed once fixed", () => {
+  const st = new Store();
+  const run = (b: TenderBoardInput | null, day: string, hour = 9) =>
+    st.run(buildSignals({ ...EMPTY, today: day, tenders: b }), day, notChecked({ wonTenders: [], labourVsBudget: [], tenders: b }), hour);
+
+  // Friday: all five open, none pushes (none is CRITICAL, and NEVER_PUSHED_KINDS even if one were).
+  const first = run(problems(), FRI);
+  assert.deepEqual(first.filter((o) => o.type === "create").map((o) => o.key).sort(), Object.values(K).sort());
+  assert.ok(first.every((o) => !o.alert), "no op asks for an alert");
+  assert.deepEqual(alertsDue(first.map((o) => ({ ...o, alert: true })), true), [], "a tender kind never pushes, even if one were CRITICAL");
+
+  // Estimating down for a run (and the problems fixed meanwhile - nobody can tell): nothing touched.
+  const before = JSON.stringify(st.rows);
+  const down = run(null, FRI, 12);
+  assert.equal(down.length, 0, "no op at all on a tender finding");
+  assert.equal(JSON.stringify(st.rows), before, "open findings left exactly as they were (not cleared, not closed)");
+
+  // Fixed in Estimating: the INFO data gap closes at once; the others are marked "signal cleared"...
+  run(fixed(), FRI, 15);
+  assert.equal(st.one(K.T5).status, "RESOLVED", "T5 (INFO) closes on the next run");
+  for (const k of [K.T1, K.T2, K.T3, K.T4]) {
+    assert.equal(st.one(k).status, "OPEN", k);
+    assert.ok(st.one(k).signalClearedAt, `${k} marked cleared`);
+    assert.ok(st.one(k).events.includes("SIGNAL_CLEARED"));
+  }
+  // ...and close themselves after one clear day (the default window).
+  assert.equal(verifyAfterDays("TENDER_OVERDUE"), 1);
+  run(fixed(), "2026-11-28");
+  for (const k of [K.T1, K.T2, K.T3, K.T4]) assert.equal(st.one(k).status, "RESOLVED", `${k} closed by the System`);
+  assert.equal(st.one(K.T5).status, "VERIFIED", "T5, closed a day earlier, is verified after its clear day");
+  assert.ok(st.one(K.T1).notes.some((n) => /rule no longer fires/.test(n)));
+});
+
+test("engine: a due-soon finding whose due day passes unfixed closes as LAPSED; the overdue one takes over", () => {
+  const st = new Store();
+  const b = board([t({ id: "soon", dueDate: "2026-11-30" })]);
+  st.run(buildSignals({ ...EMPTY, today: FRI, tenders: b }), FRI);
+  assert.equal(st.one("TENDER_DUE_SOON_UNASSIGNED:TENDER:soon:2026-11-30").status, "OPEN");
+  st.run(buildSignals({ ...EMPTY, today: "2026-12-01", tenders: b }), "2026-12-01");
+  const lapsed = st.one("TENDER_DUE_SOON_UNASSIGNED:TENDER:soon:2026-11-30");
+  assert.equal(lapsed.status, "RESOLVED");
+  assert.equal(lapsed.outcomeResult, "LAPSED");
+  assert.equal(st.one("TENDER_OVERDUE:TENDER:soon").status, "OPEN");
+});
+
+test("kill switch: LCI_RULES_OFF takes the tender codes like any other", () => {
+  const off = rulesOff("tender_overdue, TENDER_DUPLICATE_NUMBER");
+  assert.ok(off.has("TENDER_OVERDUE") && off.has("TENDER_DUPLICATE_NUMBER") && !off.has("TENDER_NO_DUE_DATE"));
+  const f = cf({ ruleCode: "TENDER_OVERDUE" });
+  assert.equal(onCard(f, "OPERATIONS", off), false, "off: kept off the card");
+  assert.equal(onCard(f, "OPERATIONS"), true);
+});
+
+// ---------- the card and the Directors screen ----------
+
+
+test("card: the owner / Admins / Managers see the tender checks; the coordinator, accounts, the yard, viewers and directors-only logins get no card line", () => {
+  const all = [
+    cf({ id: "1", ruleCode: "TENDER_OVERDUE", severity: "HIGH" }),
+    cf({ id: "2", ruleCode: "TENDER_DUE_SOON_UNASSIGNED", severity: "MEDIUM" }),
+    cf({ id: "3", ruleCode: "TENDER_DUE_SOON_NOT_STARTED", severity: "MEDIUM" }),
+    cf({ id: "4", ruleCode: "TENDER_DUPLICATE_NUMBER", severity: "MEDIUM" }),
+    cf({ id: "5", ruleCode: "TENDER_NO_DUE_DATE", severity: "INFO" }),
+  ];
+  const ops = buildCard(all, "OPERATIONS");
+  const shown = [...ops.top, ...ops.more].flatMap((e) => (e.kind === "ONE" ? [e.line] : e.items));
+  assert.deepEqual(shown.map((l) => l.rule).sort(), ["TENDER_DUE_SOON_NOT_STARTED", "TENDER_DUE_SOON_UNASSIGNED", "TENDER_DUPLICATE_NUMBER", "TENDER_OVERDUE"]);
+  assert.deepEqual(ops.dataGaps.map((l) => l.rule), ["TENDER_NO_DUE_DATE"], "the no-due-date gap under Data gaps");
+  assert.equal(shown.find((l) => l.rule === "TENDER_OVERDUE")!.label, "Tender past its due date");
+  const coord = buildCard(all, "COORDINATOR");
+  assert.equal(coord.top.length + coord.more.length + coord.dataGaps.length, 0, "never on the coordinator's card");
+  for (const role of ["COORDINATOR"]) assert.equal(cardVariant({ email: "c@t", role }), "COORDINATOR");
+  for (const role of ["ACCOUNTS", "YARD", "VIEWER", "DIRECTOR", "TIMESHEETS"]) assert.equal(cardVariant({ email: `${role}@t`, role }), null, `${role}: no card`);
+  for (const role of ["ADMIN", "MANAGER"]) assert.equal(cardVariant({ email: `${role}@t`, role }), "OPERATIONS");
+});
+
+test("card links: never a page the viewer can't open", () => {
+  const owner = { email: "iliesa@loboscontracting.com.au", role: "ADMIN" };
+  assert.equal(cardHref(TENDER_HREF, owner), "/directors/tenders", "the owner: Directors -> Tenders");
+  assert.equal(cardHref(TENDER_HREF, { email: "a@t", role: "ADMIN", directorAccess: true }), "/directors/tenders", "a ticked Admin too");
+  assert.equal(cardHref(TENDER_HREF, { email: "a@t", role: "MANAGER", directorAccess: true }), "/directors/tenders", "a ticked Manager too");
+  assert.equal(cardHref(TENDER_HREF, { email: "a@t", role: "ADMIN" }), "/estimating", "a plain Admin: Estimating's own register");
+  assert.equal(cardHref(TENDER_HREF, { email: "m@t", role: "MANAGER" }), null, "a Manager: plain text");
+  assert.equal(cardHref("/directors/pipeline", { email: "a@t", role: "ADMIN" }), null, "any other Directors page: plain text without access");
+  assert.equal(cardHref("/hire", { email: "m@t", role: "MANAGER" }), "/hire", "Operations links unchanged");
+  assert.equal(cardHref(TENDER_HREF), TENDER_HREF, "no viewer given: unchanged (older callers)");
+  const mgr = buildCard([cf({})], "OPERATIONS", new Set(), { email: "m@t", role: "MANAGER" });
+  assert.equal(mgr.top[0].kind === "ONE" && mgr.top[0].line.href, null, "the Manager's card line has no Fix link");
+});
+
+test("the Directors '?' opens Pipeline and tenders (C1); won-no-project unchanged", () => {
+  for (const k of TENDER_KINDS) assert.equal(kpiOfRule(k), "C1", k);
+  assert.equal(kpiOfRule("TENDER_WON_NO_PROJECT"), "DQ");
+});
+
+
+test("T4: a quote number with a $ or a ':' in it never puts either into the key, the subject or the words", () => {
+  const s = tenderSignals(board([t({ id: "a", quoteNo: "$5:1", name: "One" }), t({ id: "b", quoteNo: "$5:1", name: "Two" })]), FRI);
+  const d = kinds(s, "TENDER_DUPLICATE_NUMBER")[0];
+  assert.equal(d.dedupeKey, "TENDER_DUPLICATE_NUMBER:TENDER:%245%3A1");
+  assert.equal(d.subject.id, "%245%3A1");
+  assert.ok(!JSON.stringify(d).includes("$") && assertNoMoney(JSON.stringify(s)), JSON.stringify(d));
+});
+
+test("T1 words: a received tender reads 'not started'", () => {
+  const s = tenderSignals(board([t({ id: "a", dueDate: "2026-11-26", assignee: "nick" })]), FRI);
+  assert.equal(kinds(s, "TENDER_OVERDUE")[0].title, "Tender 26_a Job a was due 2026-11-26 and is still not started (Nick)");
+});

@@ -1,0 +1,188 @@
+// Tender register checks (Ilies, 28 Nov 2026: "approve tender checks"). LCI findings read from Lobos Estimating's
+// tenders-board.v1 (the same server-to-server feed as Directors -> Tenders: lib/tenders/board.ts loadBoard, the
+// x-lobos-board key) - no new connection, nothing written back to Estimating. Plain functions, no database, no server
+// imports; lib/findings/load.ts fetches the board and lib/findings/signals.ts buildSignals adds these.
+//   T1 TENDER_OVERDUE               HIGH    due date passed (Sydney day), still received / assigned / estimating
+//   T2 TENDER_DUE_SOON_UNASSIGNED   MEDIUM  due within 3 working days (Mon-Fri), nobody assigned, not submitted yet
+//   T3 TENDER_DUE_SOON_NOT_STARTED  MEDIUM  due within 2 working days, assigned, still received / assigned
+//   T4 TENDER_DUPLICATE_NUMBER      MEDIUM  two or more tenders (withdrawn ones left out) share a quote number
+//   T5 TENDER_NO_DUE_DATE           INFO    open (not submitted) for more than 7 days with no due date - a data gap
+// No money: the feed's valueEstimate / submittedValue never reach these rules (toTenderInputs keeps the fields the
+// rules need), and any amount typed into a tender's name is taken out of the words. Never a phone push
+// (NEVER_PUSHED_KINDS). Each closes itself once the tender is fixed in Estimating, the engine's normal way: T1-T4 after
+// one clear day (the default window - data, dates, readiness), T5 (INFO) on the next run; T2 / T3 are dated (the due
+// date ends the key), so a due day that passes first closes as LAPSED and T1 takes over.
+// Estimating down, the key not set, a feed in the wrong shape, or a list cut off at BOARD_MAX_TENDERS: no tender check
+// runs (tenderNotChecked) - open findings are left exactly as they are, never closed, and nothing new is raised.
+// TODO (a later step, waits on tenders-board.v1 adding `needsReview` and `submittedDate` - additive fields):
+//   T6 the review queue (tenders flagged needsReview), T7 submitted with no outcome (from submittedDate).
+import type { Signal } from "./signals";
+import type { TendersBoardV1 } from "../tenders/board";
+import { BOARD_MAX_TENDERS } from "../tenders/rules";
+import { TENDER_KINDS, type TenderKind } from "./config";
+import { addDays, daysBetween, isWeekend } from "../dates";
+import { nameWithoutAmounts } from "../dailyLog/money";
+
+export const TENDER_RULES = {
+  dueSoonUnassignedWorkingDays: 3,
+  dueSoonNotStartedWorkingDays: 2,
+  noDueDateAfterDays: 7,
+} as const;
+
+// Where a tender finding opens: the Directors Tenders tab (the card turns it into Estimating for an Admin without
+// director access, plain text for anyone else - lib/findings/card.ts cardHref).
+export const TENDER_HREF = "/directors/tenders";
+
+// The period asked for. Estimating's feed lists every OPEN tender (received / estimating / submitted) whatever the
+// period, plus the closed ones received inside it (its default is the last 90 days). Only the duplicate-number check
+// needs closed tenders; quote numbers carry their year (26_543), so from 1 January last year covers this year's and
+// last year's numbers, and "to" a year ahead keeps a future-dated received date in.
+export const tenderBoardPeriod = (today: string) => ({ from: `${Number(today.slice(0, 4)) - 1}-01-01`, to: addDays(today, 366) });
+
+// Just what the rules read - never a value.
+export type TenderInput = {
+  id: string; quoteNo: string | null; name: string; status: string;
+  receivedDate: string | null; dueDate: string | null; assignee: string | null; daysOpen: number | null;
+};
+export type TenderBoardInput = {
+  tenders: TenderInput[];
+  people: { key: string; name: string }[];
+  routingConfigured: boolean; // no routing in Estimating = nobody can be "assigned": T2 / T3 aren't run
+  cutOff: boolean; // the list hit BOARD_MAX_TENDERS - it may be incomplete: no tender check runs
+};
+
+export function toTenderInputs(board: Pick<TendersBoardV1, "tenders" | "routing">): TenderBoardInput {
+  return {
+    tenders: board.tenders.map((t) => ({
+      id: t.id, quoteNo: t.quoteNo, name: t.name, status: t.status, receivedDate: t.receivedDate, dueDate: t.dueDate,
+      assignee: t.assignee, daysOpen: t.daysOpen,
+    })),
+    people: board.routing.people.map((p) => ({ key: p.key, name: p.name })),
+    routingConfigured: board.routing.configured,
+    cutOff: board.tenders.length >= BOARD_MAX_TENDERS,
+  };
+}
+
+// ---------- plain rules ----------
+
+export const normStatus = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
+// Not submitted yet ("open" for these checks). Estimating's statuses are received / estimating / submitted / won /
+// lost / withdrawn / declined; "assigned" isn't one of them today (assigned = has an assignee) but is counted as not
+// started in case it's added. Anything unknown is left alone.
+const NOT_SUBMITTED = new Set(["received", "assigned", "estimating"]);
+const NOT_STARTED = new Set(["received", "assigned"]);
+export const isNotSubmitted = (status: string) => NOT_SUBMITTED.has(normStatus(status));
+
+// Working days (Mon-Fri) after today up to and including the due day: due today = 0, due Saturday from a Friday = 0,
+// due Monday from a Friday = 1. A day already gone = -1.
+export function workingDaysUntil(today: string, due: string): number {
+  if (due < today) return -1;
+  let n = 0;
+  for (let d = addDays(today, 1); d <= due; d = addDays(d, 1)) if (!isWeekend(d)) n++;
+  return n;
+}
+
+// The quote number as compared: trimmed, upper case, inner spaces taken out. Blank = no number.
+export const normQuoteNo = (q: string | null | undefined) => (q ?? "").trim().toUpperCase().replace(/\s+/g, "");
+
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+// Words from Estimating, tidied: control characters out, any amount out (nameWithoutAmounts also drops every "$").
+const clean = (s: string, max: number) => nameWithoutAmounts(s.replace(/[\p{Cc}\p{Cf}]/gu, " ")).slice(0, max).trim();
+const labelOf = (t: TenderInput) => {
+  const q = clean(t.quoteNo ?? "", 40);
+  const n = clean(t.name ?? "", 120);
+  return [q || "(no number)", n].filter(Boolean).join(" ");
+};
+const STATUS_WORD: Record<string, string> = { received: "not started", assigned: "not started", estimating: "being estimated" };
+const dueWords = (today: string, due: string, left: number) =>
+  due === today ? "today" : left === 0 ? "before the next working day" : `in ${left} working day${left === 1 ? "" : "s"}`;
+// The dedupe key's id part: a tender id is letters, digits, _ and - only; a quote number is encoded so it can't carry the
+// ":" separator or a "$".
+const safeId = (id: string) => id.replace(/%/g, "%25").replace(/:/g, "%3A").replace(/\$/g, "%24");
+const keyOf = (kind: TenderKind, id: string, day?: string) => [kind, "TENDER", safeId(id), ...(day ? [day] : [])].join(":");
+const tenderRef = (t: TenderInput) => ({ recordType: "Tender", recordId: t.id, label: labelOf(t) });
+const base = (t: TenderInput) => ({
+  subject: { type: "TENDER" as const, id: t.id, name: labelOf(t) }, projectId: null, audience: "COMMERCIAL" as const,
+  evidence: [tenderRef(t)], href: TENDER_HREF,
+});
+
+export function tenderSignals(board: TenderBoardInput | null | undefined, today: string): Signal[] {
+  if (!board || board.cutOff) return [];
+  const out: Signal[] = [];
+  const person = (key: string | null) => (key ? board.people.find((p) => p.key === key)?.name || key : null);
+  for (const t of board.tenders) {
+    const status = normStatus(t.status);
+    if (!NOT_SUBMITTED.has(status)) continue;
+    const due = t.dueDate && ISO.test(t.dueDate) ? t.dueDate : null;
+    const who = person(t.assignee);
+    const values = { quoteNo: clean(normQuoteNo(t.quoteNo), 40) || null, dueDate: due, status, assignee: who };
+    // T1: past its due day and still not submitted.
+    if (due && due < today) {
+      out.push({
+        ...base(t), kind: "TENDER_OVERDUE", dedupeKey: keyOf("TENDER_OVERDUE", t.id), severity: "HIGH",
+        title: `Tender ${labelOf(t)} was due ${due} and is still ${STATUS_WORD[status]}${who ? ` (${who})` : " - nobody assigned"}`,
+        provisional: false, confidence: "HIGH", values,
+      });
+      continue;
+    }
+    if (due) {
+      const left = workingDaysUntil(today, due);
+      // T2: due soon and nobody assigned (only when Estimating's routing is set up - otherwise nobody can be).
+      if (board.routingConfigured && !t.assignee && left <= TENDER_RULES.dueSoonUnassignedWorkingDays) {
+        out.push({
+          ...base(t), kind: "TENDER_DUE_SOON_UNASSIGNED", dedupeKey: keyOf("TENDER_DUE_SOON_UNASSIGNED", t.id, due), severity: "MEDIUM",
+          title: `Tender ${labelOf(t)} is due ${due} (${dueWords(today, due, left)}) and nobody is assigned`,
+          provisional: false, confidence: "HIGH", values: { ...values, workingDaysLeft: left },
+        });
+      }
+      // T3: due very soon, assigned, and estimating hasn't started.
+      if (board.routingConfigured && t.assignee && NOT_STARTED.has(status) && left <= TENDER_RULES.dueSoonNotStartedWorkingDays) {
+        out.push({
+          ...base(t), kind: "TENDER_DUE_SOON_NOT_STARTED", dedupeKey: keyOf("TENDER_DUE_SOON_NOT_STARTED", t.id, due), severity: "MEDIUM",
+          title: `Tender ${labelOf(t)} is due ${due} (${dueWords(today, due, left)}) and ${who} hasn't started estimating it`,
+          provisional: false, confidence: "HIGH", values: { ...values, workingDaysLeft: left },
+        });
+      }
+      continue;
+    }
+    // T5: open more than 7 days with no due date (a data gap).
+    const open = t.receivedDate && ISO.test(t.receivedDate) ? daysBetween(t.receivedDate, today) : t.daysOpen;
+    if (open != null && open > TENDER_RULES.noDueDateAfterDays) {
+      out.push({
+        ...base(t), kind: "TENDER_NO_DUE_DATE", dedupeKey: keyOf("TENDER_NO_DUE_DATE", t.id), severity: "INFO",
+        title: `Tender ${labelOf(t)} has no due date (open ${open} days)`,
+        provisional: true, confidence: null,
+        values: { quoteNo: values.quoteNo, receivedDate: t.receivedDate, status, assignee: who, missing: "dueDate" },
+      });
+    }
+  }
+  // T4: one finding per shared quote number (withdrawn tenders and tenders with no number left out).
+  const byNo = new Map<string, TenderInput[]>();
+  for (const t of board.tenders) {
+    const q = normQuoteNo(t.quoteNo);
+    if (!q || normStatus(t.status) === "withdrawn") continue;
+    byNo.set(q, [...(byNo.get(q) ?? []), t]);
+  }
+  for (const [q, list] of byNo) {
+    if (list.length < 2) continue;
+    const qNo = clean(q, 40) || q.replace(/\$/g, "");
+    const names = list.map((t) => clean(t.name ?? "", 80) || "(no name)");
+    const shown = names.slice(0, 5).join("; ") + (names.length > 5 ? `; and ${names.length - 5} more` : "");
+    out.push({
+      kind: "TENDER_DUPLICATE_NUMBER", subject: { type: "TENDER", id: safeId(q), name: qNo }, projectId: null, audience: "COMMERCIAL",
+      dedupeKey: keyOf("TENDER_DUPLICATE_NUMBER", q), severity: "MEDIUM",
+      title: `Quote number ${qNo} is used by ${list.length} tenders: ${shown}`,
+      provisional: false, confidence: "HIGH", evidence: list.map(tenderRef), href: TENDER_HREF,
+      values: { quoteNo: qNo, tenders: list.length },
+    });
+  }
+  return out;
+}
+
+// The tender checks not run this time: all five when the board didn't answer properly or the list was cut off; T2 / T3
+// when Estimating's routing isn't set up. Their findings are then left exactly as they are.
+export function tenderNotChecked(board: TenderBoardInput | null | undefined): TenderKind[] {
+  if (board === undefined) return []; // not passed (an older caller): nothing to leave alone
+  if (board === null || board.cutOff) return [...TENDER_KINDS];
+  return board.routingConfigured ? [] : ["TENDER_DUE_SOON_UNASSIGNED", "TENDER_DUE_SOON_NOT_STARTED"];
+}

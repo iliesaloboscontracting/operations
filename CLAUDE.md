@@ -756,6 +756,25 @@ business, without becoming unnecessarily complicated.
     a shift - a Supervisor or Lead alone too, LS-009) and DAY_NO_LEAD / NIGHT_NO_LEAD (a shift's crew of 2+ with no lead
     on it while the other shift has one) are their own MEDIUM dated rules on the card - never pushed. A query raised on
     a finding moves it to ACTIONED only from OPEN / ACKNOWLEDGED (LS-008).
+  - **Tender checks** (28 Nov 2026, Ilies: "approve tender checks"; `src/lib/findings/tenderRules.ts`): LCI findings
+    from Estimating's tenders-board.v1 - the same read-only call as Directors -> Tenders (`loadBoard`, BOARD_SECRET /
+    x-lobos-board), no new connection, nothing written to Estimating. Asked for 1 Jan last year -> a year ahead (the
+    feed lists every open tender whatever the period, plus closed ones received in it - default 90 days; only the
+    duplicate check needs closed ones). TENDER_OVERDUE (HIGH: due day passed, still received / assigned / estimating),
+    TENDER_DUE_SOON_UNASSIGNED (MEDIUM: due within 3 working days Mon-Fri, nobody assigned), TENDER_DUE_SOON_NOT_STARTED
+    (MEDIUM: within 2 working days, assigned, still received / assigned), TENDER_DUPLICATE_NUMBER (MEDIUM: one per
+    quote number shared by 2+ tenders, withdrawn and blank left out, names listed), TENDER_NO_DUE_DATE (INFO data gap:
+    not submitted, open > 7 days, no due date). Audience COMMERCIAL, on BOTH screens (`BOTH_SCREENS_KINDS`): the owner /
+    Admins / Managers' Needs attention card and the Directors overview (directors, the owner, director access) - never
+    the coordinator, accounts, the yard or viewers. They link to Directors -> Tenders; on the card a plain Admin gets
+    /estimating and a Manager no link (`cardHref`). No money: the feed's values never reach the rules
+    (`toTenderInputs`), amounts in names are taken out. Never pushed (`NEVER_PUSHED_KINDS`). They close the normal way
+    once fixed in Estimating (one clear day; the INFO one on the next run; the due-soon ones are dated by the due day,
+    so an unfixed one LAPSES and TENDER_OVERDUE takes over). Estimating down / the key unset / the wrong shape / a list
+    cut off at 2000 -> all five not checked, open ones left as they are; no tender routing in Estimating -> the two
+    due-soon ones not checked. `LCI_RULES_OFF` takes the codes (all five off = Estimating isn't asked). Not yet: T6
+    review queue and T7 submitted with no outcome - they wait on tenders-board.v1 adding `needsReview` and
+    `submittedDate` (additive). Release check `114-tender-checks`.
 - **Variation / day dockets** (25 Nov 2026, Ilies: "yes build it, deploy once it passes"; `src/lib/variations/`):
   his paper "Variation / Day Docket" on the phone. A SUPERVISOR link, or a HANDOVER link on its own job ("Variation
   docket" tile -> `/site/<link>/variation`, `/api/site/<link>/variation`, rides the photos tunnel); never DRIVER /

@@ -28,7 +28,7 @@ import type { Signal } from "./signals";
 import type { Priority } from "../insights/kpis";
 import { addDays, daysBetween } from "../dates";
 import { assertNoMoney } from "../moneyGuard";
-import { CLEANUP_RULES, FINDINGS_CONFIG, LCI_CLEANUP, MAX_OPS_PUSHES_PER_RUN, MODULE_ALERTED_KINDS, NOT_A_FIX_OUTCOMES, RETIRED_RULES, screenFor, verifyAfterDays } from "./config";
+import { CLEANUP_RULES, FINDINGS_CONFIG, LCI_CLEANUP, MAX_OPS_PUSHES_PER_RUN, MODULE_ALERTED_KINDS, NEVER_PUSHED_KINDS, NOT_A_FIX_OUTCOMES, RETIRED_RULES, screenFor, verifyAfterDays } from "./config";
 
 export type FindingStatus = "OPEN" | "ACKNOWLEDGED" | "ACTIONED" | "RESOLVED" | "DISMISSED" | "VERIFIED";
 const OPENISH: FindingStatus[] = ["OPEN", "ACKNOWLEDGED", "ACTIONED"];
@@ -332,11 +332,13 @@ export function cleanupCounts(ops: Op[], ruleOf: Map<string, string>, openBefore
 // Which new / escalated / reopened CRITICAL findings push: Directors-screen
 // kinds as before; Operations-screen kinds too since LCI Stage 1 (Decision 5:
 // CRITICAL only, to the owner only), except a kind whose own module already
-// alerts, and not while LCI_PUSH=off (pushOn false).
+// alerts, and not while LCI_PUSH=off (pushOn false). A kind that never pushes
+// (NEVER_PUSHED_KINDS - the tender checks) never does, whatever its severity.
 export function alertsDue(ops: Op[], pushOn: boolean): Op[] {
   return ops.filter((o) => {
     if (!o.alert) return false;
     const ruleCode = String(o.data.ruleCode ?? o.key.split(":")[0]);
+    if (NEVER_PUSHED_KINDS.has(ruleCode)) return false;
     if (screenFor({ ruleCode, audience: String(o.data.audience ?? "") }) === "DIRECTORS") return true;
     return pushOn && !MODULE_ALERTED_KINDS.has(ruleCode);
   });

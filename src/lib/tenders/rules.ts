@@ -87,6 +87,8 @@ const int0 = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math
 const strs = (v: unknown, max = 20) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, max).map((x) => x.slice(0, 200)) : []);
 const isoDay = (v: unknown) => (isIsoDate(v) ? v : null);
 const KEY = /^[a-z0-9_-]{1,40}$/;
+// At most this many tenders are taken from one feed (the tender checks treat a full list as "cut off").
+export const BOARD_MAX_TENDERS = 2000;
 
 export function toBoardDto(raw: unknown): TendersBoardV1 {
   const b = obj(raw);
@@ -106,7 +108,7 @@ export function toBoardDto(raw: unknown): TendersBoardV1 {
   const people = (Array.isArray(routing.people) ? routing.people : []).slice(0, 20).map(obj)
     .filter((p) => typeof p.key === "string" && KEY.test(p.key))
     .map((p) => ({ key: p.key as string, name: str(p.name, 60) ?? (p.key as string), scope: str(p.scope, 200) ?? "" }));
-  const tenders = (Array.isArray(b.tenders) ? b.tenders : []).slice(0, 2000).map(obj).filter((t) => tenderId(t.id)).map((t) => {
+  const tenders = (Array.isArray(b.tenders) ? b.tenders : []).slice(0, BOARD_MAX_TENDERS).map(obj).filter((t) => tenderId(t.id)).map((t) => {
     const qf = obj(t.quoteFile);
     return {
       id: t.id as string, version: int0(t.version), quoteNo: str(t.quoteNo, 40), name: str(t.name, 200) ?? "",

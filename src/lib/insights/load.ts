@@ -16,7 +16,7 @@ import { NOT_YET_AVAILABLE, THRESHOLDS } from "./dictionary";
 import { toFindingDTO, sortFindings } from "../findings/view";
 import { lessonHints } from "../lessons/store";
 import { companyHealth } from "./health";
-import { screenFor } from "../findings/config";
+import { onDirectorsScreen } from "../findings/config";
 import { pipelineTile } from "./pipeline";
 import { OFFICE_KINDS } from "../requestTypes";
 import { loadPipelineState } from "./pipelineFeed";
@@ -190,7 +190,8 @@ export async function loadDirectorOverview() {
   ]);
   const claims = claimsOverview(xeroClaims, projects, today, now);
   // Task J: the directors' box shows director-level findings only; the rest are on Operations -> Attention.
-  const directorFindings = openFindings.filter((f) => screenFor(f) === "DIRECTORS");
+  // The tender checks (28 Nov 2026) are on both screens - here and on the Operations card.
+  const directorFindings = openFindings.filter(onDirectorsScreen);
   // Lessons (phase 5a): "last time on this ..." - added only to findings that have one.
   const hints = await lessonHints(directorFindings);
   const findings = sortFindings(directorFindings.map((f) => { const d = toFindingDTO(f); const h = hints.get(f.id); return h ? { ...d, lesson: h } : d; }));
@@ -264,7 +265,7 @@ export async function loadDirectorOverview() {
       open: findings.length,
       bySeverity: findings.reduce<Record<string, number>>((m, f) => { m[f.severity] = (m[f.severity] ?? 0) + 1; return m; }, {}),
       signalCleared: findings.filter((f) => f.signalClearedAt).length,
-      closedThisWeek: closedThisWeek.filter((f) => screenFor(f) === "DIRECTORS").length,
+      closedThisWeek: closedThisWeek.filter(onDirectorsScreen).length,
     },
   };
 }

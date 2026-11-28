@@ -16,6 +16,11 @@ const KPI_OF: { prefix: string; kpi: string }[] = [
   { prefix: "CREW_SHORT", kpi: "P3" },
   { prefix: "DAYS_NOT_CLOSED", kpi: "O5" },
   { prefix: "DATA_PLANT_NOT_BOOKED", kpi: "PL1" },
+  // The tender checks (28 Nov 2026): the pipeline and tenders entry
+  { prefix: "TENDER_OVERDUE", kpi: "C1" },
+  { prefix: "TENDER_DUE_SOON_", kpi: "C1" },
+  { prefix: "TENDER_DUPLICATE_NUMBER", kpi: "C1" },
+  { prefix: "TENDER_NO_DUE_DATE", kpi: "C1" },
 ];
 export const kpiOfRule = (rule: string) => KPI_OF.find((k) => rule.startsWith(k.prefix))?.kpi ?? "DQ";
 
@@ -31,6 +36,7 @@ export const RULE_LABEL: Record<string, string> = {
   TIP_DOCKET_UNINVOICED: "tip dockets on no tip invoice after 35 days",
   TIP_INVOICE_NO_DOCKET: "tip invoices with no docket from site",
   XERO_UNMATCHED: "Xero upload: sales invoices not tied to a job",
+  TENDER_NO_DUE_DATE: "open tenders with no due date",
 };
 
 export type FindingDTO = {

@@ -73,6 +73,12 @@ export const CARD_LABEL: Record<string, string> = {
   DATA_PLANT_NOT_BOOKED: "Plant not booked on the board",
   TIP_DOCKET_UNINVOICED: "Tip docket on no invoice",
   TIP_INVOICE_NO_DOCKET: "Tip invoice with no docket",
+  // The tender checks (28 Nov 2026)
+  TENDER_OVERDUE: "Tender past its due date",
+  TENDER_DUE_SOON_UNASSIGNED: "Tender due soon, nobody assigned",
+  TENDER_DUE_SOON_NOT_STARTED: "Tender due soon, not started",
+  TENDER_DUPLICATE_NUMBER: "Quote number used twice",
+  TENDER_NO_DUE_DATE: "Tender with no due date",
 };
 export const cardLabel = (rule: string) => CARD_LABEL[rule] ?? rule.charAt(0) + rule.slice(1).toLowerCase().replace(/_/g, " ");
 
@@ -90,9 +96,19 @@ export function onCard(f: CardFinding, variant: CardVariant, off: ReadonlySet<st
   return COORDINATOR_KINDS.has(f.ruleCode) && f.audience === "OPERATIONAL" && f.severity !== "INFO" && assertNoMoney(f.title) && assertNoMoney(f.href ?? "");
 }
 
-const toLine = (f: CardFinding): CardLine => ({
+// Where a line's "Fix" goes for this viewer: never a page they can't open. A Directors link (the tender checks open
+// Directors -> Tenders) stays for director access (the owner, a ticked login); an Admin without it gets Estimating's
+// own register instead (/estimating, ADMIN only); anyone else (a Manager) gets no link - the line is plain text.
+export function cardHref(href: string | null, viewer?: CardViewer): string | null {
+  if (!href || !viewer || !href.startsWith("/directors")) return href;
+  if (isOwner(viewer.email) || viewer.directorAccess || viewer.role === "DIRECTOR") return href;
+  if (viewer.role === "ADMIN" && (href === "/directors/tenders" || href.startsWith("/directors/tenders?"))) return "/estimating";
+  return null;
+}
+
+const toLine = (f: CardFinding, viewer?: CardViewer): CardLine => ({
   id: f.id, rule: f.ruleCode, label: cardLabel(f.ruleCode), severity: (RANK[f.severity] != null ? f.severity : "INFO") as CardLine["severity"],
-  title: f.title, href: f.href, since: f.firstSeenAt.toISOString(),
+  title: f.title, href: cardHref(f.href, viewer), since: f.firstSeenAt.toISOString(),
   doneButStillShowing: f.status === "RESOLVED", cleared: !!f.signalClearedAt && f.status !== "RESOLVED",
 });
 
@@ -100,8 +116,9 @@ const toLine = (f: CardFinding): CardLine => ({
 export const sortLines = (a: CardLine, b: CardLine) =>
   RANK[a.severity] - RANK[b.severity] || Number(a.cleared) - Number(b.cleared) || a.since.localeCompare(b.since) || a.title.localeCompare(b.title);
 
-export function buildCard(findings: CardFinding[], variant: CardVariant, off: ReadonlySet<string> = new Set()): CardDTO {
-  const lines = findings.filter((f) => onCard(f, variant, off)).map(toLine).sort(sortLines);
+// viewer: whose card it is - only used to keep each "Fix" link to a page they can open (cardHref).
+export function buildCard(findings: CardFinding[], variant: CardVariant, off: ReadonlySet<string> = new Set(), viewer?: CardViewer): CardDTO {
+  const lines = findings.filter((f) => onCard(f, variant, off)).map((f) => toLine(f, viewer)).sort(sortLines);
   const main = lines.filter((l) => l.severity !== "INFO");
   const dataGaps = variant === "OPERATIONS" ? lines.filter((l) => l.severity === "INFO") : [];
   // Group: a rule with groupFrom+ lines is one entry, where its worst / oldest line would be.

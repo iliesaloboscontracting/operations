@@ -10,7 +10,7 @@
 // Timesheets / Accounts / Coordinator / Yard logins see none (the accounts login answers queries
 // on her Invoices page, not findings).
 import { isOwner } from "../owner";
-import { COORDINATOR_KINDS, SNOOZE_MAX_DAYS, screenFor } from "./config";
+import { BOTH_SCREENS_KINDS, COORDINATOR_KINDS, SNOOZE_MAX_DAYS, onDirectorsScreen, screenFor } from "./config";
 import { addDays } from "../dates";
 
 export type Actor = { id: string; name: string; email: string; role: string; directorAccess: boolean };
@@ -44,10 +44,12 @@ export function canActOnFindings(u: Pick<Actor, "email" | "role" | "directorAcce
 type FindingRef = { ruleCode: string; audience: string };
 export function canSeeThisFinding(u: Pick<Actor, "email" | "role" | "directorAccess">, f: FindingRef): boolean {
   if (!canSeeFinding(u, f.audience)) return false;
-  return !(u.role === "DIRECTOR" && screenFor(f) === "OPERATIONS");
+  return !(u.role === "DIRECTOR" && !onDirectorsScreen(f)); // a kind on both screens (the tender checks) too
 }
 export function canActOnThisFinding(u: Pick<Actor, "email" | "role" | "directorAccess">, f: FindingRef): boolean {
   if (screenFor(f) === "DIRECTORS") return canActOnFindings(u);
+  // On both screens (the tender checks, 28 Nov 2026): whoever may act on either screen.
+  if (BOTH_SCREENS_KINDS.has(f.ruleCode) && canActOnFindings(u)) return true;
   return isOwner(u.email) || u.role === "ADMIN" || u.role === "MANAGER";
 }
 

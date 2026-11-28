@@ -13,6 +13,8 @@ import { addDays, daysBetween } from "../dates";
 import { assertNoMoney } from "../moneyGuard";
 import { THRESHOLDS } from "../insights/dictionary";
 import type { UncostedInput } from "./lciRules";
+import type { TenderKind } from "./config";
+import { tenderNotChecked, tenderSignals, type TenderBoardInput } from "./tenderRules";
 
 // Thresholds Tracking itself uses (exported from lib/trackingData.ts, which
 // is server-only) - passed in, so these functions stay pure and testable.
@@ -26,7 +28,8 @@ export type SignalKind =
   | DateExceptionCode
   | "START_NOT_READY" | "NO_SUPERVISOR" | "LONE_WORKER" | "DAY_NO_LEAD" | "NIGHT_NO_LEAD" | "DAYS_NOT_CLOSED" | "CREW_SHORT" | "DATA_PLANT_NOT_BOOKED"
   | "TENDER_WON_NO_PROJECT" | "XERO_UNMATCHED" | "XERO_REAUTH" | "LABOUR_HOURS_VS_BUDGET"
-  | "TIP_DOCKET_UNINVOICED" | "TIP_INVOICE_NO_DOCKET";
+  | "TIP_DOCKET_UNINVOICED" | "TIP_INVOICE_NO_DOCKET"
+  | TenderKind; // the tender register checks (28 Nov 2026, lib/findings/tenderRules.ts)
 
 // Who may see it (design §1): OPERATIONAL = Viewer+, never a dollar figure;
 // COMMERCIAL = Manager+ (the money Tracking already shows Managers);
@@ -448,14 +451,17 @@ export type SignalInputs = {
   // Task K: null = Estimating didn't answer for a job with logs (that check is skipped this run)
   labourVsBudget?: LabourVsBudgetInput[] | null;
   tipMismatches?: TipMismatchInput | null; // Receipts R3
+  // The tender checks (28 Nov 2026): null = Estimating didn't answer properly (all five skipped this run)
+  tenders?: TenderBoardInput | null;
 };
 
 // Which signal kinds weren't looked at this run, so the engine leaves their
 // findings exactly as they are instead of treating them as cleared.
-export function notChecked(i: Pick<SignalInputs, "wonTenders" | "labourVsBudget">): SignalKind[] {
+export function notChecked(i: Pick<SignalInputs, "wonTenders" | "labourVsBudget" | "tenders">): SignalKind[] {
   return [
     ...(i.wonTenders == null ? ["TENDER_WON_NO_PROJECT" as const] : []),
     ...(i.labourVsBudget === null ? ["LABOUR_HOURS_VS_BUDGET" as const] : []),
+    ...tenderNotChecked(i.tenders),
   ];
 }
 
@@ -477,6 +483,7 @@ export function buildSignals(i: SignalInputs): Signal[] {
     ...xeroReauthSignal(i.xeroConnection ?? null),
     ...labourVsBudgetSignals(i.labourVsBudget ?? []),
     ...tipMismatchSignals(i.tipMismatches ?? null),
+    ...tenderSignals(i.tenders, i.today),
   ].sort((a, b) => RANK[a.severity] - RANK[b.severity] || a.dedupeKey.localeCompare(b.dedupeKey));
 }
 

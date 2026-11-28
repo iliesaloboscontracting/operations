@@ -4,7 +4,7 @@
 // acts on each depends on its screen. `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DIRECTOR_KINDS, screenFor, type FindingScreen } from "./config";
+import { BOTH_SCREENS_KINDS, DIRECTOR_KINDS, TENDER_KINDS, onDirectorsScreen, screenFor, type FindingScreen } from "./config";
 import { canActOnThisFinding, canSeeThisFinding, type Actor } from "./actions";
 import type { SignalKind } from "./signals";
 
@@ -18,6 +18,9 @@ const EXPECTED: Record<SignalKind, FindingScreen> = {
   DATE_JOBS_AFTER_COMPLETION: "OPERATIONS", DATE_COMPLETION_PASSED: "OPERATIONS", DATE_TBC_REVIEW_DUE: "OPERATIONS", DATE_JOBS_NO_TIMES: "OPERATIONS",
   DATA_UNCOSTED: "OPERATIONS", DATA_PLANT_NOT_BOOKED: "OPERATIONS",
   TIP_DOCKET_UNINVOICED: "OPERATIONS", TIP_INVOICE_NO_DOCKET: "OPERATIONS", // Receipts R3: Operations side, never the Directors box
+  // The tender checks (28 Nov 2026): the Operations card AND the Directors overview (BOTH_SCREENS_KINDS, tested below)
+  TENDER_OVERDUE: "OPERATIONS", TENDER_DUE_SOON_UNASSIGNED: "OPERATIONS", TENDER_DUE_SOON_NOT_STARTED: "OPERATIONS",
+  TENDER_DUPLICATE_NUMBER: "OPERATIONS", TENDER_NO_DUE_DATE: "OPERATIONS",
 };
 
 test("every kind lands on exactly one screen (with its usual audience)", () => {
@@ -58,4 +61,23 @@ test("Directors-screen findings keep today's rule: the owner and director access
   assert.equal(canSeeThisFinding(who("DIRECTOR"), dir), true);
   assert.equal(canSeeThisFinding(who("MANAGER"), dirOnly), false);
   assert.equal(canSeeThisFinding(owner, dirOnly), true);
+});
+
+// The tender checks (Ilies, 28 Nov 2026: "approve tender checks"): on both screens - the owner / Admins / Managers'
+// Operations card and the Directors overview - and nobody else.
+test("tender checks: on both screens; owner / Admins / Managers / directors see and act; coordinator / accounts / yard / viewer don't", () => {
+  for (const kind of TENDER_KINDS) {
+    const f = { ruleCode: kind, audience: "COMMERCIAL" };
+    assert.equal(screenFor(f), "OPERATIONS", kind);
+    assert.ok(BOTH_SCREENS_KINDS.has(kind) && onDirectorsScreen(f), `${kind} is on the Directors overview too`);
+    for (const [u, see] of [[owner, true], [ticked, true], [who("ADMIN"), true], [who("MANAGER"), true], [who("DIRECTOR"), true],
+      [who("VIEWER"), false], [who("COORDINATOR"), false], [who("ACCOUNTS"), false], [who("YARD"), false], [who("TIMESHEETS"), false]] as const) {
+      assert.equal(canSeeThisFinding(u, f), see, `${kind} seen by ${u.role}/${u.directorAccess}`);
+      assert.equal(canActOnThisFinding(u, f), see, `${kind} acted on by ${u.role}/${u.directorAccess}`);
+    }
+  }
+  // Nothing else moved: an operational kind is still off the Directors overview, a directors kind still on it.
+  assert.equal(onDirectorsScreen({ ruleCode: "NO_SUPERVISOR", audience: "OPERATIONAL" }), false);
+  assert.equal(onDirectorsScreen({ ruleCode: "TENDER_WON_NO_PROJECT", audience: "DIRECTOR" }), true);
+  assert.equal(BOTH_SCREENS_KINDS.size, TENDER_KINDS.length);
 });
