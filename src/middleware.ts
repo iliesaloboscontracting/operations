@@ -6,6 +6,8 @@ import { crossSite } from "./lib/originCheck";
 // sign-in / first-run setup pages and the auth endpoints. Roles (who may edit) are
 // checked in the API handlers themselves, against the database.
 const PUBLIC = ["/login", "/setup", "/api/auth/login", "/api/auth/setup"];
+// POST-only, exact-match paths with their own non-session auth (see below).
+const NO_SESSION_POST = ["/api/relay/estimating-intake"];
 
 export async function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
@@ -20,6 +22,10 @@ export async function middleware(req: NextRequest) {
   // upgraded.
   if (pathname.startsWith("/_next/image")) return new NextResponse(null, { status: 404 });
   if (PUBLIC.some((p) => pathname === p)) return NextResponse.next();
+  // The Estimating intake relay (28 Nov 2026, Ilies: "build the relay, option 1"): exactly this one path, POST only, no
+  // session - the route checks the Cloudflare Access header and the laptop's token itself (lib/intakeRelay/). The
+  // cross-site check above still runs first. Any other method, or any other /api/relay path, needs a session as before.
+  if (req.method === "POST" && NO_SESSION_POST.includes(pathname)) return NextResponse.next();
   // The Site photos page and its upload API (supervisors' private links). No
   // session here - every handler under them checks the link's own secret
   // (lib/siteLinks.ts) - photos, crew sign-in and site requests only; it can't read the app.
