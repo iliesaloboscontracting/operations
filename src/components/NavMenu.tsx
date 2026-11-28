@@ -2,10 +2,10 @@
 
 // Grouped top menu (Ilies, 27 Nov 2026: on a laptop "it becomes difficult to navigate the app as its almost like theres
 // not enough screen"). About 27 tabs sat in one sideways-scrolling row and most were off the right of a laptop screen.
-// Between 768 px and 3440 px wide, TopNav shows the SAME tabs (after its own role filtering - nothing is added or taken
-// away here) grouped into a few named menus. At 3440 px and over (Ilies's 49" ultrawide) the flat row is exactly as
-// before. Why 3440 and not ~1700: the flat row needs a ~3,250 px (Admin) to ~3,470 px (owner) wide window to show every
-// tab, so a 1920 or 2560 px screen hid most of them too. Under 768 px (phones) the flat sideways-scrolling row stays.
+// From 768 px wide up, TopNav shows the SAME tabs (after its own role filtering - nothing is added or taken away here)
+// grouped into a few named menus - since 28 Nov 2026 on the big screen too (Ilies: "can we do the same type of drop
+// downs on the tabs for the big screen set up"; it was flat at 3440 px and over until then). Under 768 px (phones) the
+// flat sideways-scrolling row stays.
 //
 // A group with no visible pages disappears; a group with one page is a plain link. A page with no group (e.g. the
 // coordinator's Dashboard) is a plain link before the groups, so a new tab can never go missing.

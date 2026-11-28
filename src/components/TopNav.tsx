@@ -268,9 +268,10 @@ export default function TopNav() {
   const opsBadge = (href: string) => href === "/calendar" ? startingSoon : href === "/requests" ? requests : href === "/office-requests" ? officeRequests : href === "/questions" ? Math.max(myQuestions, 0) : href === "/messages" ? messages : undefined;
   const opsBadgeTitle = (href: string) => href === "/requests" ? "Site requests waiting on a decision, and reminders due" : href === "/office-requests" ? "Directors and accounts queries and actions waiting on a decision" : href === "/calendar" ? "Projects starting within a week" : href === "/questions" ? "Questions for you" : href === "/messages" ? "Unread messages" : undefined;
   const regVisible = REGISTERS.filter((i) => i.href !== "/faults" || canEdit);
-  // Grouped menus between 768 px and 3440 px wide (NavMenu.tsx): the Operations screen and the coordinator's screen,
-  // the two with too many tabs for a laptop. Phones and wide screens keep the flat row; so do the Directors, Accounts
-  // and Yard screens.
+  // Grouped menus from 768 px wide up (NavMenu.tsx): the Operations screen and the coordinator's screen, the two with
+  // too many tabs. Since 28 Nov 2026 the big screen too (Ilies: "can we do the same type of drop downs on the tabs for the
+  // big screen set up" - "looks much more cleaner and organised"). Phones keep the flat row; so do the Directors,
+  // Accounts and Yard screens.
   const grouped: NavEntry[] | null = loading || (!!onePage && !coordinatorOnly) ? null
     : screen === "coordinator"
       ? groupNav(screenTabs.map((i) => ({ href: i.href, label: i.label, active: tabActive(i.href), badge: i.href === "/messages" ? messages : undefined, badgeTitle: i.href === "/messages" ? "Unread messages" : undefined })))
@@ -289,7 +290,7 @@ export default function TopNav() {
       </Link>
 
       {grouped && (
-        <div className="hidden min-w-0 flex-1 items-center gap-0.5 overflow-x-auto py-1.5 min-[768px]:flex min-[3440px]:hidden" data-testid="nav-grouped">
+        <div className="hidden min-w-0 flex-1 items-center gap-0.5 overflow-x-auto py-1.5 min-[768px]:flex" data-testid="nav-grouped">
           {!screen && isDirector && (
             <>
               <NavTab href="/directors" label="Directors" active={isActive("/directors")} />
@@ -306,7 +307,7 @@ export default function TopNav() {
         </div>
       )}
 
-      <div className={`flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto py-1.5 ${grouped ? "min-[768px]:hidden min-[3440px]:flex" : ""}`} data-testid="nav-flat">
+      <div className={`flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto py-1.5 ${grouped ? "min-[768px]:hidden" : ""}`} data-testid="nav-flat">
         {loading ? null : screen ? (
           <>
             {!onePage && (
