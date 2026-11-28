@@ -7,8 +7,11 @@
 # own answers, its "error" / "result" words - never a token or a header:
 #   1. no tokens at all                     -> 403 (or a 302 to its sign-in page) from Cloudflare - never the app
 #   2. the Cloudflare service token only    -> 401 from the app ("Not allowed": no laptop token)
-#   3. both tokens + one test record        -> 200 from Estimating, result "review" (it lands on Estimating's
-#                                              "From e-mail - check these" list as "Relay probe - please dismiss")
+#   3. both tokens + one test record        -> 400 from Estimating, code "mailbox-not-allowed" (IR-010, Ilies approved
+#                                              28 Nov 2026): Estimating checks the intake key first, then refuses the
+#                                              made-up mailbox relay-probe@lobos.test before saving anything - so this
+#                                              proves Access, the laptop token and the intake key all passed, and
+#                                              nothing lands in Estimating.
 # Reads the tokens from the DPAPI files new-intake-token.ps1 saved in %LOCALAPPDATA%\LobosIntake\.
 $ErrorActionPreference = 'Stop'
 $url = 'https://ops.lobostools.com.mx/api/relay/estimating-intake'
@@ -38,8 +41,8 @@ function Send-Probe([string]$Label, [hashtable]$Headers, [string]$Body) {
 }
 
 $record = (@{
-  messageId = "<relay-probe-$(Get-Date -Format yyyyMMddHHmmss)@lobos.test>"; mailbox = 'probe'; folder = 'inbox';
-  receivedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); from = 'Relay probe'; subject = 'Relay probe - please dismiss';
+  messageId = "<relay-probe-$(Get-Date -Format yyyyMMddHHmmss)@lobos.test>"; mailbox = 'relay-probe@lobos.test'; folder = 'inbox';
+  receivedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); from = 'Relay probe'; subject = 'Relay probe - refused by design, nothing saved';
   kind = 'unclear'; why = 'setup probe'
 } | ConvertTo-Json -Compress)
 
@@ -49,5 +52,5 @@ $laptop = Read-Protected 'laptop-token.dpapi'
 
 Send-Probe '1. no tokens               (expect 403 or 302 - Cloudflare, never the app)' @{} $record
 Send-Probe '2. Cloudflare token only   (expect 401 error=Not allowed)' @{ 'CF-Access-Client-Id' = $cfId; 'CF-Access-Client-Secret' = $cfSecret } $record
-Send-Probe '3. both + test record      (expect 200 result=review)' @{ 'CF-Access-Client-Id' = $cfId; 'CF-Access-Client-Secret' = $cfSecret; 'x-lobos-laptop' = $laptop } $record
+Send-Probe '3. both + test record      (expect 400 code=mailbox-not-allowed)' @{ 'CF-Access-Client-Id' = $cfId; 'CF-Access-Client-Secret' = $cfSecret; 'x-lobos-laptop' = $laptop } $record
 Remove-Variable cfId, cfSecret, laptop

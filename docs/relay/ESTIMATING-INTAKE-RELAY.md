@@ -180,16 +180,16 @@ Run this once after Step 3, and again after any rotation.
    |---|---|
    | 1. No tokens | 403 (or a 302 to a Cloudflare sign-in page) - either way, never the app |
    | 2. Cloudflare token only | 401, `error=Not allowed` |
-   | 3. Both tokens and one test record | 200, `result=review` |
+   | 3. Both tokens and one test record | 400, `code=mailbox-not-allowed` |
 
-   The test record lands on Estimating's **"From e-mail - check these"** list as "Relay probe - please dismiss". Dismiss it there.
+   Call 3's 400 is the good answer (IR-010). The test record uses a made-up mailbox, `relay-probe@lobos.test`. Estimating checks the intake key first, then refuses that mailbox before saving anything. So the 400 proves Cloudflare Access, the laptop token and the intake key all worked, and nothing lands in Estimating.
 3. **Check the log.** On the server, read-only:
 
    ```bash
    ssh -i ~/.ssh/lobos_ops_lightsail ubuntu@52.64.25.179 "sudo -u operations sqlite3 -readonly /srv/operations/app/prisma/dev.db \"select at, outcome, status, reason from IntakeRelayCall order by at desc limit 5\""
    ```
 
-   Expect a `FORWARDED 200` row (call 3) and a `REFUSED 401 BAD_TOKEN` row (call 2). Call 1 never reaches the server, because Cloudflare stopped it. Your phone also gets the day's one "wrong laptop token" alert from call 2. That's expected.
+   Expect a `FORWARDED 400` row (call 3) and a `REFUSED 401 BAD_TOKEN` row (call 2). Call 1 never reaches the server, because Cloudflare stopped it. Your phone also gets the day's one "wrong laptop token" alert from call 2. That's expected.
 
 If any answer is different, switch the relay off (below) and ask the lead to look before the e-mail task is set up.
 

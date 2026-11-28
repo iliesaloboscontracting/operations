@@ -112,6 +112,7 @@ export default {
         if (mode === "html") { res.writeHead(200, { "content-type": "text/html" }); res.end("<html>nope</html>"); return; }
         if (mode === "huge") return json(200, { result: "y".repeat(70_000) });
         if (mode === "server") return json(500, { error: "ENOENT: open '/srv/estimating/app/data/tenders.json'", code: "server-error" });
+        if (mode === "mailbox") return json(400, { error: "That mailbox isn't one the e-mail check reads.", code: "mailbox-not-allowed", mailbox: "relay-probe@lobos.test" });
         if (mode === "refuse") return json(403, { error: "The e-mail intake is for the scheduled check only.", code: "intake-key" });
         json(200, { result: "review", reviewId: "rc1", fake: "drop-me", item: { subject: marker }, tenderId: 7 });
       });
@@ -176,6 +177,12 @@ export default {
       t.status(r403, 403, "Estimating's 403 is passed back");
       const j403 = await r403.json().catch(() => ({}));
       t.ok(j403.code === "intake-key" && typeof j403.error === "string", "IR-004: with its code and error");
+      // IR-010: the post-setup probe's answer (a made-up mailbox) - Estimating's 400 and its code come back
+      mode = "mailbox";
+      const r400 = await send(R, { headers: goodHeaders(), body: record({ mailbox: "relay-probe@lobos.test" }) });
+      t.status(r400, 400, "IR-010: Estimating's 400 is passed back");
+      const j400 = await r400.json().catch(() => ({}));
+      t.ok(j400.code === "mailbox-not-allowed" && typeof j400.error === "string" && !("mailbox" in j400), "IR-010: with code=mailbox-not-allowed (other keys dropped)", JSON.stringify(Object.keys(j400)));
       mode = "server";
       const r500 = await send(R, { headers: goodHeaders() });
       t.status(r500, 502, "IR-004: Estimating's 500 -> 502");

@@ -168,9 +168,9 @@ business, without becoming unnecessarily complicated.
   `ESTIMATING_INTAKE_SECRET` (32+, = Estimating's `INTAKE_SECRET`) and `RELAY_ACCESS_AUD` are set and ESTIMATING_URL is
   loopback; kill switch `INTAKE_RELAY=off`. Secrets: `scripts/laptop/new-intake-token.ps1` (DPAPI, prints the
   fingerprint only) and `scripts/server/set-intake-relay.sh` - **IR-001: never run from /srv/operations/app** (owned by
-  `operations`); Ilies sends the git copy from the laptop: `cmd /c "ssh -i %USERPROFILE%.sshlobos_ops_lightsail
-  ubuntu@52.64.25.179 sudo bash -s -- FINGERPRINT AUDTAG < scriptsserverset-intake-relay.sh"` (cmd's `<` - PowerShell
-  piping adds a BOM + CRLF; `.gitattributes` keeps .sh LF); it writes both .env files after a copy in
+  `operations`); Ilies sends the git copy from the laptop (IR-009, the runbook's tested command, one line):
+  `cmd /c "ssh -i %USERPROFILE%\.ssh\lobos_ops_lightsail ubuntu@52.64.25.179 sudo bash -s -- FINGERPRINT AUDTAG < scripts\server\set-intake-relay.sh"`
+  (cmd's `<` - PowerShell piping adds a BOM + CRLF; `.gitattributes` keeps .sh LF); it writes both .env files after a copy in
   /root/env-history (never pruned), prints nothing secret. IR-006: DPAPI guards against other Windows logins, NOT
   programs running as Ilies (Claude sessions, the e-mail task) - "Claude never sees the token, the service-token secret
   or the intake key" is a rule: never read or print those files, and the e-mail task's tool allow-list has no shell /

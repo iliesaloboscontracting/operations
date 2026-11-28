@@ -6,7 +6,10 @@
 # the `operations` user, so a compromised app could change a script that root then runs). Run the git-tracked copy
 # from the laptop, sent over ssh's input, from the Operations folder in Windows PowerShell:
 #
-#   Get-Content -Raw scripts\server\set-intake-relay.sh | ssh -i $HOME\.ssh\lobos_ops_lightsail ubuntu@52.64.25.179 "sudo bash -s -- <fingerprint> <aud>"
+#   cmd /c "ssh -i %USERPROFILE%\.ssh\lobos_ops_lightsail ubuntu@52.64.25.179 sudo bash -s -- FINGERPRINT AUDTAG < scripts\server\set-intake-relay.sh"
+#
+# (IR-009: cmd's `<` sends the file byte for byte. Never `Get-Content ... | ssh`: Windows PowerShell 5.1 adds a
+# byte-order mark and a stray CR+LF, which bash then tries to run.)
 #
 # Arguments (both required; nothing is asked interactively when the script comes over stdin):
 #   <fingerprint>  the 64-character sha256 the laptop script printed (the token itself never comes here)
