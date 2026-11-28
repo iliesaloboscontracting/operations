@@ -20,14 +20,18 @@ export const DEFAULT_ESTIMATING = "http://127.0.0.1:4310";
 
 // The fixed reasons written to IntakeRelayCall.reason and the journal - never anything from the request.
 export type Reason =
-  | "OFF" | "NO_ACCESS_HEADER" | "BAD_TOKEN" | "NOT_JSON_TYPE" | "TOO_LARGE" | "BAD_JSON" | "NOT_OBJECT"
-  | "MINUTE_CAP" | "DAY_CAP" | "UNREACHABLE" | "REPLY_NOT_JSON" | "REPLY_TOO_LARGE";
+  | "OFF" | "NO_ACCESS_HEADER" | "WRONG_ACCESS_APP" | "BAD_TOKEN" | "NOT_JSON_TYPE" | "TOO_LARGE" | "BAD_JSON" | "NOT_OBJECT"
+  | "MINUTE_CAP" | "DAY_CAP" | "CLIENT_GONE" | "UNREACHABLE" | "REPLY_NOT_JSON" | "REPLY_TOO_LARGE" | "REPLY_SERVER_ERROR";
 
 // What the laptop is told for each refusal: a status and a short plain message. Never echoes input.
 export const REFUSAL: Record<Reason, { status: number; error: string }> = {
   OFF: { status: 503, error: "Relay not switched on" },
   NO_ACCESS_HEADER: { status: 401, error: "Not through Cloudflare Access" },
+  WRONG_ACCESS_APP: { status: 401, error: "Not through the relay's Cloudflare Access app" }, // IR-002
   BAD_TOKEN: { status: 401, error: "Not allowed" },
+  // IR-008: the laptop hung up while waiting its turn - nothing sent upstream. 499 is logged only; nobody receives it.
+  CLIENT_GONE: { status: 499, error: "Gone" },
+  REPLY_SERVER_ERROR: { status: 502, error: "Estimating didn't answer" }, // IR-004: Estimating's 5xx
   NOT_JSON_TYPE: { status: 415, error: "Send application/json" },
   TOO_LARGE: { status: 413, error: "Too large (16 KB per record)" },
   BAD_JSON: { status: 400, error: "Not valid JSON" },
@@ -40,10 +44,12 @@ export const REFUSAL: Record<Reason, { status: number; error: string }> = {
 };
 
 export type RelayConfig =
-  | { on: true; tokenSha256: string; secret: string; upstreamUrl: string }
+  | { on: true; tokenSha256: string; secret: string; upstreamUrl: string; accessAud: string }
   | { on: false; why: string };
 
 const HEX64 = /^[0-9a-f]{64}$/;
+// IR-002: the relay Access application's AUD tag (Cloudflare shows it as 64 hex; not a secret). Plain characters only.
+const AUD = /^[A-Za-z0-9_-]{16,128}$/;
 
 // Estimating's own address: loopback http only (it binds 127.0.0.1). Anything else = the relay stays off, so a mistyped
 // ESTIMATING_URL can never send the intake key off this machine.
@@ -57,16 +63,19 @@ export function loopbackBase(raw: string | undefined): string | null {
   return `http://${u.host}`;
 }
 
-// On only when INTAKE_RELAY isn't "off" AND the laptop token's sha256 (64 hex) AND the intake key (32+ chars) are set.
+// On only when INTAKE_RELAY isn't "off" AND the laptop token's sha256 (64 hex), the intake key (32+ chars) and the
+// relay Access app's AUD tag (IR-002) are set.
 export function relayConfig(env: Record<string, string | undefined>): RelayConfig {
   if ((env.INTAKE_RELAY ?? "").trim().toLowerCase() === "off") return { on: false, why: "INTAKE_RELAY=off" };
   const tokenSha256 = (env.RELAY_LAPTOP_TOKEN_SHA256 ?? "").trim().toLowerCase();
   if (!HEX64.test(tokenSha256)) return { on: false, why: "RELAY_LAPTOP_TOKEN_SHA256 not set (64 hex)" };
   const secret = (env.ESTIMATING_INTAKE_SECRET ?? "").trim();
   if (secret.length < 32 || /[\r\n]/.test(secret)) return { on: false, why: "ESTIMATING_INTAKE_SECRET not set (32+ characters)" };
+  const accessAud = (env.RELAY_ACCESS_AUD ?? "").trim();
+  if (!AUD.test(accessAud)) return { on: false, why: "RELAY_ACCESS_AUD not set (the relay Access app's AUD tag)" };
   const base = loopbackBase(env.ESTIMATING_URL);
   if (!base) return { on: false, why: "ESTIMATING_URL is not a loopback http address" };
-  return { on: true, tokenSha256, secret, upstreamUrl: base + UPSTREAM_PATH };
+  return { on: true, tokenSha256, secret, upstreamUrl: base + UPSTREAM_PATH, accessAud };
 }
 
 // Cloudflare Access adds cf-access-jwt-assertion to every request it lets through. We check it is there and shaped
@@ -76,6 +85,61 @@ export function relayConfig(env: Record<string, string | undefined>): RelayConfi
 export function hasAccessHeader(value: string | null | undefined): boolean {
   if (typeof value !== "string" || value.length === 0 || value.length > 16_384) return false;
   return /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value);
+}
+
+// IR-002: which Access application let the request in. The JWT's payload (base64url, middle part) is decoded - NOT
+// signature-checked (same limitation as above) - and its `aud` (a string or a list) must include the relay app's AUD
+// tag, so a token issued by "Operations office" (a staff browser's) never counts. aud only: the service-token claim
+// shape (common_name, no email) is not required - verify it on a real request first if it is ever added.
+export function accessAudMatches(value: string, aud: string): boolean {
+  const part = value.split(".")[1];
+  if (!part || part.length > 12_000) return false;
+  let claims: unknown;
+  try { claims = JSON.parse(Buffer.from(part, "base64url").toString("utf8")); } catch { return false; }
+  if (!claims || typeof claims !== "object" || Array.isArray(claims)) return false;
+  const a = (claims as { aud?: unknown }).aud;
+  if (typeof a === "string") return a === aud;
+  return Array.isArray(a) && a.some((x) => x === aud);
+}
+
+// IR-003: refusal journal lines - at most `perMinute` a minute, then one summary line. In memory (journal only).
+export function journalThrottle(perMinute = 60) {
+  let windowStart = 0, lines = 0, dropped = 0;
+  return (now: number): { print: boolean; summary: string | null } => {
+    let summary: string | null = null;
+    if (now - windowStart >= 60_000) {
+      if (dropped > 0) summary = `[intake-relay] ${dropped} more refusals in the last minute not logged line by line`;
+      windowStart = now; lines = 0; dropped = 0;
+    }
+    if (lines < perMinute) { lines++; return { print: true, summary }; }
+    if (dropped === 0) summary = "[intake-relay] over 60 refusals this minute - the rest are counted, not logged line by line";
+    dropped++;
+    return { print: false, summary };
+  };
+}
+
+// IR-003: the refusals that alert the owner's phone - the first of each Sydney day only, no amounts, no detail.
+export const ALERT_REASONS: Partial<Record<Reason, string>> = {
+  BAD_TOKEN: "Intake relay refused a call with a wrong laptop token",
+  WRONG_ACCESS_APP: "Intake relay refused a call from the wrong Cloudflare app",
+};
+
+// IR-004: what of Estimating's reply (below 500) goes back to the laptop: these keys, string values, 300 characters
+// each - everything else is dropped.
+export const REPLY_KEYS = ["result", "tenderId", "reviewId", "error", "code"] as const;
+export function safeReply(json: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!json || typeof json !== "object" || Array.isArray(json)) return out;
+  for (const k of REPLY_KEYS) {
+    const v = (json as Record<string, unknown>)[k];
+    if (typeof v === "string" && v.length <= 300) out[k] = v;
+  }
+  return out;
+}
+// Estimating's `code` on a 5xx, for the log only (plain characters, 40 max) - never its message.
+export function replyCode(json: unknown): string | null {
+  const c = json && typeof json === "object" && !Array.isArray(json) ? (json as { code?: unknown }).code : null;
+  return typeof c === "string" && /^[A-Za-z0-9_.-]{1,40}$/.test(c) ? c : null;
 }
 
 // The laptop's own token (x-lobos-laptop). Only its sha256 is on the server; compared in constant time.

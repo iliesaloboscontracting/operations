@@ -16,6 +16,10 @@
 #   $plain = [System.Net.NetworkCredential]::new('', $s).Password
 # and sends x-lobos-laptop, CF-Access-Client-Id and CF-Access-Client-Secret with each POST.
 # Nothing here goes in git, a log, a chat or a file other than these DPAPI files.
+# IR-006: DPAPI protects the files from OTHER Windows logins and other computers - NOT from programs running as Ilies
+# (a Claude session, the e-mail task, anything he runs could read them). "Claude never sees the token" is a rule, not
+# something DPAPI enforces: the e-mail task's tool allow-list must not include shell or file-reading tools; only its
+# fixed POST script reads these files.
 [CmdletBinding()]
 param(
   [switch]$Rotate,

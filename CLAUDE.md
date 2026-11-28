@@ -145,24 +145,36 @@ business, without becoming unnecessarily complicated.
   Estimating agent builds it; the lead deploys. Direction: it becomes the
   front door for every tender (received → submitted → won/lost), feeding
   Operations (budget) and the Directors screen (pipeline).
-  **Estimating intake relay** (28 Nov 2026, Ilies: "build the relay, option 1"; Estimating finding TREG-03;
-  `src/lib/intakeRelay/`, runbook `docs/relay/ESTIMATING-INTAKE-RELAY.md`): the weekday e-mail check on Ilies's
-  laptop POSTs one tender record (Estimating's `docs/TENDER-INTAKE.md`) to `POST /api/relay/estimating-intake` on ops,
-  which passes the body unchanged to Estimating's `POST /api/tenders/intake` on 127.0.0.1 with ONLY content-type +
-  `x-lobos-intake` (`estimatingPostExact`; never x-lobos-user*, cookies or any incoming header). **It is the only
-  no-session /api path outside /api/site and the sign-in routes** - the middleware lets exactly that path through for
-  POST only, after the cross-site check; every other method / path still needs a login. In front: a separate Cloudflare
-  Access app on that one path with a Service Auth policy (the laptop's service token only; "Lobos staff" untouched -
-  Ilies sets it up himself), then in the route: `cf-access-jwt-assertion` present (shape only - NOT signature-checked,
-  accepted: no new outbound host, the app binds 127.0.0.1), the laptop token `x-lobos-laptop` (sha256 timing-safe vs
+  **Estimating intake relay** (28 Nov 2026, Ilies: "build the relay, option 1"; Estimating finding TREG-03; security
+  fixes IR-001..IR-008, Ilies: "approve IR-001 to IR-008"; `src/lib/intakeRelay/`, runbook
+  `docs/relay/ESTIMATING-INTAKE-RELAY.md`): the weekday e-mail check on Ilies's laptop POSTs one tender record
+  (Estimating's `docs/TENDER-INTAKE.md`) to `POST /api/relay/estimating-intake` on ops, which passes the body unchanged
+  to Estimating's `POST /api/tenders/intake` on 127.0.0.1 with ONLY content-type + `x-lobos-intake`
+  (`estimatingPostExact`; never x-lobos-user*, cookies or any incoming header). **It is the only no-session /api path
+  outside /api/site and the sign-in routes** - the middleware lets exactly that path through for POST only, after the
+  cross-site check; every other method / path still needs a login. In front: a separate Cloudflare Access app on that
+  one path with a Service Auth policy (the laptop's service token only; "Lobos staff" untouched - Ilies sets it up
+  himself), then in the route: `cf-access-jwt-assertion` present and its payload's `aud` includes `RELAY_ACCESS_AUD`
+  (the relay app's AUD tag - IR-002; decoded, NOT signature-checked, accepted: no new outbound host, the app binds
+  127.0.0.1; else 401 WRONG_ACCESS_APP), the laptop token `x-lobos-laptop` (sha256 timing-safe vs
   `RELAY_LAPTOP_TOKEN_SHA256`; the token is never on the server), application/json, 16 KB, one JSON object, 20 a minute
   / 200 a Sydney day counted from `IntakeRelayCall` (append-only: time, outcome, status, reason code, cf-connecting-ip -
-  never the body, token or a header; refused rows capped 500 a day). Estimating's status + JSON come back (64 KB cap;
-  otherwise 502 "Estimating didn't answer"). OFF (503, no upstream call) unless `RELAY_LAPTOP_TOKEN_SHA256` (64 hex) and
-  `ESTIMATING_INTAKE_SECRET` (32+, = Estimating's `INTAKE_SECRET`) are set and ESTIMATING_URL is loopback; kill switch
-  `INTAKE_RELAY=off`. Secrets: `scripts/laptop/new-intake-token.ps1` (DPAPI, prints the fingerprint only) and
-  `scripts/server/set-intake-relay.sh` (Ilies, sudo; writes both .env files, prints nothing secret) - Claude never
-  sees the token, the service-token secret or the intake key. Release check `113-intake-relay`.
+  never the body, token or a header; refused rows capped 500 a day), and a laptop that hung up while waiting is never
+  forwarded (CLIENT_GONE, not counted - IR-008). Back to the laptop (IR-004): only result / tenderId / reviewId / error /
+  code (strings, 300 chars); Estimating's 5xx, non-JSON, >64 KB or no answer = 502 "Estimating didn't answer" (its
+  `code` logged, never its message). IR-003: the first wrong laptop token / wrong Access app of each Sydney day pushes
+  the owner only (the day's first row of that reason is the mark, so a restart doesn't re-alert); refusal journal lines
+  60 a minute then a summary. OFF (503, no upstream call) unless `RELAY_LAPTOP_TOKEN_SHA256` (64 hex),
+  `ESTIMATING_INTAKE_SECRET` (32+, = Estimating's `INTAKE_SECRET`) and `RELAY_ACCESS_AUD` are set and ESTIMATING_URL is
+  loopback; kill switch `INTAKE_RELAY=off`. Secrets: `scripts/laptop/new-intake-token.ps1` (DPAPI, prints the
+  fingerprint only) and `scripts/server/set-intake-relay.sh` - **IR-001: never run from /srv/operations/app** (owned by
+  `operations`); Ilies sends the git copy from the laptop: `cmd /c "ssh -i %USERPROFILE%.sshlobos_ops_lightsail
+  ubuntu@52.64.25.179 sudo bash -s -- FINGERPRINT AUDTAG < scriptsserverset-intake-relay.sh"` (cmd's `<` - PowerShell
+  piping adds a BOM + CRLF; `.gitattributes` keeps .sh LF); it writes both .env files after a copy in
+  /root/env-history (never pruned), prints nothing secret. IR-006: DPAPI guards against other Windows logins, NOT
+  programs running as Ilies (Claude sessions, the e-mail task) - "Claude never sees the token, the service-token secret
+  or the intake key" is a rule: never read or print those files, and the e-mail task's tool allow-list has no shell /
+  file-read tools. Post-setup probe `scripts/laptop/probe-intake-relay.ps1`. Release check `113-intake-relay`.
 - **AI assistant** (`/assistant`, Manager+ only, added 2026-09-29): a
   read-only Q&A chat over live operational data, via the Anthropic API
   (`ANTHROPIC_API_KEY` in `.env`, unset by default — the route 503s with a

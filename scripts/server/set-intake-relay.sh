@@ -1,17 +1,26 @@
 #!/usr/bin/env bash
 # Estimating intake relay (28 Nov 2026, Ilies: "build the relay, option 1") - the SERVER step.
-# Runbook: docs/relay/ESTIMATING-INTAKE-RELAY.md. Ilies runs this on the server himself:
+# Runbook: docs/relay/ESTIMATING-INTAKE-RELAY.md, Step 3.
 #
-#   sudo bash set-intake-relay.sh <the 64-character fingerprint the laptop script printed>
+# IR-001 (Ilies approved 28 Nov 2026): NEVER run this from the app folder on the server (/srv/operations/app belongs to
+# the `operations` user, so a compromised app could change a script that root then runs). Run the git-tracked copy
+# from the laptop, sent over ssh's input, from the Operations folder in Windows PowerShell:
+#
+#   Get-Content -Raw scripts\server\set-intake-relay.sh | ssh -i $HOME\.ssh\lobos_ops_lightsail ubuntu@52.64.25.179 "sudo bash -s -- <fingerprint> <aud>"
+#
+# Arguments (both required; nothing is asked interactively when the script comes over stdin):
+#   <fingerprint>  the 64-character sha256 the laptop script printed (the token itself never comes here)
+#   <aud>          the relay Access application's AUD tag from Cloudflare (IR-002; not a secret)
 #
 # It:
-#   1. checks the fingerprint (sha256 of the laptop's token - 64 hex; the token itself never comes here);
-#   2. makes a new random intake key (openssl, 32 bytes) and writes it into BOTH
+#   1. checks both;
+#   2. keeps a root-only copy of each .env as it was (IR-005: /root/env-history/, never pruned);
+#   3. makes a new random intake key (openssl, 32 bytes) and writes it into BOTH
 #        /srv/operations/app/.env  as ESTIMATING_INTAKE_SECRET
 #        /srv/estimating/app/.env  as INTAKE_SECRET
-#      and the fingerprint into /srv/operations/app/.env as RELAY_LAPTOP_TOKEN_SHA256,
-#      keeping each file's owner and mode 600;
-#   3. restarts estimating, then operations (Operations is down a few seconds - outside site hours).
+#      and the fingerprint / AUD into /srv/operations/app/.env as RELAY_LAPTOP_TOKEN_SHA256 / RELAY_ACCESS_AUD,
+#      keeping each file's owner and mode 600, and checking that every other line is still there;
+#   4. restarts estimating, then operations (Operations is down a few seconds - outside site hours).
 # It prints nothing secret: the key is only ever in this script's memory and the two .env files.
 # Rotate = run it again (with a new fingerprint from the laptop script). Nothing else in either .env is touched.
 set -euo pipefail
@@ -20,39 +29,112 @@ umask 077
 
 OPS_ENV=/srv/operations/app/.env
 EST_ENV=/srv/estimating/app/.env
+HISTORY=/root/env-history
+STAMP="$(date +%Y%m%d-%H%M%S)"
 
 if [ "$(id -u)" -ne 0 ]; then echo "Run it with sudo." >&2; exit 1; fi
 command -v openssl >/dev/null || { echo "openssl is missing." >&2; exit 1; }
 [ -f "$OPS_ENV" ] || { echo "$OPS_ENV not found." >&2; exit 1; }
-[ -d /srv/estimating/app ] || { echo "/srv/estimating/app not found." >&2; exit 1; }
+[ -d "$(dirname "$EST_ENV")" ] || { echo "$(dirname "$EST_ENV") not found." >&2; exit 1; }
 
 FP="${1:-}"
-if [ -z "$FP" ]; then read -r -p "Laptop token fingerprint (64 characters): " FP; fi
+AUD="${2:-}"
+if [ -z "$FP" ] || [ -z "$AUD" ]; then
+  # IR-001: with the script coming over stdin, a prompt would read the script itself - refuse instead.
+  if [ ! -t 0 ]; then echo "Give both: bash -s -- <fingerprint> <aud> - nothing changed." >&2; exit 1; fi
+  [ -n "$FP" ] || read -r -p "Laptop token fingerprint (64 characters): " FP
+  [ -n "$AUD" ] || read -r -p "Relay Access app AUD tag: " AUD
+fi
 FP="$(printf '%s' "$FP" | tr -d '[:space:]' | tr 'A-F' 'a-f')"
+AUD="$(printf '%s' "$AUD" | tr -d '[:space:]')"
 if ! printf '%s' "$FP" | grep -Eq '^[0-9a-f]{64}$'; then echo "That isn't a 64-character fingerprint - nothing changed." >&2; exit 1; fi
+if ! printf '%s' "$AUD" | grep -Eq '^[A-Za-z0-9_-]{16,128}$'; then echo "That isn't an AUD tag (letters, digits, - and _, 16-128) - nothing changed." >&2; exit 1; fi
 
-KEY="$(openssl rand -hex 32)" # 64 hex characters
-[ "${#KEY}" -eq 64 ] || { echo "Couldn't make a key - nothing changed." >&2; exit 1; }
+# ---- file handling (tested locally on throwaway files by sourcing the lines between these two markers) ----
+TMPS=()
+cleanup() { if [ "${#TMPS[@]}" -gt 0 ]; then rm -f "${TMPS[@]}"; fi; }
+trap cleanup EXIT
 
-# set_var <file> <NAME> <value>: replaces any NAME= line (or adds one), same owner, mode 600, via a temp file + mv.
+fail() { echo "$1 - stopped." >&2; exit 1; }
+
+# count_lines <file>: lines in the file (a last line without a newline counts too).
+count_lines() {
+  local n rc=0
+  n="$(grep -c '' "$1")" || rc=$?
+  [ "$rc" -le 1 ] || fail "Couldn't read $1"
+  printf '%s' "$n"
+}
+
+# names_in <file>: the variable names set in the file, one per line.
+names_in() {
+  local rc=0 out
+  out="$(grep -oE '^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=' "$1")" || rc=$?
+  [ "$rc" -le 1 ] || fail "Couldn't read $1"
+  [ -n "$out" ] || return 0
+  printf '%s\n' "$out" | sed -E 's/^[[:space:]]*(export[[:space:]]+)?//; s/=$//' | sort -u
+}
+
+# keep_copy <file> <label>: a root-only copy as it was, in /root/env-history (dir 700, files 600, never pruned -
+# Ilies keeps everything).
+keep_copy() {
+  local file="$1" label="$2"
+  [ -f "$file" ] || return 0
+  mkdir -p "$HISTORY"
+  chmod 700 "$HISTORY"
+  cp -p "$file" "$HISTORY/$label-$STAMP"
+  chown root:root "$HISTORY/$label-$STAMP"
+  chmod 600 "$HISTORY/$label-$STAMP"
+}
+
+# set_var <file> <NAME> <value>: replaces any NAME= line (or adds one), same owner, mode 600, via a temp file + mv -
+# only after checking the new file has exactly (old lines - removed + 1) lines and every other name is still there.
 set_var() {
-  local file="$1" name="$2" value="$3" dir tmp
+  local file="$1" name="$2" value="$3" dir tmp rc before removed after want n missing
+  local pattern="^[[:space:]]*(export[[:space:]]+)?${name}="
   dir="$(dirname "$file")"
   tmp="$(mktemp "$dir/.env.relay.XXXXXX")"
+  TMPS+=("$tmp")
   if [ -f "$file" ]; then
-    grep -v -E "^[[:space:]]*(export[[:space:]]+)?${name}=" "$file" > "$tmp" || true
+    before="$(count_lines "$file")"
+    rc=0; removed="$(grep -c -E "$pattern" "$file")" || rc=$?
+    [ "$rc" -le 1 ] || fail "Couldn't read $file"
+    rc=0; grep -v -E "$pattern" "$file" > "$tmp" || rc=$?
+    [ "$rc" -le 1 ] || fail "Couldn't read $file"
+    # a last line with no newline would run into ours
+    if [ -s "$tmp" ] && [ -n "$(tail -c 1 "$tmp")" ]; then printf '\n' >> "$tmp"; fi
     chown --reference="$file" "$tmp"
   else
+    before=0; removed=0
     chown --reference="$dir" "$tmp"
   fi
   printf '%s=%s\n' "$name" "$value" >> "$tmp"
   chmod 600 "$tmp"
+  after="$(count_lines "$tmp")"
+  want=$((before - removed + 1))
+  [ "$after" -eq "$want" ] || fail "$file: expected $want lines, got $after - not changed"
+  if [ -f "$file" ]; then
+    missing=""
+    while IFS= read -r n; do
+      if [ -z "$n" ] || [ "$n" = "$name" ]; then continue; fi
+      grep -Eq "^[[:space:]]*(export[[:space:]]+)?${n}=" "$tmp" || missing="$missing $n"
+    done < <(names_in "$file")
+    [ -z "$missing" ] || fail "$file: these would be lost:$missing - not changed"
+  fi
   mv -f "$tmp" "$file"
 }
+
+# ---- end of file handling ----
+
+KEY="$(openssl rand -hex 32)" # 64 hex characters
+[ "${#KEY}" -eq 64 ] || fail "Couldn't make a key - nothing changed"
+
+keep_copy "$EST_ENV" estimating-env
+keep_copy "$OPS_ENV" operations-env
 
 set_var "$EST_ENV" INTAKE_SECRET "$KEY"
 set_var "$OPS_ENV" ESTIMATING_INTAKE_SECRET "$KEY"
 set_var "$OPS_ENV" RELAY_LAPTOP_TOKEN_SHA256 "$FP"
+set_var "$OPS_ENV" RELAY_ACCESS_AUD "$AUD"
 unset KEY
 
 if grep -Eq '^[[:space:]]*INTAKE_RELAY=["]?off' "$OPS_ENV"; then
@@ -62,6 +144,9 @@ fi
 systemctl restart estimating
 systemctl restart operations
 sleep 3
-echo "estimating: $(systemctl is-active estimating)   operations: $(systemctl is-active operations)"
+echo "estimating: $(systemctl is-active estimating || true)   operations: $(systemctl is-active operations || true)"
 stat -c '%n  %U:%G  %a' "$OPS_ENV" "$EST_ENV"
-echo "Done. The intake key was written to both .env files (not shown). Fingerprint set."
+echo "Done. The intake key was written to both .env files (not shown). Fingerprint and AUD set. Copies of the old files: $HISTORY/*-$STAMP"
+# Stop here: when the script arrives over ssh's input, anything after this line (e.g. a line ending PowerShell adds)
+# is never read.
+exit 0

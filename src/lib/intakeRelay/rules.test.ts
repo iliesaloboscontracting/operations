@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
-  MAX_BODY_BYTES, PER_DAY, PER_MINUTE, REFUSAL, capReason, checkRecord, hasAccessHeader, isJsonType, loopbackBase, readCapped,
+  ALERT_REASONS, MAX_BODY_BYTES, PER_DAY, PER_MINUTE, REFUSAL, accessAudMatches, capReason, journalThrottle, replyCode, safeReply, checkRecord, hasAccessHeader, isJsonType, loopbackBase, readCapped,
   relayConfig, sourceIp, sydneyDayStart, tokenMatches, upstreamRequest,
 } from "./rules";
 import { forwardRecord } from "./forward";
@@ -11,7 +11,9 @@ import { forwardRecord } from "./forward";
 const TOKEN = "Zm9vYmFyLWxhcHRvcC10b2tlbi1mb3ItdGVzdHMtb25seS0wMTIz";
 const SHA = createHash("sha256").update(TOKEN).digest("hex");
 const SECRET = "s".repeat(40);
-const GOOD = { RELAY_LAPTOP_TOKEN_SHA256: SHA, ESTIMATING_INTAKE_SECRET: SECRET };
+const AUD = "a".repeat(20) + "0123456789abcdef0123456789abcdef0123456789ab"; // 64 characters, like Cloudflare's AUD tag
+const GOOD = { RELAY_LAPTOP_TOKEN_SHA256: SHA, ESTIMATING_INTAKE_SECRET: SECRET, RELAY_ACCESS_AUD: AUD };
+const jwtWith = (claims: unknown) => `eyJhbGciOiJSUzI1NiJ9.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.c2lnbmF0dXJl`;
 const JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl";
 
 const stream = (s: string | Uint8Array) => new Response(typeof s === "string" ? s : new Blob([s as BlobPart])).body;
@@ -25,6 +27,9 @@ test("off unless both settings are there, and INTAKE_RELAY=off wins", () => {
   assert.equal(relayConfig({ ...GOOD, RELAY_LAPTOP_TOKEN_SHA256: SHA.slice(1) }).on, false, "63 hex");
   assert.equal(relayConfig({ ...GOOD, RELAY_LAPTOP_TOKEN_SHA256: "z".repeat(64) }).on, false, "not hex");
   assert.equal(relayConfig({ ...GOOD, ESTIMATING_INTAKE_SECRET: "x".repeat(31) }).on, false, "secret too short");
+  assert.equal(relayConfig({ ...GOOD, RELAY_ACCESS_AUD: undefined }).on, false, "IR-002: no AUD tag = off");
+  assert.equal(relayConfig({ ...GOOD, RELAY_ACCESS_AUD: "short" }).on, false, "AUD too short");
+  assert.equal(relayConfig({ ...GOOD, RELAY_ACCESS_AUD: AUD + " x" }).on, false, "AUD with odd characters");
   const on = relayConfig(GOOD);
   assert.ok(on.on);
   assert.equal(on.on && on.upstreamUrl, "http://127.0.0.1:4310/api/tenders/intake");
@@ -124,11 +129,11 @@ test("upstream: only the one URL and only content-type + x-lobos-intake, body by
 
   const real = globalThis.fetch;
   const seen: { url: string; init: RequestInit }[] = [];
-  let reply: () => Response = () => new Response('{"ok":true,"action":"new"}', { status: 200, headers: { "content-type": "application/json" } });
+  let reply: () => Response = () => new Response('{"result":"added","tenderId":"t9","ok":true}', { status: 200, headers: { "content-type": "application/json" } });
   globalThis.fetch = (async (url: string | URL, init: RequestInit) => { seen.push({ url: String(url), init }); return reply(); }) as typeof fetch;
   try {
     const out = await forwardRecord(raw, cfg);
-    assert.deepEqual(out, { ok: true, status: 200, json: { ok: true, action: "new" } });
+    assert.deepEqual(out, { ok: true, status: 200, json: { result: "added", tenderId: "t9" } }, "IR-004: 'ok' dropped");
     assert.equal(seen.length, 1);
     assert.equal(seen[0].url, "http://127.0.0.1:4310/api/tenders/intake");
     assert.equal(seen[0].init.method, "POST");
@@ -141,11 +146,74 @@ test("upstream: only the one URL and only content-type + x-lobos-intake, body by
     const refused = await forwardRecord(raw, cfg);
     assert.ok(refused.ok && refused.status === 403, "Estimating's status comes back");
     reply = () => new Response("<html>oops</html>", { status: 500 });
+    assert.deepEqual(await forwardRecord(raw, cfg), { ok: false, reason: "REPLY_SERVER_ERROR", code: null });
+    reply = () => new Response("<html>oops</html>", { status: 200 });
     assert.deepEqual(await forwardRecord(raw, cfg), { ok: false, reason: "REPLY_NOT_JSON" });
     reply = () => new Response(JSON.stringify({ x: "y".repeat(70_000) }), { status: 200 });
     assert.deepEqual(await forwardRecord(raw, cfg), { ok: false, reason: "REPLY_TOO_LARGE" });
     globalThis.fetch = (async () => { throw new Error("ECONNREFUSED"); }) as typeof fetch;
     assert.deepEqual(await forwardRecord(raw, cfg), { ok: false, reason: "UNREACHABLE" });
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("IR-002: the Access JWT must come from the relay's own Access app (aud), not Operations office", () => {
+  assert.equal(accessAudMatches(jwtWith({ aud: [AUD], common_name: "x.access" }), AUD), true);
+  assert.equal(accessAudMatches(jwtWith({ aud: AUD }), AUD), true, "a string aud");
+  assert.equal(accessAudMatches(jwtWith({ aud: ["other-app-aud-0000000000", AUD] }), AUD), true);
+  assert.equal(accessAudMatches(jwtWith({ aud: ["operations-office-aud-000000"], email: "x@loboscontracting.com.au" }), AUD), false);
+  assert.equal(accessAudMatches(jwtWith({ aud: AUD.slice(1) }), AUD), false);
+  assert.equal(accessAudMatches(jwtWith({ aud: [AUD.toUpperCase()] }), AUD), false);
+  assert.equal(accessAudMatches(jwtWith({}), AUD), false, "no aud");
+  assert.equal(accessAudMatches(jwtWith([AUD]), AUD), false, "payload not an object");
+  assert.equal(accessAudMatches(jwtWith({ aud: [[AUD]] }), AUD), false, "nested");
+  assert.equal(accessAudMatches(JWT, AUD), false, "the old test JWT has no aud");
+  assert.equal(accessAudMatches("a.!!!.c", AUD), false);
+  assert.equal(accessAudMatches("a..c", AUD), false);
+  assert.equal(REFUSAL.WRONG_ACCESS_APP.status, 401);
+});
+
+test("IR-003: journal lines 60 a minute then a summary; alerts only for a wrong token / wrong Access app", () => {
+  const th = journalThrottle(60);
+  let printed = 0, summaries = 0;
+  for (let i = 0; i < 100; i++) { const r = th(1_000_000 + i); if (r.print) printed++; if (r.summary) summaries++; }
+  assert.equal(printed, 60);
+  assert.equal(summaries, 1, "one line when it starts dropping");
+  const next = th(1_000_000 + 61_000);
+  assert.ok(next.print && /40 more refusals/.test(next.summary ?? ""), "the next minute: prints again, with the count dropped");
+  assert.deepEqual(Object.keys(ALERT_REASONS).sort(), ["BAD_TOKEN", "WRONG_ACCESS_APP"]);
+  for (const t of Object.values(ALERT_REASONS)) assert.ok(!/$s?d/.test(t ?? ""), "no amount");
+});
+
+test("IR-004: Estimating's reply - allowlisted string keys only; a 5xx is a fixed 502 with its code only", async () => {
+  assert.deepEqual(safeReply({ result: "review", reviewId: "abc123", tenderId: "t1", error: "e", code: "c", path: "/srv/x", nested: { a: 1 }, extra: "x" }),
+    { result: "review", reviewId: "abc123", tenderId: "t1", error: "e", code: "c" });
+  assert.deepEqual(safeReply({ result: 5, error: "x".repeat(301), code: ["a"] }), {});
+  assert.deepEqual(safeReply([1]), {});
+  assert.equal(replyCode({ code: "intake-key" }), "intake-key");
+  assert.equal(replyCode({ code: "/srv/estimating/data oops" }), null);
+  assert.equal(replyCode(null), null);
+  const cfg = relayConfig(GOOD);
+  if (!cfg.on) return assert.fail("config");
+  const real = globalThis.fetch;
+  let reply: () => Response = () => new Response("{}");
+  globalThis.fetch = (async () => reply()) as typeof fetch;
+  try {
+    reply = () => new Response(JSON.stringify({ error: "ENOENT /srv/estimating/app/data/tenders.json", code: "server-error" }), { status: 500 });
+    assert.deepEqual(await forwardRecord("{}", cfg), { ok: false, reason: "REPLY_SERVER_ERROR", code: "server-error" });
+    reply = () => new Response("Bad gateway", { status: 503 });
+    assert.deepEqual(await forwardRecord("{}", cfg), { ok: false, reason: "REPLY_SERVER_ERROR", code: null });
+    assert.equal(REFUSAL.REPLY_SERVER_ERROR.status, 502);
+    assert.equal(REFUSAL.REPLY_SERVER_ERROR.error, "Estimating didn't answer");
+    reply = () => new Response(JSON.stringify({ error: "Bad record", code: "bad-record", detail: "/srv/x" }), { status: 400 });
+    assert.deepEqual(await forwardRecord("{}", cfg), { ok: true, status: 400, json: { error: "Bad record", code: "bad-record" } });
+    reply = () => new Response(JSON.stringify({ result: "review", reviewId: "r1", item: { subject: "secret" } }), { status: 200 });
+    assert.deepEqual(await forwardRecord("{}", cfg), { ok: true, status: 200, json: { result: "review", reviewId: "r1" } });
+    reply = () => new Response("[1]", { status: 200 });
+    assert.deepEqual(await forwardRecord("{}", cfg), { ok: false, reason: "REPLY_NOT_JSON" });
+    reply = () => new Response(null, { status: 302, headers: { location: "http://evil.example" } });
+    assert.deepEqual(await forwardRecord("{}", cfg), { ok: false, reason: "REPLY_NOT_JSON" });
   } finally {
     globalThis.fetch = real;
   }
