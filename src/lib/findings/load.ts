@@ -16,7 +16,8 @@ import { costAllocation } from "../costAllocation";
 import { LABOUR_BACKFILL_CUTOFF } from "../trackingData";
 import { LCI_RULES, TENDER_KINDS, isTestProject, rulesOff } from "./config";
 import { loadBoard } from "../tenders/board";
-import { tenderBoardPeriod, toTenderInputs, type TenderBoardInput } from "./tenderRules";
+import { noteTenderRun, tenderBoardPeriod, toTenderInputs, type TenderBoardInput } from "./tenderRules";
+import { BOARD_MAX_TENDERS } from "../tenders/rules";
 import { groupUncosted, lciDateExceptions, restartAlerts, supervisorGapsLci, uncostedDayCounts, type UncostedInput, type UncostedLine } from "./lciRules";
 
 export const TRACKING_RULES: TrackingRules = {
@@ -185,5 +186,10 @@ async function loadLabourVsBudget(): Promise<LabourVsBudgetInput[] | null> {
 // refused, or sent the wrong shape - then no tender check runs and their findings are left as they are.
 export async function loadTenderBoard(today: string): Promise<TenderBoardInput | null> {
   const r = await loadBoard(tenderBoardPeriod(today)).catch(() => null);
-  return r && r.state === "OK" ? toTenderInputs(r.board) : null;
+  if (!r || r.state !== "OK") return null;
+  const board = toTenderInputs(r.board, r.rawCount);
+  // TC-003: a register over the cap is skipped - logged once a run, and said on the Directors data-confidence list.
+  noteTenderRun({ at: new Date().toISOString(), cutOff: board.cutOff, rawCount: board.rawCount });
+  if (board.cutOff) console.log(`findings: tender checks not run - Estimating sent ${board.rawCount} tenders, over the ${BOARD_MAX_TENDERS} cap`);
+  return board;
 }

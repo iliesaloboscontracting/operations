@@ -11,7 +11,8 @@ import { buildSignals, notChecked, type Signal } from "./signals";
 import { TENDER_KINDS, rulesOff, verifyAfterDays } from "./config";
 import { alertsDue, latestByKey, planRun, type FindingState, type Op } from "./engine";
 import { buildCard, cardHref, cardVariant, onCard, type CardFinding } from "./card";
-import { kpiOfRule } from "./view";
+import { kpiOfRule, stillShowingNote, type ClosedStillTrue } from "./view";
+import { AGENT_NO_TENDER_WRITE, agentRefusedOn, canActOnThisFinding, canSeeThisFinding } from "./actions";
 import { assertNoMoney } from "../moneyGuard";
 import { BOARD_MAX_TENDERS, toBoardDto } from "../tenders/rules";
 
@@ -20,7 +21,7 @@ const t = (x: Partial<TenderInput> & { id: string }): TenderInput => ({
   quoteNo: `26_${x.id}`, name: `Job ${x.id}`, status: "received", receivedDate: "2026-11-20", dueDate: null, assignee: null, daysOpen: null, ...x,
 });
 const board = (tenders: TenderInput[], over: Partial<TenderBoardInput> = {}): TenderBoardInput => ({
-  tenders, people: [{ key: "yoel", name: "Yoel" }, { key: "nick", name: "Nick" }], routingConfigured: true, cutOff: false, ...over,
+  tenders, people: [{ key: "yoel", name: "Yoel" }, { key: "nick", name: "Nick" }], routingConfigured: true, cutOff: false, rawCount: tenders.length, ...over,
 });
 // buildSignals with everything else empty.
 const EMPTY = {
@@ -214,7 +215,7 @@ test("no money: the feed's values never reach the rules, and an amount typed int
       { id: "m5", quoteNo: "26_903", name: "Not started $7", status: "received", dueDate: "2026-11-30", assignee: "yoel", valueEstimate: 7 },
     ],
   });
-  const inputs = toTenderInputs(dto);
+  const inputs = toTenderInputs(dto, 5);
   assert.ok(!JSON.stringify(inputs).match(/valueEstimate|submittedValue|1200000|990000/), "no value field reaches the rules");
   const s = tenderSignals(inputs, FRI);
   assert.deepEqual([...new Set(s.map((x) => x.kind))].sort(), [...TENDER_KINDS].sort(), "every rule fired on the priced feed");
@@ -240,10 +241,18 @@ test("Estimating down (null), or a list cut off at the cap: no tender check runs
   // The whole-run helpers carry it through.
   assert.deepEqual(notChecked({ wonTenders: [], labourVsBudget: [], tenders: null }), [...TENDER_KINDS]);
   assert.deepEqual(notChecked({ wonTenders: [], labourVsBudget: [] }), []);
-  // toTenderInputs marks a full list as cut off.
-  const many = toBoardDto({ schema_version: "tenders-board.v1", tenders: Array.from({ length: BOARD_MAX_TENDERS + 5 }, (_, i) => ({ id: `t${i}`, status: "won" })) });
-  assert.equal(toTenderInputs(many).cutOff, true);
-  assert.equal(toTenderInputs(toBoardDto({ schema_version: "tenders-board.v1", tenders: [{ id: "x", status: "won" }] })).cutOff, false);
+  // TC-003: cut off = MORE rows than the cap, counted before a bad row is dropped.
+  const rows = Array.from({ length: BOARD_MAX_TENDERS + 6 }, (_, i) => ({ id: i === 3 ? "bad id!" : `t${i}`, status: "received", dueDate: "2026-11-01" }));
+  const many = toBoardDto({ schema_version: "tenders-board.v1", tenders: rows });
+  assert.ok(many.tenders.length <= BOARD_MAX_TENDERS, "the DTO itself is unchanged: capped, the bad id dropped");
+  const cut = toTenderInputs(many, rows.length);
+  assert.equal(cut.cutOff, true, "2006 rows (one with a bad id): cut off");
+  assert.equal(cut.rawCount, 2006);
+  assert.deepEqual(tenderSignals(cut, FRI), [], "nothing raised");
+  assert.deepEqual(tenderNotChecked(cut), [...TENDER_KINDS], "all five left alone");
+  const exact = Array.from({ length: BOARD_MAX_TENDERS }, (_, i) => ({ id: `e${i}`, status: "won" }));
+  assert.equal(toTenderInputs(toBoardDto({ schema_version: "tenders-board.v1", tenders: exact }), exact.length).cutOff, false, "exactly the cap: not cut off");
+  assert.equal(toTenderInputs(toBoardDto({ schema_version: "tenders-board.v1", tenders: [{ id: "x", status: "won" }] }), 1).cutOff, false);
 });
 
 // ---------- the engine: opening, closing, leaving alone, never pushing ----------
@@ -393,12 +402,94 @@ test("the Directors '?' opens Pipeline and tenders (C1); won-no-project unchange
 test("T4: a quote number with a $ or a ':' in it never puts either into the key, the subject or the words", () => {
   const s = tenderSignals(board([t({ id: "a", quoteNo: "$5:1", name: "One" }), t({ id: "b", quoteNo: "$5:1", name: "Two" })]), FRI);
   const d = kinds(s, "TENDER_DUPLICATE_NUMBER")[0];
-  assert.equal(d.dedupeKey, "TENDER_DUPLICATE_NUMBER:TENDER:%245%3A1");
-  assert.equal(d.subject.id, "%245%3A1");
+  assert.match(d.dedupeKey, /^TENDER_DUPLICATE_NUMBER:TENDER:hidden-[0-9a-z]+$/, "an amount-like number is keyed by a hash");
+  assert.equal(d.subject.id, d.dedupeKey.split(":")[2]);
+  assert.equal(d.subject.name, "(number not shown)");
+  const colon = kinds(tenderSignals(board([t({ id: "a", quoteNo: "26:1" }), t({ id: "b", quoteNo: "26:1" })]), FRI), "TENDER_DUPLICATE_NUMBER")[0];
+  assert.equal(colon.dedupeKey, "TENDER_DUPLICATE_NUMBER:TENDER:26%3A1", "a ':' is encoded once");
+  assert.equal(colon.subject.id, "26%3A1");
   assert.ok(!JSON.stringify(d).includes("$") && assertNoMoney(JSON.stringify(s)), JSON.stringify(d));
 });
 
 test("T1 words: a received tender reads 'not started'", () => {
   const s = tenderSignals(board([t({ id: "a", dueDate: "2026-11-26", assignee: "nick" })]), FRI);
   assert.equal(kinds(s, "TENDER_OVERDUE")[0].title, "Tender 26_a Job a was due 2026-11-26 and is still not started (Nick)");
+});
+
+test("TC-003: a cut-off register closes nothing - an open tender finding is left exactly as it was", () => {
+  const st = new Store();
+  const b = board([t({ id: "late", dueDate: "2026-11-20" })]);
+  st.run(buildSignals({ ...EMPTY, today: FRI, tenders: b }), FRI);
+  const before = JSON.stringify(st.rows);
+  const cut = { ...board([]), cutOff: true, rawCount: 2006 }; // the late one fixed or gone - nobody can tell
+  const ops = st.run(buildSignals({ ...EMPTY, today: "2026-11-30", tenders: cut }), "2026-11-30", notChecked({ wonTenders: [], labourVsBudget: [], tenders: cut }));
+  assert.equal(ops.length, 0);
+  assert.equal(JSON.stringify(st.rows), before);
+});
+
+// ---------- TC-004: amounts in words from Estimating ----------
+
+test("TC-004: amounts in names, assignee names and quote numbers never reach a finding", () => {
+  const b = { ...board([
+    t({ id: "a", name: "Ab $5000", dueDate: "2026-11-26" }),
+    t({ id: "b", name: "Fitout ＄1,200,000 stage 2", dueDate: "2026-11-26" }),
+    t({ id: "c", name: "Tower 1.2M and 5k extras", dueDate: "2026-11-26", assignee: "rich" }),
+    t({ id: "d", quoteNo: "$5,000", name: "Dup one", dueDate: "2026-12-20" }), t({ id: "e", quoteNo: "$5,000", name: "Dup two", dueDate: "2026-12-20" }),
+    t({ id: "f", quoteNo: "1.2M", name: "Odd number", dueDate: "2026-11-26" }),
+  ]), people: [{ key: "rich", name: "Rich ﹩500 Smith" }] };
+  const s = tenderSignals(b, FRI);
+  const by = (id: string) => s.find((x) => x.subject.id === id && x.kind === "TENDER_OVERDUE")!;
+  assert.match(by("a").title, /^Tender 26_a Ab was due/);
+  assert.match(by("b").title, /^Tender 26_b Fitout stage 2 was due/);
+  assert.match(by("c").title, /^Tender 26_c Tower and extras was due .* \(Rich Smith\)$/);
+  assert.equal(by("c").values.assignee, "Rich Smith");
+  assert.match(by("f").title, /^Tender \(number not shown\) Odd number was due/);
+  assert.equal(by("f").values.quoteNo, "(number not shown)");
+  const dup = s.find((x) => x.kind === "TENDER_DUPLICATE_NUMBER")!;
+  assert.equal(dup.subject.name, "(number not shown)");
+  assert.match(dup.title, /^Quote number \(number not shown\) is used by 2 tenders: Dup one; Dup two$/);
+  for (const x of s) {
+    const text = JSON.stringify(x);
+    assert.ok(!/[$＄﹩]/u.test(text) && assertNoMoney(text), `no dollar sign in ${x.dedupeKey}`);
+    assert.ok(!/1,200,000|\b5000\b|5,000|1\.2M|\b5k\b|\b500\b/i.test(text.replace(/%24|%2C/g, "")), `no amount in ${x.dedupeKey}: ${text}`);
+  }
+});
+
+// ---------- TC-001: nothing leaves the directors' view quietly; the Building Agent never changes one ----------
+
+test("TC-001 B: a tender finding Done / Snoozed / marked a false alarm while still true stays on the Directors overview, marked", () => {
+  const f = (x: Partial<ClosedStillTrue>): ClosedStillTrue => ({
+    ruleCode: "TENDER_OVERDUE", dedupeKey: "TENDER_OVERDUE:TENDER:a", status: "RESOLVED", signalClearedAt: null, resolvedWhileFiring: true,
+    resolvedBy: "Pat", dismissedBy: null, dismissKind: null, suppressUntil: null, ...x,
+  });
+  const none = new Set<string>();
+  assert.equal(stillShowingNote(f({}), none), "Done by Pat - still overdue");
+  assert.equal(stillShowingNote(f({ status: "DISMISSED", dismissKind: "ACCEPTED_RISK", dismissedBy: "Sam", suppressUntil: "2026-12-05", ruleCode: "TENDER_DUE_SOON_UNASSIGNED" }), none),
+    "Snoozed by Sam until 2026-12-05 - still due soon with nobody assigned");
+  assert.equal(stillShowingNote(f({ status: "DISMISSED", dismissKind: "FALSE_ALARM", dismissedBy: "Sam", ruleCode: "TENDER_DUPLICATE_NUMBER" }), none),
+    "Marked a false alarm by Sam - the number is still shared");
+  assert.equal(stillShowingNote(f({ signalClearedAt: new Date() }), none), null, "the rule stopped firing: drops off as normal");
+  assert.equal(stillShowingNote(f({ resolvedWhileFiring: false }), none), null, "resolved by the System / after it cleared: not shown");
+  assert.equal(stillShowingNote(f({}), new Set(["TENDER_OVERDUE:TENDER:a"])), null, "an open finding has taken its place: that one shows instead");
+});
+
+test("TC-001 C: the Building Agent login reads tender findings but never acts on one; its card has no Done / Snooze there", () => {
+  const agent = { id: "ai", name: "Operations AI", email: "IliesA+Agent@loboscontracting.com.au", role: "MANAGER", directorAccess: false };
+  const mgr = { ...agent, email: "m@t" };
+  for (const kind of TENDER_KINDS) {
+    const f = { ruleCode: kind, audience: "COMMERCIAL" };
+    assert.equal(agentRefusedOn(agent, f), true, kind);
+    assert.equal(canActOnThisFinding(agent, f), false, `${kind}: no action, query or snooze`);
+    assert.equal(canSeeThisFinding(agent, f), true, `${kind}: still reads it`);
+    assert.equal(canActOnThisFinding(mgr, f), true, `${kind}: a Manager still acts`);
+  }
+  assert.equal(agentRefusedOn(agent, { ruleCode: "NO_SUPERVISOR" }), false, "other kinds unchanged");
+  assert.equal(canActOnThisFinding(agent, { ruleCode: "NO_SUPERVISOR", audience: "OPERATIONAL" }), true);
+  assert.equal(AGENT_NO_TENDER_WRITE, "The Building Agent login can't change a tender finding.");
+  const card = buildCard([cf({ id: "t" }), cf({ id: "o", ruleCode: "NO_SUPERVISOR", audience: "OPERATIONAL", href: "/command" })], "OPERATIONS", new Set(), agent);
+  const ls = [...card.top, ...card.more].flatMap((e) => (e.kind === "ONE" ? [e.line] : e.items));
+  assert.equal(ls.find((l) => l.id === "t")!.canAct, false, "the tender line: no Done / Snooze");
+  assert.equal(ls.find((l) => l.id === "o")!.canAct, true, "other lines unchanged");
+  const mine = buildCard([cf({ id: "t" })], "OPERATIONS", new Set(), mgr);
+  assert.equal(mine.top[0].kind === "ONE" && mine.top[0].line.canAct, true);
 });

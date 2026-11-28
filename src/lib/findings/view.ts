@@ -44,7 +44,33 @@ export type FindingDTO = {
   href: string | null; subjectName: string; projectId: string | null; provisional: boolean;
   firstSeenAt: string; lastSeenAt: string; signalClearedAt: string | null; ownerName: string | null;
   lesson?: { id: string; title: string; lesson: string }; // phase 5a: a published lesson from last time (same rule and subject) - only when there is one
+  // TC-001 B: a both-screens finding someone closed (Done / Snoozed / false alarm) while its rule still finds it - kept
+  // on the Directors overview with these words, so it never leaves the directors' view quietly while still true.
+  stillShowing?: string;
 };
+
+// TC-001 B (Ilies approved, 28 Nov 2026: "approve all"): the Directors overview also lists a both-screens finding
+// (the tender checks) that was dismissed, snoozed or marked done while its rule still fires. "Still fires" = the
+// engine hasn't marked the signal cleared since (it does that for RESOLVED and DISMISSED findings too), and no open
+// finding has taken its place. Once the rule stops firing it drops off as normal.
+export type ClosedStillTrue = {
+  ruleCode: string; dedupeKey: string; status: string; signalClearedAt: Date | null; resolvedWhileFiring: boolean;
+  resolvedBy: string | null; dismissedBy: string | null; dismissKind: string | null; suppressUntil: string | null;
+};
+const STILL: Record<string, string> = {
+  TENDER_OVERDUE: "still overdue", TENDER_DUE_SOON_UNASSIGNED: "still due soon with nobody assigned",
+  TENDER_DUE_SOON_NOT_STARTED: "still due soon and not started", TENDER_DUPLICATE_NUMBER: "the number is still shared",
+  TENDER_NO_DUE_DATE: "still no due date",
+};
+export function stillShowingNote(f: ClosedStillTrue, openKeys: ReadonlySet<string>): string | null {
+  if (f.signalClearedAt || openKeys.has(f.dedupeKey)) return null;
+  const still = STILL[f.ruleCode] ?? "the rule still finds it";
+  const who = (n: string | null) => (n ? ` by ${n}` : "");
+  if (f.status === "RESOLVED" && f.resolvedWhileFiring) return `Done${who(f.resolvedBy)} - ${still}`;
+  if (f.status === "DISMISSED" && f.dismissKind === "ACCEPTED_RISK") return `Snoozed${who(f.dismissedBy)}${f.suppressUntil ? ` until ${f.suppressUntil}` : ""} - ${still}`;
+  if (f.status === "DISMISSED") return `Marked a false alarm${who(f.dismissedBy)} - ${still}`;
+  return null;
+}
 
 const RANK: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, INFO: 3 };
 

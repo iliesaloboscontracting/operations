@@ -31,7 +31,7 @@ export type BoardState =
   | { state: "UNREACHABLE" }
   | { state: "REFUSED"; status: number; code?: string; error?: string }
   | { state: "BAD_FORMAT" }
-  | { state: "OK"; board: TendersBoardV1 };
+  | { state: "OK"; board: TendersBoardV1; rawCount: number }; // rawCount (TC-003): rows Estimating sent, before any was dropped or cut - never sent to a browser
 
 export async function loadBoard(period: { from?: string; to?: string }): Promise<BoardState> {
   const key = boardSecret();
@@ -43,7 +43,8 @@ export async function loadBoard(period: { from?: string; to?: string }): Promise
   if (r.status === 0) return { state: "UNREACHABLE" };
   if (r.status !== 200 || !r.body) return { state: "REFUSED", status: r.status, code: r.body?.code, error: r.body?.error };
   if (r.body.schema_version !== BOARD_SCHEMA || !Array.isArray(r.body.tenders)) return { state: "BAD_FORMAT" };
-  return { state: "OK", board: toBoardDto(r.body) }; // TND-002: the agreed fields only
+  // TND-002: the agreed fields only. rawCount stays on the server (the Tenders tab route sends `board` only).
+  return { state: "OK", board: toBoardDto(r.body), rawCount: r.body.tenders.length };
 }
 
 const keyOrOff = () => boardSecret();

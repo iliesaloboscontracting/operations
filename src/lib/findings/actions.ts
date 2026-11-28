@@ -12,6 +12,7 @@
 import { isOwner } from "../owner";
 import { BOTH_SCREENS_KINDS, COORDINATOR_KINDS, SNOOZE_MAX_DAYS, onDirectorsScreen, screenFor } from "./config";
 import { addDays } from "../dates";
+import { BUILDING_AGENT_EMAIL } from "../session";
 
 export type Actor = { id: string; name: string; email: string; role: string; directorAccess: boolean };
 export type FindingAction = "ACKNOWLEDGE" | "ASSIGN" | "RESOLVE" | "DISMISS" | "COMMENT" | "VERIFY";
@@ -46,7 +47,15 @@ export function canSeeThisFinding(u: Pick<Actor, "email" | "role" | "directorAcc
   if (!canSeeFinding(u, f.audience)) return false;
   return !(u.role === "DIRECTOR" && !onDirectorsScreen(f)); // a kind on both screens (the tender checks) too
 }
+// TC-001 C (Ilies approved, 28 Nov 2026: "approve all"): the Building Agent login (Operations AI) reads the
+// both-screens findings (the tender checks) but never changes one - no Done, Snooze, dismiss, assign, comment,
+// verify or query. Same rule as the bins' refuseAgent: known by its email (BUILDING_AGENT_EMAIL).
+export const AGENT_NO_TENDER_WRITE = "The Building Agent login can't change a tender finding.";
+export const isBuildingAgent = (u: Pick<Actor, "email">) => (u.email ?? "").trim().toLowerCase() === BUILDING_AGENT_EMAIL.toLowerCase();
+export const agentRefusedOn = (u: Pick<Actor, "email">, f: Pick<FindingRef, "ruleCode">) => BOTH_SCREENS_KINDS.has(f.ruleCode) && isBuildingAgent(u);
+
 export function canActOnThisFinding(u: Pick<Actor, "email" | "role" | "directorAccess">, f: FindingRef): boolean {
+  if (agentRefusedOn(u, f)) return false;
   if (screenFor(f) === "DIRECTORS") return canActOnFindings(u);
   // On both screens (the tender checks, 28 Nov 2026): whoever may act on either screen.
   if (BOTH_SCREENS_KINDS.has(f.ruleCode) && canActOnFindings(u)) return true;

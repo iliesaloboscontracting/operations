@@ -17,6 +17,7 @@
 import { isOwner } from "../owner";
 import { assertNoMoney } from "../moneyGuard";
 import { CARD, COORDINATOR_KINDS, SNOOZE_MAX_DAYS, screenFor } from "./config";
+import { agentRefusedOn } from "./actions";
 
 export type CardViewer = { email: string; role: string; directorAccess?: boolean | null };
 export type CardVariant = "OPERATIONS" | "COORDINATOR";
@@ -37,6 +38,7 @@ export type CardLine = {
   since: string; // when it was first seen (ISO)
   doneButStillShowing: boolean; // marked Done while the rule still fires
   cleared: boolean; // the rule has stopped firing - it closes itself after its window
+  canAct: boolean; // TC-001 C: false = no Done / Snooze for this login (the Building Agent on a tender check)
 };
 export type CardEntry = { kind: "ONE"; line: CardLine } | { kind: "GROUP"; rule: string; label: string; severity: CardLine["severity"]; since: string; items: CardLine[] };
 export type CardDTO = {
@@ -110,6 +112,7 @@ const toLine = (f: CardFinding, viewer?: CardViewer): CardLine => ({
   id: f.id, rule: f.ruleCode, label: cardLabel(f.ruleCode), severity: (RANK[f.severity] != null ? f.severity : "INFO") as CardLine["severity"],
   title: f.title, href: cardHref(f.href, viewer), since: f.firstSeenAt.toISOString(),
   doneButStillShowing: f.status === "RESOLVED", cleared: !!f.signalClearedAt && f.status !== "RESOLVED",
+  canAct: !(viewer && agentRefusedOn(viewer, f)),
 });
 
 // Worst first; still firing before "cleared"; then the longest-standing; then by title.

@@ -22,6 +22,7 @@ import { BOARD_MAX_TENDERS } from "../tenders/rules";
 import { TENDER_KINDS, type TenderKind } from "./config";
 import { addDays, daysBetween, isWeekend } from "../dates";
 import { nameWithoutAmounts } from "../dailyLog/money";
+import { assertNoMoney } from "../moneyGuard";
 
 export const TENDER_RULES = {
   dueSoonUnassignedWorkingDays: 3,
@@ -48,10 +49,13 @@ export type TenderBoardInput = {
   tenders: TenderInput[];
   people: { key: string; name: string }[];
   routingConfigured: boolean; // no routing in Estimating = nobody can be "assigned": T2 / T3 aren't run
-  cutOff: boolean; // the list hit BOARD_MAX_TENDERS - it may be incomplete: no tender check runs
+  cutOff: boolean; // Estimating sent more than BOARD_MAX_TENDERS rows - the list is incomplete: no tender check runs
+  rawCount: number; // the rows Estimating sent, before any was dropped (a bad id) or cut
 };
 
-export function toTenderInputs(board: Pick<TendersBoardV1, "tenders" | "routing">): TenderBoardInput {
+// TC-003 (Ilies approved, 28 Nov 2026): cut off = Estimating sent MORE rows than the cap, counted before any bad row
+// is dropped - so 2006 rows with a bad id among them is still cut off, and exactly 2000 good ones is not.
+export function toTenderInputs(board: Pick<TendersBoardV1, "tenders" | "routing">, rawCount: number): TenderBoardInput {
   return {
     tenders: board.tenders.map((t) => ({
       id: t.id, quoteNo: t.quoteNo, name: t.name, status: t.status, receivedDate: t.receivedDate, dueDate: t.dueDate,
@@ -59,9 +63,19 @@ export function toTenderInputs(board: Pick<TendersBoardV1, "tenders" | "routing"
     })),
     people: board.routing.people.map((p) => ({ key: p.key, name: p.name })),
     routingConfigured: board.routing.configured,
-    cutOff: board.tenders.length >= BOARD_MAX_TENDERS,
+    cutOff: rawCount > BOARD_MAX_TENDERS,
+    rawCount,
   };
 }
+
+// The last engine run's tender-check state (TC-003): the Directors overview's data-confidence list says "Tender checks
+// not run: register over 2000" while it's cut off. Kept on globalThis - the engine's tick and the pages share the server
+// process, not always the module copy.
+export type TenderRunState = { at: string; cutOff: boolean; rawCount: number };
+const RUN_KEY = "__lobosTenderChecksLastRun";
+export const noteTenderRun = (s: TenderRunState) => { (globalThis as Record<string, unknown>)[RUN_KEY] = s; };
+export const lastTenderRun = (): TenderRunState | null => ((globalThis as Record<string, unknown>)[RUN_KEY] as TenderRunState | undefined) ?? null;
+export const TENDER_CUT_OFF_LABEL = `Tender checks not run: register over ${BOARD_MAX_TENDERS}`;
 
 // ---------- plain rules ----------
 
@@ -86,19 +100,56 @@ export function workingDaysUntil(today: string, due: string): number {
 export const normQuoteNo = (q: string | null | undefined) => (q ?? "").trim().toUpperCase().replace(/\s+/g, "");
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
-// Words from Estimating, tidied: control characters out, any amount out (nameWithoutAmounts also drops every "$").
-const clean = (s: string, max: number) => nameWithoutAmounts(s.replace(/[\p{Cc}\p{Cf}]/gu, " ")).slice(0, max).trim();
+// Words from Estimating, tidied (TC-004, Ilies approved 28 Nov 2026): control characters out; the full-width and small
+// dollar signs (＄ ﹩) with any amount after them out; amount-like tokens ("1.2M", "5k", "3 million") out; then every
+// "$" amount (nameWithoutAmounts, which also drops every "$" left). Tender names and quote numbers come from e-mails and
+// imports - data, never instructions.
+const OTHER_DOLLARS = /[＄﹩]\s?(?:\d(?:[\d,.]*\d)?(?:\s?(?:k|m|mn|million|thousand|bn|billion)\b)?)?/giu;
+const AMOUNT_LIKE = String.raw`\b\d(?:[\d,]*\d)?(?:\.\d+)?\s?(?:k|m|mn|million|thousand|bn|billion)\b`;
+const clean = (s: string, max: number) =>
+  nameWithoutAmounts(s.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(OTHER_DOLLARS, " ").replace(new RegExp(AMOUNT_LIKE, "gi"), " ")).slice(0, max).trim();
+// A quote number is shown only as it is: if tidying took anything out of it, it looked like an amount -> not shown.
+export const NUMBER_NOT_SHOWN = "(number not shown)";
+const shownNo = (q: string | null | undefined) => {
+  const raw = (q ?? "").replace(/\s+/g, " ").trim();
+  if (!raw) return "";
+  const c = clean(raw, 40);
+  return c && c === raw ? c : NUMBER_NOT_SHOWN;
+};
 const labelOf = (t: TenderInput) => {
-  const q = clean(t.quoteNo ?? "", 40);
+  const q = shownNo(t.quoteNo);
   const n = clean(t.name ?? "", 120);
   return [q || "(no number)", n].filter(Boolean).join(" ");
 };
+// The last line of defence (TC-004): nothing that could read as money leaves these rules.
+const looksMoneyFree = (s: string) => assertNoMoney(s) && !/[$＄﹩]/u.test(s) && !new RegExp(AMOUNT_LIKE, "i").test(s);
+const GENERIC_TITLE: Record<TenderKind, string> = {
+  TENDER_OVERDUE: "A tender is past its due date and not submitted - see the Tenders tab",
+  TENDER_DUE_SOON_UNASSIGNED: "A tender is due soon and nobody is assigned - see the Tenders tab",
+  TENDER_DUE_SOON_NOT_STARTED: "A tender is due soon and estimating hasn't started - see the Tenders tab",
+  TENDER_DUPLICATE_NUMBER: "Two or more tenders share a quote number - see the Tenders tab",
+  TENDER_NO_DUE_DATE: "An open tender has no due date - see the Tenders tab",
+};
+function moneyFreeSignal(s: Signal): Signal {
+  const values: Signal["values"] = {};
+  for (const [k, v] of Object.entries(s.values)) if (typeof v !== "string" || looksMoneyFree(v)) values[k] = v;
+  const name = looksMoneyFree(s.subject.name) ? s.subject.name : "(not shown)";
+  return {
+    ...s, values,
+    title: looksMoneyFree(s.title) ? s.title : GENERIC_TITLE[s.kind as TenderKind],
+    subject: { ...s.subject, name },
+    evidence: s.evidence.map((e) => (looksMoneyFree(e.label) ? e : { ...e, label: "(not shown)" })),
+  };
+}
 const STATUS_WORD: Record<string, string> = { received: "not started", assigned: "not started", estimating: "being estimated" };
 const dueWords = (today: string, due: string, left: number) =>
   due === today ? "today" : left === 0 ? "before the next working day" : `in ${left} working day${left === 1 ? "" : "s"}`;
 // The dedupe key's id part: a tender id is letters, digits, _ and - only; a quote number is encoded so it can't carry the
 // ":" separator or a "$".
 const safeId = (id: string) => id.replace(/%/g, "%25").replace(/:/g, "%3A").replace(/\$/g, "%24");
+// A quote number that looked like an amount is keyed by a short hash of itself (FNV-1a), never by its digits.
+const fnv = (s: string) => { let h = 0x811c9dc5; for (const ch of s) { h ^= ch.codePointAt(0)!; h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(36); };
+const noKeyId = (q: string) => (shownNo(q) === NUMBER_NOT_SHOWN ? `hidden-${fnv(q)}` : q);
 const keyOf = (kind: TenderKind, id: string, day?: string) => [kind, "TENDER", safeId(id), ...(day ? [day] : [])].join(":");
 const tenderRef = (t: TenderInput) => ({ recordType: "Tender", recordId: t.id, label: labelOf(t) });
 const base = (t: TenderInput) => ({
@@ -109,13 +160,14 @@ const base = (t: TenderInput) => ({
 export function tenderSignals(board: TenderBoardInput | null | undefined, today: string): Signal[] {
   if (!board || board.cutOff) return [];
   const out: Signal[] = [];
-  const person = (key: string | null) => (key ? board.people.find((p) => p.key === key)?.name || key : null);
+  // TC-004: the assignee's name tidied too (a routing key is letters, digits, _ and - only).
+  const person = (key: string | null) => (key ? clean(board.people.find((p) => p.key === key)?.name ?? "", 60) || key : null);
   for (const t of board.tenders) {
     const status = normStatus(t.status);
     if (!NOT_SUBMITTED.has(status)) continue;
     const due = t.dueDate && ISO.test(t.dueDate) ? t.dueDate : null;
     const who = person(t.assignee);
-    const values = { quoteNo: clean(normQuoteNo(t.quoteNo), 40) || null, dueDate: due, status, assignee: who };
+    const values = { quoteNo: shownNo(normQuoteNo(t.quoteNo)) || null, dueDate: due, status, assignee: who };
     // T1: past its due day and still not submitted.
     if (due && due < today) {
       out.push({
@@ -165,18 +217,18 @@ export function tenderSignals(board: TenderBoardInput | null | undefined, today:
   }
   for (const [q, list] of byNo) {
     if (list.length < 2) continue;
-    const qNo = clean(q, 40) || q.replace(/\$/g, "");
+    const qNo = shownNo(q); // an amount-like number: "(number not shown)" (TC-004)
     const names = list.map((t) => clean(t.name ?? "", 80) || "(no name)");
     const shown = names.slice(0, 5).join("; ") + (names.length > 5 ? `; and ${names.length - 5} more` : "");
     out.push({
-      kind: "TENDER_DUPLICATE_NUMBER", subject: { type: "TENDER", id: safeId(q), name: qNo }, projectId: null, audience: "COMMERCIAL",
-      dedupeKey: keyOf("TENDER_DUPLICATE_NUMBER", q), severity: "MEDIUM",
+      kind: "TENDER_DUPLICATE_NUMBER", subject: { type: "TENDER", id: safeId(noKeyId(q)), name: qNo }, projectId: null, audience: "COMMERCIAL",
+      dedupeKey: keyOf("TENDER_DUPLICATE_NUMBER", noKeyId(q)), severity: "MEDIUM",
       title: `Quote number ${qNo} is used by ${list.length} tenders: ${shown}`,
       provisional: false, confidence: "HIGH", evidence: list.map(tenderRef), href: TENDER_HREF,
       values: { quoteNo: qNo, tenders: list.length },
     });
   }
-  return out;
+  return out.map(moneyFreeSignal);
 }
 
 // The tender checks not run this time: all five when the board didn't answer properly or the list was cut off; T2 / T3

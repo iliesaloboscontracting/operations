@@ -13,10 +13,11 @@ import { weeklyByCategory } from "../trackingView";
 import { LABOUR_BACKFILL_CUTOFF, loadTracking } from "../trackingData";
 import type { ProjectCostDTO } from "../types";
 import { NOT_YET_AVAILABLE, THRESHOLDS } from "./dictionary";
-import { toFindingDTO, sortFindings } from "../findings/view";
+import { stillShowingNote, toFindingDTO, sortFindings } from "../findings/view";
 import { lessonHints } from "../lessons/store";
 import { companyHealth } from "./health";
-import { onDirectorsScreen } from "../findings/config";
+import { BOTH_SCREENS_KINDS, onDirectorsScreen } from "../findings/config";
+import { TENDER_CUT_OFF_LABEL, lastTenderRun } from "../findings/tenderRules";
 import { pipelineTile } from "./pipeline";
 import { OFFICE_KINDS } from "../requestTypes";
 import { loadPipelineState } from "./pipelineFeed";
@@ -189,12 +190,22 @@ export async function loadDirectorOverview() {
     loadXeroClaims(),
   ]);
   const claims = claimsOverview(xeroClaims, projects, today, now);
+  const tenderRun = lastTenderRun(); // TC-003: the engine's last read of the tender register
   // Task J: the directors' box shows director-level findings only; the rest are on Operations -> Attention.
   // The tender checks (28 Nov 2026) are on both screens - here and on the Operations card.
   const directorFindings = openFindings.filter(onDirectorsScreen);
+  // TC-001 B (Ilies approved, 28 Nov 2026): a both-screens finding a Manager / Admin closed (Done, Snooze, false alarm)
+  // while its rule still finds it stays here, marked - nothing leaves the directors' view quietly while still true.
+  const openKeys = new Set(openFindings.map((f) => f.dedupeKey));
+  const closedStillTrue = (await prisma.finding.findMany({
+    where: { ruleCode: { in: [...BOTH_SCREENS_KINDS] }, signalClearedAt: null, OR: [{ status: "DISMISSED" }, { status: "RESOLVED", resolvedWhileFiring: true }] },
+  })).map((f) => ({ f, note: stillShowingNote(f, openKeys) })).filter((x): x is { f: typeof x.f; note: string } => !!x.note);
   // Lessons (phase 5a): "last time on this ..." - added only to findings that have one.
   const hints = await lessonHints(directorFindings);
-  const findings = sortFindings(directorFindings.map((f) => { const d = toFindingDTO(f); const h = hints.get(f.id); return h ? { ...d, lesson: h } : d; }));
+  const findings = sortFindings([
+    ...directorFindings.map((f) => { const d = toFindingDTO(f); const h = hints.get(f.id); return h ? { ...d, lesson: h } : d; }),
+    ...closedStillTrue.map(({ f, note }) => ({ ...toFindingDTO(f), stillShowing: note })),
+  ]);
 
   const alerts = sortAlerts([
     ...trackingAlerts(tracking.attention),
@@ -243,6 +254,8 @@ export async function loadDirectorOverview() {
       { id: "invoices", label: "Invoices waiting for a person in the inbox", count: invoicesWaiting, href: "/invoices" },
       { id: "hireNoFinish", label: "Hired items with no expected finish date", count: hireNoFinish, href: "/hire" },
       { id: "hireNoRate", label: "Hired items with no rate", count: hireNoRate, href: "/hire" },
+      // TC-003: the tender checks skipped because Estimating sent more than the cap (lib/findings/tenderRules.ts).
+      ...(tenderRun?.cutOff ? [{ id: "tenderChecks", label: TENDER_CUT_OFF_LABEL, count: tenderRun.rawCount, href: "/directors/tenders" }] : []),
       ...(claims ? [
         { id: "xeroNotTied", label: "Sales invoices not tied to a job yet (Xero)", count: claims.notTiedInvoices, href: "/directors/accounts" },
         { id: "xeroDrafts", label: "Draft or awaiting approval in Xero, not counted", count: claims.drafts, href: "/directors/accounts" },
@@ -262,8 +275,8 @@ export async function loadDirectorOverview() {
     findings,
     findingsMeta: {
       checkedAt: lastSeen._max.lastSeenAt?.toISOString() ?? null,
-      open: findings.length,
-      bySeverity: findings.reduce<Record<string, number>>((m, f) => { m[f.severity] = (m[f.severity] ?? 0) + 1; return m; }, {}),
+      open: findings.filter((f) => !f.stillShowing).length, // TC-001 B: the marked closed-but-still-true ones aren't "open"
+      bySeverity: findings.filter((f) => !f.stillShowing).reduce<Record<string, number>>((m, f) => { m[f.severity] = (m[f.severity] ?? 0) + 1; return m; }, {}),
       signalCleared: findings.filter((f) => f.signalClearedAt).length,
       closedThisWeek: closedThisWeek.filter(onDirectorsScreen).length,
     },

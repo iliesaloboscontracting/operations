@@ -61,6 +61,7 @@ export default {
       T("slow", { dueDate: today, assignee: "rc-person" }), // T3: due today, assigned, not started
       T("dupa", { quoteNo: `RC${tag}-DUP`, dueDate: addDays(today, 40) }), T("dupb", { quoteNo: `rc${tag.toLowerCase()}-dup `, status: "lost", dueDate: addDays(today, -60) }), // T4
       T("nodate", { receivedDate: addDays(today, -20) }), // T5
+      T("snz", { dueDate: addDays(today, -4) }), T("dn", { dueDate: addDays(today, -5) }), // two more T1s: a Manager snoozes / marks done (TC-001 B)
     ];
     const fixed = () => [
       T("late", { name: `RC114 ${tag} late $5,000 fitout`, dueDate: addDays(today, -3), status: "submitted" }),
@@ -68,6 +69,7 @@ export default {
       T("slow", { dueDate: today, assignee: "rc-person", status: "estimating" }),
       T("dupa", { quoteNo: `RC${tag}-DUP`, dueDate: addDays(today, 40) }), T("dupb", { quoteNo: `RC${tag}-DUP2`, status: "lost", dueDate: addDays(today, -60) }),
       T("nodate", { receivedDate: addDays(today, -20), dueDate: addDays(today, 30) }),
+      T("snz", { dueDate: addDays(today, -4), status: "submitted" }), T("dn", { dueDate: addDays(today, -5), status: "submitted" }),
     ];
     let mode = "problems";
     const seen = [];
@@ -120,7 +122,7 @@ export default {
     };
     const ours = () => db.finding.findMany({ where: { ruleCode: { in: KINDS }, subjectName: { contains: tag } }, orderBy: { ruleCode: "asc" } });
     const snapshotOf = async () => JSON.stringify(await ours());
-    const raisedIds = [];
+    const raisedIds = [], seededIds = [];
 
     try {
       // ---- (1) + (2) raised ----
@@ -141,7 +143,11 @@ export default {
       t.ok(r1.wantAlert === 0 && r1.alerts === 0, "no phone alert asked for or due");
       const after1 = await ours();
       raisedIds.push(...after1.map((f) => f.id));
-      t.ok(after1.length === 5 && after1.every((f) => f.status === "OPEN"), `five tender findings open on the copy (${after1.length})`);
+      const sid = (x) => `rc114-${tag}-${x}`;
+      const bySubject = Object.fromEntries(after1.map((f) => [f.subjectId, f]));
+      const EXTRA = new Set([bySubject[sid("snz")]?.id, bySubject[sid("dn")]?.id]);
+      const mainIds = after1.filter((f) => !EXTRA.has(f.id)).map((f) => f.id);
+      t.ok(after1.length === 7 && after1.every((f) => f.status === "OPEN") && mainIds.length === 5, `seven tender findings open on the copy - the five kinds plus two more overdue (${after1.length})`);
       t.ok(after1.every((f) => noMoney(`${f.title} ${f.currentValue} ${f.subjectName}`) && !`${f.title}${f.currentValue}`.includes("$")), "no $ in what was stored");
 
       // ---- (3) skipped, not closed ----
@@ -156,14 +162,13 @@ export default {
       }
 
       // ---- (4) who sees them ----
-      const byKind = Object.fromEntries(after1.map((f) => [f.ruleCode, f]));
       const ids = new Set(after1.map((f) => f.id));
       const want = { OWNER: "/directors/tenders", ADMIN: "/directors/tenders", MANAGER_DIRECTOR: "/directors/tenders", ADMIN_PLAIN: "/estimating", MANAGER: null };
       for (const [who, href] of Object.entries(want)) {
         const r = await c.json("/api/findings/card", who);
         const mineL = lines(r.body).filter((l) => ids.has(l.id));
         const gaps = (r.body?.dataGaps ?? []).filter((l) => ids.has(l.id));
-        t.ok(r.status === 200 && mineL.length === 4 && gaps.length === 1 && gaps[0].rule === "TENDER_NO_DUE_DATE", `${who}: the four tender lines on the card, the no-due-date one under data gaps`, JSON.stringify({ s: r.status, n: mineL.length, g: gaps.length }));
+        t.ok(r.status === 200 && mineL.length === 6 && gaps.length === 1 && gaps[0].rule === "TENDER_NO_DUE_DATE", `${who}: the six tender lines on the card, the no-due-date one under data gaps`, JSON.stringify({ s: r.status, n: mineL.length, g: gaps.length }));
         t.ok([...mineL, ...gaps].every((l) => l.href === href), `${who}: each Fix link is one they can open (${href ?? "none"})`, JSON.stringify([...mineL, ...gaps].map((l) => l.href)));
         const mineText = JSON.stringify([...mineL, ...gaps]);
         t.ok(noMoney(mineText) && !mineText.includes("$") && !JSON.stringify(r.body).includes(String(VALUE)) && !JSON.stringify(r.body).includes(String(SUBMITTED)), `${who}: no money in the tender lines (and no feed value anywhere on the card)`);
@@ -174,11 +179,11 @@ export default {
       for (const who of ["OWNER", "ADMIN", "MANAGER_DIRECTOR", "DIRECTOR"]) {
         const ov = await c.json("/api/directors/overview", who);
         const df = (ov.body?.findings ?? []).filter((f) => ids.has(f.id));
-        t.ok(ov.status === 200 && df.length === 5, `${who}: the Directors overview lists all five`, JSON.stringify({ s: ov.status, n: df.length }));
+        t.ok(ov.status === 200 && df.length === 7, `${who}: the Directors overview lists all seven`, JSON.stringify({ s: ov.status, n: df.length }));
         t.ok(noMoney(JSON.stringify(df)) && !JSON.stringify(df).includes("$"), `${who}: no money in them there`);
       }
       for (const who of ["MANAGER", "ADMIN_PLAIN"]) t.status(await c.json("/api/directors/overview", who), 403, `${who}: no Directors overview`);
-      const one = byKind.TENDER_OVERDUE;
+      const one = bySubject[sid("late")];
       const d = await c.json(`/api/findings/${one.id}`, "DIRECTOR");
       t.ok(d.status === 200 && d.body?.canAct === true, "a DIRECTOR login reads one and may act on it", JSON.stringify({ s: d.status, a: d.body?.canAct }));
       t.ok(noMoney(JSON.stringify(d.body)) && !JSON.stringify(d.body).includes(String(VALUE)) && !JSON.stringify(d.body).includes(String(SUBMITTED)), "...with no money in the detail, its evidence or its history");
@@ -187,6 +192,48 @@ export default {
       t.ok(m.status === 200 && m.body?.canAct === true, "a Manager reads it and may act on it (Operations card)");
       for (const who of ["COORDINATOR", "ACCOUNTS", "YARD", "VIEWER", "TIMESHEETS"]) t.status(await c.json(`/api/findings/${one.id}`, who), 404, `${who}: can't read it`);
       t.status(await c.post(`/api/findings/${one.id}`, "COORDINATOR", { action: "DISMISS", kind: "ACCEPTED_RISK", reason: "x", until: addDays(today, 3) }), 404, "the coordinator can't snooze it");
+
+      // ---- TC-001 C: the Building Agent login reads them but never changes one ----
+      if (c.users.OPS_AI) {
+        const before = JSON.stringify(await db.finding.findUnique({ where: { id: one.id } }));
+        const evBefore = await db.findingEvent.count({ where: { findingId: one.id } });
+        const ag = await c.json("/api/findings/card", "OPS_AI");
+        const agLines = [...lines(ag.body), ...(ag.body?.dataGaps ?? [])].filter((l) => ids.has(l.id));
+        t.ok(ag.status === 200 && agLines.length === 7 && agLines.every((l) => l.canAct === false), "TC-001 C: the Building Agent sees the tender lines with no Done / Snooze", JSON.stringify({ s: ag.status, n: agLines.length }));
+        const agd = await c.json(`/api/findings/${one.id}`, "OPS_AI");
+        t.ok(agd.status === 200 && agd.body?.canAct === false, "...reads one, and may not act on it");
+        for (const [label, body] of [["Done", { action: "RESOLVE", note: "rc agent" }], ["Snooze", { action: "DISMISS", kind: "ACCEPTED_RISK", reason: "rc agent", until: addDays(today, 3) }],
+          ["false alarm", { action: "DISMISS", kind: "FALSE_ALARM", reason: "rc agent" }], ["acknowledge", { action: "ACKNOWLEDGE" }], ["comment", { action: "COMMENT", note: "rc agent" }]]) {
+          t.status(await c.post(`/api/findings/${one.id}`, "OPS_AI", body), 403, `TC-001 C: Building Agent ${label} on a tender finding`);
+        }
+        t.status(await c.post(`/api/findings/${one.id}/queries`, "OPS_AI", { question: "rc agent asking", userId: c.users.DIRECTOR.id }), 403, "TC-001 C: Building Agent query on a tender finding");
+        t.ok(JSON.stringify(await db.finding.findUnique({ where: { id: one.id } })) === before && (await db.findingEvent.count({ where: { findingId: one.id } })) === evBefore, "...and nothing changed (the finding and its history as they were)");
+      } else t.note("no OPS_AI test login - the Building Agent walls weren't exercised");
+
+      // ---- TC-001 B: closed by a Manager while still true -> still on the Directors overview, marked ----
+      const snz = bySubject[sid("snz")], dn = bySubject[sid("dn")];
+      t.status(await c.post(`/api/findings/${snz.id}`, "MANAGER", { action: "DISMISS", kind: "ACCEPTED_RISK", reason: "Release check: waiting on the builder", until: addDays(today, 3) }), 200, "a Manager snoozes a tender finding (still allowed)");
+      t.status(await c.post(`/api/findings/${dn.id}`, "MANAGER", { action: "RESOLVE", note: "Release check: chased it" }), 200, "a Manager marks one Done while it's still overdue");
+      const mgrName = (await db.user.findUnique({ where: { id: c.users.MANAGER.id }, select: { name: true } }))?.name ?? "";
+      for (const who of ["OWNER", "DIRECTOR"]) {
+        const ov = await c.json("/api/directors/overview", who);
+        const s1 = (ov.body?.findings ?? []).find((f) => f.id === snz.id), d1 = (ov.body?.findings ?? []).find((f) => f.id === dn.id);
+        t.ok(s1?.stillShowing === `Snoozed by ${mgrName} until ${addDays(today, 3)} - still overdue`, `${who}: the snoozed one is still on the Directors overview, marked`, JSON.stringify(s1?.stillShowing));
+        t.ok(d1?.stillShowing === `Done by ${mgrName} - still overdue`, `${who}: the Done one too, marked`, JSON.stringify(d1?.stillShowing));
+        t.ok(!(ov.body?.findings ?? []).some((f) => f.stillShowing && !KINDS.includes(f.ruleCode)), `${who}: only both-screens kinds are kept that way`);
+      }
+
+      // ---- TC-005: the other walls over HTTP ----
+      const seed = (k, ruleCode, audience, severity) => db.finding.create({ data: {
+        ruleCode, subjectType: "RESOURCE", subjectId: `rc114-${tag}-${k}`, subjectName: `RC114 ${tag} ${k}`, dedupeKey: `${ruleCode}:RESOURCE:rc114-${tag}-${k}`, openKey: `${ruleCode}:RESOURCE:rc114-${tag}-${k}`,
+        severity, audience, title: `RC114 ${tag} ${k}`, href: "/command", status: "OPEN", createdBy: "release-check" } });
+      const opsF = await seed("ops", "NO_SUPERVISOR", "OPERATIONAL", "MEDIUM"), dirF = await seed("dir", "COST_VS_CONTRACT", "COMMERCIAL", "MEDIUM");
+      seededIds.push(opsF.id, dirF.id);
+      t.status(await c.json(`/api/findings/${opsF.id}`, "DIRECTOR"), 404, "TC-005: a DIRECTOR login can't read an Operations-screen finding (NO_SUPERVISOR)");
+      t.status(await c.post(`/api/findings/${opsF.id}`, "DIRECTOR", { action: "COMMENT", note: "rc director" }), [403, 404], "TC-005: ...nor act on it (refused)");
+      t.status(await c.post(`/api/findings/${dirF.id}`, "MANAGER", { action: "RESOLVE", note: "rc manager" }), 403, "TC-005: a Manager can't act on a Directors-only finding (COST_VS_CONTRACT)");
+      const unchanged = await db.finding.findMany({ where: { id: { in: [opsF.id, dirF.id] } }, select: { status: true } });
+      t.ok(unchanged.every((f) => f.status === "OPEN"), "...and both are as they were");
 
       // ---- (6) kill switch (read-only runs) ----
       mode = "problems";
@@ -201,16 +248,18 @@ export default {
       mode = "fixed";
       const r5 = await runChild("fixed");
       t.ok(!!r5 && r5.signals.filter((s) => s.subject.name.includes(tag)).length === 0, "the fixed board raises nothing");
-      const after5 = Object.fromEntries((await ours()).map((f) => [f.ruleCode, f]));
+      const after5 = Object.fromEntries((await ours()).filter((f) => mainIds.includes(f.id)).map((f) => [f.ruleCode, f]));
+      const ov5 = await c.json("/api/directors/overview", "OWNER");
+      t.ok(!(ov5.body?.findings ?? []).some((f) => EXTRA.has(f.id)), "TC-001 B: once the rule stops firing, the snoozed / Done ones drop off the Directors overview");
       t.ok(after5.TENDER_NO_DUE_DATE?.status === "RESOLVED" && after5.TENDER_NO_DUE_DATE?.resolvedBy === "System", "T5 (INFO) closes itself on the next run");
       t.ok(KINDS.filter((k) => k !== "TENDER_NO_DUE_DATE").every((k) => OPENISH.includes(after5[k]?.status) && after5[k]?.signalClearedAt), "T1-T4 are marked cleared (they close after one clear day)", JSON.stringify(Object.values(after5).map((f) => [f.ruleCode, f.status, !!f.signalClearedAt])));
       // A clear day passes (on the copy): the cleared-at day moved back two days.
-      await db.finding.updateMany({ where: { id: { in: raisedIds }, status: { in: OPENISH } }, data: { signalClearedAt: new Date(Date.now() - 2 * 86_400_000) } });
+      await db.finding.updateMany({ where: { id: { in: mainIds }, status: { in: OPENISH } }, data: { signalClearedAt: new Date(Date.now() - 2 * 86_400_000) } });
       const r6 = await runChild("closed");
       t.ok(!!r6 && r6.alerts === 0, "no alert on closing either");
-      const after6 = await ours();
+      const after6 = (await ours()).filter((f) => mainIds.includes(f.id));
       t.ok(after6.every((f) => ["RESOLVED", "VERIFIED"].includes(f.status) && f.resolvedBy === "System"), "all five closed themselves (Resolved by System)", JSON.stringify(after6.map((f) => [f.ruleCode, f.status, f.resolvedBy])));
-      const ev = await db.findingEvent.findMany({ where: { findingId: { in: raisedIds }, action: "AUTO_RESOLVED" }, select: { findingId: true, by: true, note: true } });
+      const ev = await db.findingEvent.findMany({ where: { findingId: { in: mainIds }, action: "AUTO_RESOLVED" }, select: { findingId: true, by: true, note: true } });
       t.ok(new Set(ev.map((e) => e.findingId)).size === 5 && ev.every((e) => e.by === "System" && /rule no longer fires/.test(e.note ?? "")), "each with an AUTO_RESOLVED System event: the rule no longer fires");
       t.ok(!ev.some((e) => /past|lapsed/i.test(e.note ?? "")), "fixed, not lapsed");
 
@@ -225,6 +274,7 @@ export default {
     } finally {
       server.close();
       // Close anything still open (nothing deleted).
+      if (seededIds.length) await db.finding.updateMany({ where: { id: { in: seededIds }, status: { in: OPENISH } }, data: { status: "RESOLVED", openKey: null, resolvedBy: "release-check", resolution: "seeded by the release check" } }).catch(() => {});
       if (raisedIds.length) await db.finding.updateMany({ where: { id: { in: raisedIds }, status: { in: OPENISH } }, data: { status: "RESOLVED", openKey: null, resolvedBy: "release-check", resolution: "raised by the release check" } }).catch(() => {});
     }
   },
