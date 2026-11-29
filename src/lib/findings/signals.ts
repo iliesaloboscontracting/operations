@@ -9,10 +9,10 @@
 import type { HireItemCostDTO, JobHealth, StartAlertDTO } from "../types";
 import type { DateException, DateExceptionCode } from "../dateExceptions";
 import type { Confidence, Priority } from "../insights/kpis";
-import { addDays, daysBetween } from "../dates";
+import { addDays, daysBetween, parseISO } from "../dates";
 import { assertNoMoney } from "../moneyGuard";
 import { THRESHOLDS } from "../insights/dictionary";
-import type { UncostedInput } from "./lciRules";
+import type { FinishedCheck, UncostedInput } from "./lciRules";
 import type { TenderKind } from "./config";
 import { tenderNotChecked, tenderSignals, type TenderBoardInput } from "./tenderRules";
 
@@ -29,6 +29,7 @@ export type SignalKind =
   | "START_NOT_READY" | "NO_SUPERVISOR" | "LONE_WORKER" | "DAY_NO_LEAD" | "NIGHT_NO_LEAD" | "DAYS_NOT_CLOSED" | "CREW_SHORT" | "DATA_PLANT_NOT_BOOKED"
   | "TENDER_WON_NO_PROJECT" | "XERO_UNMATCHED" | "XERO_REAUTH" | "LABOUR_HOURS_VS_BUDGET"
   | "TIP_DOCKET_UNINVOICED" | "TIP_INVOICE_NO_DOCKET"
+  | "PROJECT_FINISHED_CHECK" // an ACTIVE project with nothing booked for 5+ working days (30 Nov 2026)
   | TenderKind; // the tender register checks (28 Nov 2026, lib/findings/tenderRules.ts)
 
 // Who may see it (design §1): OPERATIONAL = Viewer+, never a dollar figure;
@@ -220,6 +221,28 @@ export function dateSignals(rows: ProjectDateExceptions[]): Signal[] {
     evidence: [projectRef(r.projectId, r.projectName)], href: `/projects/${r.projectId}`,
     values: { code: e.code, ...(e.code === "DATE_NO_START" ? { missing: "startDate" } : {}) },
   })));
+}
+
+// "Finished?" (Ilies, 30 Nov 2026: "Board auto + Outlook proposals"; lib/findings/lciRules.ts finishedChecks): an
+// ACTIVE project with nothing booked for 5+ working days. MEDIUM - on the Operations card's to-do lines, never a push.
+// Keyed by the project only (no date - its last day is always in the past, so a dated key would lapse at once); it
+// closes the normal way once the project is Completed / Inactive or booked again. Nothing here changes the project.
+// "Fri 27 Nov" - spelt out here, not from the runtime's locale data, so the title never changes with the Node build.
+const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const dayWords = (iso: string) => {
+  const d = parseISO(iso);
+  return `${WEEKDAY[d.getDay()]} ${d.getDate()} ${MONTH[d.getMonth()]}`;
+};
+export function finishedCheckSignals(rows: FinishedCheck[] | null | undefined): Signal[] {
+  return (rows ?? []).map((r) => ({
+    kind: "PROJECT_FINISHED_CHECK", subject: { type: "PROJECT", id: r.projectId, name: r.projectName }, projectId: r.projectId,
+    dedupeKey: dedupeKeyOf("PROJECT_FINISHED_CHECK", "PROJECT", r.projectId), severity: "MEDIUM", audience: "OPERATIONAL",
+    title: `${r.projectName} - nothing booked since ${dayWords(r.lastStaffedDate)}. Finished? Mark it Completed, or Inactive if it's coming back.`,
+    provisional: false, confidence: "HIGH",
+    evidence: [projectRef(r.projectId, r.projectName)], href: `/projects/${r.projectId}`,
+    values: { lastStaffedDate: r.lastStaffedDate, workingDaysIdle: r.workingDaysIdle },
+  } satisfies Signal));
 }
 
 // ---------- readiness and people ----------
@@ -453,6 +476,7 @@ export type SignalInputs = {
   tipMismatches?: TipMismatchInput | null; // Receipts R3
   // The tender checks (28 Nov 2026): null = Estimating didn't answer properly (all five skipped this run)
   tenders?: TenderBoardInput | null;
+  finishedChecks?: FinishedCheck[] | null; // "Finished?" (30 Nov 2026): ACTIVE, nothing booked for 5+ working days
 };
 
 // Which signal kinds weren't looked at this run, so the engine leaves their
@@ -473,6 +497,7 @@ export function buildSignals(i: SignalInputs): Signal[] {
     ...uncostedSignals(i.uncosted),
     ...hireSignals(i.projects, i.idleHire, i.overdueHire, i.today, i.rules),
     ...dateSignals(i.dates),
+    ...finishedCheckSignals(i.finishedChecks),
     ...startSignals(i.starts),
     ...supervisorSignals(i.supervisorGaps),
     ...crewSignals(i.crewShortDays, i.crewAvailable),

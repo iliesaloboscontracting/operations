@@ -462,14 +462,16 @@ export default function CalendarPage() {
         </>
       )}
       {view !== "day" && !loading && noDatesShown.length > 0 && (
-        // Projects that can't be drawn (12 Nov 2026): no start date, or paused with no date to come back. Collapsed,
+        // Projects that can't be drawn (12 Nov 2026): no start date, or paused with no date to come back, or (30 Nov
+        // 2026) active with a TBC finish and nothing on the board since its start. Collapsed,
         // so the gap is visible without taking over the page.
         <details className="mt-3 rounded-lg border border-edge bg-panel px-3 py-2 text-sm">
           <summary className="cursor-pointer select-none text-xs font-semibold uppercase tracking-wide text-gray-400">
             No dates yet ({noDatesShown.length})
           </summary>
           <p className="mt-1 text-[11px] text-gray-500">
-            Not drawn on the calendar: set a start date (and expected completion) on the project page to show its span.
+            Not drawn on the calendar: set a start date (and expected completion) on the project page, or book it on
+            the board, to show its span.
           </p>
           <ul className="mt-2 grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
             {noDatesShown.map((p) => {
@@ -486,7 +488,11 @@ export default function CalendarPage() {
                   <span className="text-gray-500">
                     {" "}
                     · {statusLabel(p.status).toLowerCase()},{" "}
-                    {p.reason === "NO_RESTART" ? "paused, finish TBC, no restart date" : "no start date"}
+                    {p.reason === "NO_RESTART"
+                      ? "paused, finish TBC, no restart date"
+                      : p.reason === "NOTHING_BOOKED"
+                      ? "finish TBC, nothing on the board since its start"
+                      : "no start date"}
                   </span>
                 </li>
               );

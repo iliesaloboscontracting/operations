@@ -18,7 +18,7 @@ import { LCI_RULES, TENDER_KINDS, isTestProject, rulesOff } from "./config";
 import { loadBoard } from "../tenders/board";
 import { noteTenderRun, tenderBoardPeriod, toTenderInputs, type TenderBoardInput } from "./tenderRules";
 import { BOARD_MAX_TENDERS } from "../tenders/rules";
-import { groupUncosted, lciDateExceptions, restartAlerts, supervisorGapsLci, uncostedDayCounts, type UncostedInput, type UncostedLine } from "./lciRules";
+import { finishedChecks, groupUncosted, lciDateExceptions, restartAlerts, supervisorGapsLci, uncostedDayCounts, type UncostedInput, type UncostedLine } from "./lciRules";
 
 export const TRACKING_RULES: TrackingRules = {
   watchAt: WATCH_AT, actAt: ACT_AT, recentDays: ATTENTION_RECENT_DAYS,
@@ -40,6 +40,11 @@ export async function loadSignals() {
   const dates = lciDateExceptions(projects.map((p) => ({
     projectId: p.id, projectName: p.name, startDate: p.startDate, firstJobDate: board.get(p.id)?.firstJobDate ?? null,
     exceptions: dateExceptionList(p, board.get(p.id), d.today),
+  })), d.today);
+  // "Finished?" (30 Nov 2026): ACTIVE projects with nothing booked for 5+ working days, from the same board dates.
+  const finished = finishedChecks(projects.map((p) => ({
+    projectId: p.id, projectName: p.name, status: p.status,
+    lastStaffedDate: board.get(p.id)?.lastJobDate ?? null, nextBookedDate: board.get(p.id)?.nextJobDate ?? null,
   })), d.today);
   // Restarts on inactive projects, checked like starts; supervisor gaps per project-day.
   const restarts = await loadRestarts(d.today);
@@ -80,6 +85,7 @@ export async function loadSignals() {
       labourVsBudget,
       tipMismatches: tips,
       tenders,
+      finishedChecks: finished,
   });
   return {
     today: d.today,

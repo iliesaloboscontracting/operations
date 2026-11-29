@@ -3,7 +3,8 @@
 // server imports, so `npm test` (calendarTiles.test.ts) checks exactly what the page draws:
 //
 //  - bars:    each project becomes ONE continuous bar per run of days - its planned span (lib/calendarSpans.ts: start ->
-//             expected finish, or to the edge of the view when the finish is TBC, carried on when past the finish) joined
+//             expected finish, or to the board's last booked day when the finish is TBC - 30 Nov 2026 - carried on when
+//             past the finish) joined
 //             with the days it is on the board. Booked days outside the plan (a project with no dates, like the Yard, or
 //             jobs after the finish) are bar days too; back-to-back booked days join into one bar, and a weekend between
 //             two booked days is bridged so a Monday-to-Friday job reads as one tile.
@@ -32,8 +33,11 @@ export interface Bar {
   to: string;
   kinds: DayKind[]; // one per day, from .. to
   contStart: boolean; // the planned span carries on before the view
-  contEnd: boolean; // ... and after it (a TBC finish always does)
-  fadeEnd: boolean; // finish TBC: the bar fades out at its end
+  contEnd: boolean; // ... and after it (a TBC finish only when it is booked past the view)
+  fadeEnd: boolean; // finish TBC and booked on past the view: the bar fades out at its end
+  // Finish TBC and the bar stops here, at the board's last booked day (or a one-day stub on a start to come): a dashed
+  // end and "finish TBC" (30 Nov 2026 - it no longer runs on to the edge of the view).
+  tbcStop: boolean;
   tentative: boolean; // start tentative: the planned days are drawn dashed and lighter
 }
 
@@ -75,6 +79,7 @@ export function buildBars(key: string, span: SpanForBars | undefined, bookedDays
     for (let d = r.from; d <= r.to; d = addDays(d, 1)) kinds.push(kind.get(d)!);
     const contStart = !!span && span.clippedStart && r.from === from && kinds[0] !== "BOOKED";
     const contEnd = !!span && span.clippedEnd && r.to === to && kinds[kinds.length - 1] !== "BOOKED";
+    const tbcStop = !!span && span.finishTbc && !span.clippedEnd && r.to === span.to && kinds[kinds.length - 1] !== "BOOKED";
     return {
       id: `${key}|${r.from}`,
       key,
@@ -84,6 +89,7 @@ export function buildBars(key: string, span: SpanForBars | undefined, bookedDays
       contStart,
       contEnd,
       fadeEnd: contEnd && !!span?.finishTbc,
+      tbcStop,
       tentative: !!span?.tentative,
     };
   });
