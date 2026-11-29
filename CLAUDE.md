@@ -786,6 +786,20 @@ business, without becoming unnecessarily complicated.
     a shift - a Supervisor or Lead alone too, LS-009) and DAY_NO_LEAD / NIGHT_NO_LEAD (a shift's crew of 2+ with no lead
     on it while the other shift has one) are their own MEDIUM dated rules on the card - never pushed. A query raised on
     a finding moves it to ACTIONED only from OPEN / ACKNOWLEDGED (LS-008).
+  - **Calendar bars + "Finished?"** (30 Nov 2026, Ilies: "Make the smarter bars change ... Yes, build it" and the daily
+    update "Board auto + Outlook proposals" - the calendar follows the board by itself; Outlook date changes stay
+    proposals). Calendar (`lib/calendarSpans.ts`): a finish TBC / blank no longer runs to the edge of the view - the bar
+    ends at the board's last booked day (last running job with our crew, or a later booking of any kind from today on -
+    `boardDatesByProject` `lastBookedDate`; `tbcEnd` LAST_BOOKED), drawn with a dashed end + "finish TBC"; nothing booked
+    since the start = a one-day stub on a start / restart still to come (NOT_BOOKED), or, ACTIVE with a past start,
+    "No dates yet" NOTHING_BOOKED. Dated finishes, past-finish ACTIVE (STILL_ACTIVE), INACTIVE with no restart and
+    COMPLETED unchanged. LCI rule `PROJECT_FINISHED_CHECK` (`lciRules.ts finishedChecks`, MEDIUM, OPERATIONAL, key
+    `PROJECT_FINISHED_CHECK:PROJECT:<id>` - no date, so it never lapses): an ACTIVE project, not the Yard / TEST, whose
+    last staffed day is 5+ working days (Mon-Fri, `LCI_RULES.finishedCheckIdleWorkingDays`) ago with nothing booked
+    today or later (crew or not) - "<project> - nothing booked since <day>. Finished? Mark it Completed, or Inactive if
+    it's coming back.", linking to the project page. The Operations card only (never the coordinator), never pushed,
+    Done / Snooze as usual; it never changes the project - a person does; it closes the normal way once the project is
+    Completed / Inactive or booked again. Off with `LCI_RULES_OFF=PROJECT_FINISHED_CHECK`. Release check `116-calendar-bars`.
   - **Tender checks** (28 Nov 2026, Ilies: "approve tender checks"; `src/lib/findings/tenderRules.ts`): LCI findings
     from Estimating's tenders-board.v1 - the same read-only call as Directors -> Tenders (`loadBoard`, BOARD_SECRET /
     x-lobos-board), no new connection, nothing written to Estimating. Asked for 1 Jan last year -> a year ahead (the

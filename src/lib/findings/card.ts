@@ -71,6 +71,7 @@ export const CARD_LABEL: Record<string, string> = {
   DATE_NO_START: "No start date",
   DATE_TBC_REVIEW_DUE: "Completion TBC - review due",
   DATE_JOBS_NO_TIMES: "Jobs with no times",
+  PROJECT_FINISHED_CHECK: "Finished? Nothing booked for 5+ working days", // 30 Nov 2026
   DATA_UNCOSTED: "Can't be costed",
   DATA_PLANT_NOT_BOOKED: "Plant not booked on the board",
   TIP_DOCKET_UNINVOICED: "Tip docket on no invoice",

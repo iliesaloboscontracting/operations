@@ -21,6 +21,7 @@ export interface ProjectBoardDates {
   firstJobDate: string | null; // first running job with our crew on it (the demo crew's first day on site)
   lastJobDate: string | null; // last running job with our crew on it (the actual finish once COMPLETED)
   nextJobDate: string | null; // first running job today or later
+  lastBookedDate: string | null; // last running job today or later, crew or not (the Calendar's finish-TBC bars, 30 Nov 2026)
   upcomingNoTimes: number; // running jobs in the next 14 days with no start or finish time
   // The first job is on the board's very first day (22 Sep 2026, when
   // Operations started being used), so the project was already running and
@@ -47,7 +48,7 @@ export async function boardDatesByProject(today: string, projectId?: string): Pr
     prisma.job.aggregate({ where: { cancelledAt: null }, _min: { date: true } }),
     prisma.job.groupBy({ by: ["projectId"], where: { projectId: projectId ?? { not: null }, cancelledAt: null }, _min: { date: true } }),
     prisma.job.groupBy({ by: ["projectId"], where: { ...running, ...crewed }, _min: { date: true }, _max: { date: true } }),
-    prisma.job.groupBy({ by: ["projectId"], where: { ...running, date: { gte: todayDate } }, _min: { date: true } }),
+    prisma.job.groupBy({ by: ["projectId"], where: { ...running, date: { gte: todayDate } }, _min: { date: true }, _max: { date: true } }),
     prisma.job.groupBy({
       by: ["projectId"],
       where: {
@@ -62,7 +63,7 @@ export async function boardDatesByProject(today: string, projectId?: string): Pr
   const out = new Map<string, ProjectBoardDates>();
   const get = (id: string) => {
     let v = out.get(id);
-    if (!v) out.set(id, (v = { firstJobDate: null, lastJobDate: null, nextJobDate: null, upcomingNoTimes: 0, predatesBoard: false }));
+    if (!v) out.set(id, (v = { firstJobDate: null, lastJobDate: null, nextJobDate: null, lastBookedDate: null, upcomingNoTimes: 0, predatesBoard: false }));
     return v;
   };
   for (const r of span) {
@@ -75,7 +76,11 @@ export async function boardDatesByProject(today: string, projectId?: string): Pr
   for (const r of firstAny) {
     if (r.projectId && boardDay1 && r._min.date && iso(r._min.date) === boardDay1) get(r.projectId).predatesBoard = true;
   }
-  for (const r of next) if (r.projectId && r._min.date) get(r.projectId).nextJobDate = iso(r._min.date);
+  for (const r of next) {
+    if (!r.projectId) continue;
+    if (r._min.date) get(r.projectId).nextJobDate = iso(r._min.date);
+    if (r._max.date) get(r.projectId).lastBookedDate = iso(r._max.date);
+  }
   for (const r of noTimes) if (r.projectId) get(r.projectId).upcomingNoTimes = r._count._all;
   return out;
 }
@@ -104,7 +109,7 @@ export function dateExceptionList(p: ProjectDates, b: ProjectBoardDates | undefi
   if (p.archived) return [];
   const out: DateException[] = [];
   const add = (code: DateExceptionCode, text: string) => out.push({ code, text });
-  const board = b ?? { firstJobDate: null, lastJobDate: null, nextJobDate: null, upcomingNoTimes: 0, predatesBoard: false };
+  const board = b ?? { firstJobDate: null, lastJobDate: null, nextJobDate: null, lastBookedDate: null, upcomingNoTimes: 0, predatesBoard: false };
 
   if (p.status !== "ACTIVE") {
     if (board.nextJobDate && p.status !== "COMPLETED") {
