@@ -64,8 +64,8 @@ export default function CrewSignInPage({ params: paramsP }: { params: Promise<{ 
   // Message at sign-in (23 Nov 2026): the token a saved sign-in hands back; the office's notes for this person are
   // fetched with it on the final screen - after the odometer and any pre-start, so they never get in the way.
   const [msgToken, setMsgToken] = useState<string | null>(null);
-  // My hours (30 Nov 2026): the button shows once this phone holds a "my hours" pass for this person - from a sign-in that
-  // counted straight away, or claimed here once a site poster sign-in has been confirmed.
+  // My hours (30 Nov 2026): the button shows once this phone holds a "my hours" pass for this person - only ever from a
+  // sign-in on a supervisor's live QR (Ilies: "supervisor QR only for the hours pass"), in its reply or claimed here.
   const [hasHours, setHasHours] = useState(false);
   // Accounts stage 2 (Ilies: GPS "with sign in", "do not change the way the current sign in works"): the
   // phone's position is asked for once, quietly, while the Sign in button shows, and sent with the sign-in

@@ -9,7 +9,7 @@ import { dayLabel, FLAG_TEXT, hoursText, lineTimes, lunchText, NO_PASS, shareTex
 
 // My hours (Ilies, 30 Nov 2026: "approve the my hours plan with share"): the phone owner's own week - this week and the
 // 4 before it, Monday to Sunday - exactly as the office's timesheet has it (the approved one once the office locks the
-// week). Read only. The pass is what a CONFIRMED sign-in on this phone gave it; it goes in the request body only.
+// week). Read only. The pass is what a supervisor-QR sign-in on this phone gave it; it goes in the request body only.
 // "Share my week" builds plain text here from what the server sent - nothing else goes in it. Hours only, never money.
 
 const WARN: MyFlag[] = ["NO_SIGN_OUT", "TO_CONFIRM", "CHECK"];
@@ -144,7 +144,7 @@ export default function MyHoursPage() {
               <span className="text-gray-300">Week total</span>
               <span className="font-semibold text-gray-100" data-testid="my-hours-total">{hoursText(week.total)}</span>
             </div>
-            {week.travelTotal != null && (week.travelTotal > 0 || week.days.some((d) => d.travel.length > 0)) && (
+            {(week.travelTotal > 0 || week.days.some((d) => d.travel.length > 0)) && (
               <div className="mt-1 flex items-baseline justify-between text-sm">
                 <span className="text-gray-400">Travel (separate)</span>
                 <span className="text-violet-200">{hoursText(week.travelTotal)}</span>

@@ -1,44 +1,51 @@
 // "My hours" (Ilies, 30 Nov 2026: "approve the my hours plan with share"): a crew member's own week of hours on their own
 // phone, from the sign-in screen. The plain rules - no server imports (types only), so the page, the route and `npm test`
-// share them. The hours are NEVER worked out here: the staff week is the Timesheets page's own person row
-// (lib/timesheets.ts timesheetWeek - the approved snapshot for a locked week), a hire worker's the labour hire
-// timesheet's (lib/labourHire/week.ts hireWeek over store.ts hireLines). This only picks the person's row and narrows it.
+// share them. The hours are NEVER worked out here: the week is the Timesheets page's own person row (lib/timesheets.ts
+// timesheetWeek - the approved snapshot for a locked week). This only picks the person's row and narrows it.
 // Words, times and hours only - never a rate, a pay basis, an id or another person.
-import { personKeyFor } from "../dayHours";
+//
+// Who (Ilies, 30 Nov 2026): every Labour-register person - "Anyone within the system is considered Lobos staff,
+// irrespective of how they're employed" (employees, ABN contractors, salaried, office staff, drivers - nothing here
+// filters by engagement, pay basis or category). Labour hire who type their name and company (no register person) never
+// get My hours: "the hire worker is never going to have access to the app ... they will never see those timesheets".
 import type { TimesheetLine, TimesheetPerson, TravelLine, TipRunLine } from "../timesheets";
 
 // ---------- who the pass is for ----------
-// `R:<resourceId>` (a Labour-register person) or `H:<name>|<company>` (a hire worker, tidied like lib/dayHours.ts
-// personKeyFor - the key payroll and the day-hours rule group by).
-export type Me = { resourceId: string } | { hire: { name: string; company: string } };
+// `R:<resourceId>` - a Labour-register person only. A typed-name hire worker (no resourceId) has no pass key.
 export function passKeyFor(me: unknown): string | null {
   if (!me || typeof me !== "object") return null;
-  const m = me as { resourceId?: unknown; hire?: { name?: unknown; company?: unknown } };
-  if (typeof m.resourceId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(m.resourceId)) return `R:${m.resourceId}`;
-  const name = typeof m.hire?.name === "string" ? m.hire.name : "", company = typeof m.hire?.company === "string" ? m.hire.company : "";
-  if (name.trim().length < 2 || company.trim().length < 2 || name.length > 60 || company.length > 60) return null;
-  return `H:${personKeyFor(null, name, company).slice("hire:".length)}`;
+  const id = (me as { resourceId?: unknown }).resourceId;
+  return typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id) ? `R:${id}` : null;
 }
-// The pass key -> the person key sign-ins, timesheets and payroll use (lib/dayHours.ts personKeyFor).
-export const personKeyOfPass = (passKey: string) => (passKey.startsWith("R:") ? passKey.slice(2) : `hire:${passKey.slice(2)}`);
-export const isHirePass = (passKey: string) => passKey.startsWith("H:");
-// A hire pass's tidied name and company ("H:sam smith|advanced labour hire").
-export function hireOfPass(passKey: string): { name: string; company: string } | null {
-  if (!isHirePass(passKey)) return null;
-  const rest = passKey.slice(2);
-  const i = rest.lastIndexOf("|");
-  return i > 0 ? { name: rest.slice(0, i), company: rest.slice(i + 1) } : null;
-}
+// The pass key -> the register person's id.
+export const resourceIdOfPass = (passKey: string) => (/^R:[A-Za-z0-9_-]{1,64}$/.test(passKey) ? passKey.slice(2) : null);
 
 // ---------- the claim ----------
-// A pass is given out only for a CONFIRMED, not removed sign-in that this phone itself made (a scan: the supervisor's
-// QR, a site poster the supervisor has since confirmed, an office / yard / truck point) - never a tick-in by a
-// supervisor or one the office added, never a rejected or removed one. A claim looks back this many days.
+// Ilies, 30 Nov 2026: "supervisor QR only for the hours pass". A pass is given out only for a sign-in this phone made by
+// scanning a supervisor's live QR (the supervisor / hand-over link's 30-second code - signInMethod SUPERVISOR_QR), not
+// removed or rejected. Never an office / yard / truck point or a site poster (fixed QRs - a photo of one is enough), even
+// once confirmed; never a tick-in by a supervisor or one the office added. A claim looks back this many days.
+// MH-002 (Ilies, 30 Nov 2026: "approve MH-002"): (a) only a sign-in where the person was on that job's board
+// allocation (`allocated` - the travel pass's rule too); (b) no pass for a phone that signed in MORE than 2 different
+// people on supervisor QRs in the last 30 days, this person included. The sign-in itself is never affected.
 export const CLAIM_DAYS = 14;
-export const SCAN_METHODS = ["SUPERVISOR_QR", "POSTER", "POINT"] as const;
-export function claimable(a: { status: string; removedAt: Date | null; signInMethod: string; deviceId: string | null; signInAt: Date }, deviceId: string, now = new Date()): boolean {
-  return a.status === "CONFIRMED" && !a.removedAt && (SCAN_METHODS as readonly string[]).includes(a.signInMethod) && a.deviceId === deviceId
-    && now.getTime() - a.signInAt.getTime() <= CLAIM_DAYS * 86_400_000 && a.signInAt.getTime() <= now.getTime() + 60_000;
+export const PASS_METHOD = "SUPERVISOR_QR";
+export const DEVICE_PEOPLE_DAYS = 30;
+export const DEVICE_PEOPLE_MAX = 2;
+// A sign-in that can stand behind a pass: CONFIRMED, not removed, on a supervisor's QR, allocated, from this phone.
+export const passSignIn = (a: { status: string; removedAt: Date | null; signInMethod: string; deviceId: string | null; allocated: boolean }, deviceId: string) =>
+  a.status === "CONFIRMED" && !a.removedAt && a.signInMethod === PASS_METHOD && a.allocated === true && a.deviceId === deviceId;
+// ...and recent enough to claim a pass from.
+export function claimable(a: { status: string; removedAt: Date | null; signInMethod: string; deviceId: string | null; allocated: boolean; signInAt: Date }, deviceId: string, now = new Date()): boolean {
+  return passSignIn(a, deviceId) && now.getTime() - a.signInAt.getTime() <= CLAIM_DAYS * 86_400_000 && a.signInAt.getTime() <= now.getTime() + 60_000;
+}
+// (b): the different people (person keys - lib/dayHours.ts personKeyFor) this phone signed in on supervisor QRs in the
+// last DEVICE_PEOPLE_DAYS days, with this person added - more than DEVICE_PEOPLE_MAX = a shared phone, no pass.
+export const tooManyPeopleOnPhone = (personKeys: readonly string[], thisPerson: string) =>
+  new Set([...personKeys, thisPerson]).size > DEVICE_PEOPLE_MAX;
+// The sign-in reply's decision, all in one place (the database only supplies the phone's people).
+export function mayGetPass(s: { method: string; resourceId: string | null; deviceIdOk: boolean; allocated: boolean; phonePeople: readonly string[] }): boolean {
+  return s.method === PASS_METHOD && !!s.resourceId && s.deviceIdOk && s.allocated === true && !tooManyPeopleOnPhone(s.phonePeople, s.resourceId);
 }
 
 // ---------- the weeks shown ----------
@@ -87,7 +94,7 @@ export type MyWeek = {
   weekEnd: string;
   days: MyDay[];
   total: number; // worked hours - exactly the timesheet row's total
-  travelTotal: number | null; // register staff only (null for a hire worker)
+  travelTotal: number; // regional travel - its own total, never in `total`
   status: MyStatus;
   statusText: string;
   queryText: string | null;
@@ -123,11 +130,11 @@ const travelLine = (t: TravelLine, clean: (s: string) => string): MyTravel => ({
   flags: [...(t.changedByOffice ? (["CHANGED_BY_OFFICE"] as const) : []), ...(t.flag && t.flag !== "NO_DRIVER" ? (["CHECK"] as const) : [])],
 });
 
-// One person's week from their timesheet row (staff: timesheetWeek's people[], hire: hireWeek's people[]). `person`
-// undefined = no sign-ins that week. `clean` takes any amount out of a place name (lib/dailyLog/money.ts
-// nameWithoutAmounts) - the reply is still checked with linkSafe as a whole.
+// One person's week from their timesheet row (timesheetWeek's people[]). `person` undefined = no sign-ins that week.
+// `clean` takes any amount out of a place name (lib/dailyLog/money.ts nameWithoutAmounts) - the reply is still checked
+// with linkSafe as a whole.
 export function myWeek(input: {
-  name: string; weekStart: string; dates: string[]; currentWeekStart: string; person: TimesheetPerson | undefined; hire: boolean;
+  name: string; weekStart: string; dates: string[]; currentWeekStart: string; person: TimesheetPerson | undefined;
   locked: boolean; review: string | null | undefined; clean?: (s: string) => string;
 }): MyWeek {
   const clean = input.clean ?? ((s: string) => s);
@@ -135,7 +142,7 @@ export function myWeek(input: {
   const days: MyDay[] = input.dates.map((date) => ({
     date,
     lines: [...(p?.days[date] ?? []).map((l) => siteLine(l, clean)), ...(p?.tipRuns?.[date] ?? []).map((r) => tipLine(r, clean))],
-    travel: input.hire ? [] : (p?.travel[date] ?? []).map((t) => travelLine(t, clean)),
+    travel: (p?.travel[date] ?? []).map((t) => travelLine(t, clean)),
     note: p?.absences?.[date]?.label ?? null,
   }));
   const weeks = allowedWeeks(input.currentWeekStart);
@@ -146,7 +153,7 @@ export function myWeek(input: {
     weekEnd: input.dates[input.dates.length - 1] ?? input.weekStart,
     days,
     total: p?.total ?? 0,
-    travelTotal: input.hire ? null : p?.travelTotal ?? 0,
+    travelTotal: p?.travelTotal ?? 0,
     ...statusOf(input.locked, input.review),
     prevWeek: i >= 0 && i < weeks.length - 1 ? weeks[i + 1] : null,
     nextWeek: i > 0 ? weeks[i - 1] : null,
@@ -193,7 +200,8 @@ export function shareText(w: MyWeek): string {
 }
 
 // ---------- the rate limit ----------
-// A plain fixed window per key (the hours route: 60 a minute per pass; claims: per phone / per address). In memory -
+// A plain fixed window per key (the hours route: reads per pass and per address, claims per phone and per address -
+// MH-004). In memory -
 // a restart forgets it, as the login throttle does.
 export function hit(store: Map<string, { n: number; at: number }>, key: string, limit: number, windowMs = 60_000, now = Date.now()): boolean {
   const w = store.get(key);

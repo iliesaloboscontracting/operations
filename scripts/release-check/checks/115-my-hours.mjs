@@ -1,19 +1,23 @@
-// My hours (Ilies, 30 Nov 2026: "approve the my hours plan with share"). A crew member's own week on their own phone, at
-// /site/in/hours, from POST /api/site/in/hours with the "my hours" pass (never in an address).
+// My hours (Ilies, 30 Nov 2026: "approve the my hours plan with share"). A Labour-register person's own week on their own
+// phone, at /site/in/hours, from POST /api/site/in/hours with the "my hours" pass (never in an address).
 //   (1) Refused without a good pass: none, rubbish, another phone's device id, the pass in the address - 401 with the plain
 //       words; an unknown action 400. The hours pass is not a travel pass.
-//   (2) Who gets a pass: a sign-in on the supervisor's QR (in its reply); an office / yard / truck point (counts straight
-//       away); a site poster - NOT until the supervisor confirms it, then the phone claims it. A claim from another phone,
-//       or for another person, gets nothing; a removed sign-in stops the pass working and can't be claimed.
-//   (3) The hours are the timesheets' own: a staff member's week = their row on /api/timesheets (every line's hours and
-//       lunch, the week total), this week and last week; a hire worker's = their row on /api/timesheets/labour-hire.
-//       Status: Open / Approved as the week's lock; accounts' QUERY shows its line.
+//   (2) Who gets a pass - "supervisor QR only for the hours pass", "approve MH-002": a register person's ALLOCATED sign-in
+//       on the supervisor's live QR (in its reply), any engagement / pay basis ("Anyone within the system is considered
+//       Lobos staff" - an ABN contractor on salary too). No pass and nothing to claim for: an office / yard / truck point;
+//       a site poster, even once the supervisor confirms it; a typed-name labour hire worker, even on the supervisor's QR;
+//       a sign-in on a job the person isn't allocated to; the third different person signed in on one phone within 30
+//       days (the first two keep their passes, but a new claim on that phone is refused). A claim from another phone or
+//       for another person gets nothing; a removed sign-in stops the pass working and can't be claimed.
+//   (3) The hours are the Timesheets page's own: the week = the person's row on /api/timesheets (every line's hours and
+//       lunch, the week total), this week and last week, and the ABN contractor's (no lunch - salaried). Status: Open /
+//       Approved as the week's lock; accounts' QUERY shows its line.
 //   (4) Only this week and the 4 before it (older / later 400); only the person's own lines (no other name); a narrow
-//       reply (no ids, no rate, no pay basis); no $ anywhere; read only; 60 a minute per pass (429); the page opens with
-//       no login; no outbound call.
-// WRITES on the test copy: made-up people (a supervisor + three crew), a project with a job today, a supervisor link, a
-// site poster, a yard point, sign-ins (two seeded last week), a QUERY PayWeekReview for this week, one sign-in removed;
-// at the end everyone is signed out, links revoked and people switched off.
+//       reply (no ids, no rate, no pay basis); no $ anywhere; read only; WEEK 20 reads a minute per pass (the 21st 429 -
+//       MH-004); the page opens with no login; no outbound call.
+// WRITES on the test copy: made-up people (a supervisor + ten crew, one an ABN contractor on salary), a project with a
+// job today, a supervisor link, a site poster, a yard point, sign-ins (two seeded last week), a QUERY PayWeekReview for
+// this week, one sign-in removed; at the end everyone is signed out, links revoked and people switched off.
 import { readFileSync } from "node:fs";
 import { noMoney } from "../lib/context.mjs";
 import { makeLink } from "../lib/setup.mjs";
@@ -22,7 +26,7 @@ const NO_PASS = "Sign in on your supervisor's QR to see your hours here.";
 const addDays = (iso, n) => new Date(new Date(iso + "T12:00:00Z").getTime() + n * 86_400_000).toISOString().slice(0, 10);
 
 export default {
-  id: "my-hours", title: "My hours: the crew's own week on their phone - pass rules (QR yes, unconfirmed poster no, confirmed poster yes), hours = the timesheets', 5-week window, no $",
+  id: "my-hours", title: "My hours: the register person's own week on their phone - pass rules (allocated supervisor QR only, no points / posters / labour hire, max 2 people a phone), hours = the timesheet's, 5-week window, 20 reads a minute, no $",
   writes: true, timeoutMs: 300_000,
   applies: (c) => c.hasPath("src/app/api/site/in/hours/route.ts") || "needs the my-hours route",
   async run(t, c) {
@@ -42,9 +46,11 @@ export default {
     // Seed: a project with a day job today whose hours cover the whole day (a poster sign-in works whenever this runs).
     const P = await db.project.create({ data: { name: `RC my hours ${tag}`, status: "ACTIVE", unpaidBreakMinutes: 30 } });
     const job = await db.job.create({ data: { projectId: P.id, title: P.name, date: new Date(`${today}T00:00:00.000Z`), shift: "DAY", status: "ACTIVE", startTime: "1am", endTime: "10pm" } });
-    const mk = async (x) => { const r = await db.resource.create({ data: { type: "PERSONNEL", category: "Labourer", role: "General labour", status: "AVAILABLE", name: `Rc115${x} Tester ${tag}` } }); people.push(r.id); return r; };
-    const S = await mk("s"), A = await mk("a"), B = await mk("b"), C = await mk("c");
-    for (const r of [S, A, B]) await db.assignment.create({ data: { jobId: job.id, resourceId: r.id } });
+    const mk = async (x, extra = {}) => { const r = await db.resource.create({ data: { type: "PERSONNEL", category: "Labourer", role: "General labour", status: "AVAILABLE", name: `Rc115${x} Tester ${tag}`, ...extra } }); people.push(r.id); return r; };
+    const S = await mk("s"), A = await mk("a"), B = await mk("b"), C = await mk("c"), D = await mk("d"), F = await mk("f");
+    const E = await mk("e", { category: "Office", role: "Contractor", engagement: "ABN", payRateBasis: "SALARY" });
+    const X = await mk("x"), Y = await mk("y"), Z = await mk("z");
+    for (const r of [S, A, B, D, E, X, Y, Z]) await db.assignment.create({ data: { jobId: job.id, resourceId: r.id } }); // F and C: not on the board
     const sup = await makeLink(db, "SUPERVISOR", S.id); links.push(sup.id);
     const poster = await makeLink(db, "POSTER", null, { projectId: P.id }); links.push(poster.id);
     const yard = await makeLink(db, "POSTER", null, { place: "YARD" }); links.push(yard.id);
@@ -59,6 +65,7 @@ export default {
       phone.push(JSON.stringify(scan.body ?? {}));
       return keep(await c.post("/api/site/in/sign", null, { ticket: scan.body?.ticket, jobId, action, deviceId, gps: { status: "DENIED" }, ...who }));
     };
+    const qrIn = async (who, deviceId) => sign(await qr(), job.id, "IN", who, deviceId);
 
     // (1) No pass.
     const none = await week(undefined, dev("a"));
@@ -67,9 +74,9 @@ export default {
     t.status(await hours({ action: "SOMETHING" }), 400, "an unknown action: 400");
     t.status(await claim({ resourceId: A.id }, dev("a")), 404, "a claim before any sign-in: nothing (404)");
 
-    // (2) The supervisor's QR: the pass comes in the sign-in reply.
-    const inA = await sign(await qr(), job.id, "IN", { resourceId: A.id }, dev("a"));
-    if (!t.ok(inA.status === 200 && typeof inA.body?.hoursPass?.pass === "string" && typeof inA.body?.hoursPass?.expires === "number", "a supervisor-QR sign-in gives the phone its pass", `${inA.status} ${inA.text.slice(0, 120)}`)) return;
+    // (2) An allocated sign-in on the supervisor's QR: the pass comes in the sign-in reply.
+    const inA = await qrIn({ resourceId: A.id }, dev("a"));
+    if (!t.ok(inA.status === 200 && typeof inA.body?.hoursPass?.pass === "string" && typeof inA.body?.hoursPass?.expires === "number", "an allocated supervisor-QR sign-in gives the phone its pass", `${inA.status} ${inA.text.slice(0, 120)}`)) return;
     const passA = inA.body.hoursPass.pass;
     t.ok(!passA.includes(A.id) && !/https?:|\?/.test(passA), "the pass holds no readable id or address");
     const wA = await week(passA, dev("a"));
@@ -77,46 +84,64 @@ export default {
     t.status(await week(passA, dev("other")), 401, "the same pass from another phone (device id): 401");
     t.status(await keep(await c.get(`/api/site/in/hours?pass=${encodeURIComponent(passA)}&deviceId=${dev("a")}`, null)), 405, "the pass in the address: not accepted (no GET)");
     t.status(await keep(await c.post("/api/site/in/travel", null, { pass: passA, deviceId: dev("a"), action: "STATUS" })), 401, "the hours pass is not a travel pass");
-    t.ok(await claim({ resourceId: A.id }, dev("other")).then((r) => r.status === 404), "a claim for A from another phone: nothing");
+    t.status(await claim({ resourceId: A.id }, dev("other")), 404, "a claim for A from another phone: nothing");
+    t.status(await claim({ resourceId: A.id }, dev("a")), 200, "A's own phone can claim again (a renewal) from that sign-in");
 
-    // A site poster: no pass until the supervisor confirms; then the phone claims it.
+    // A site poster: no pass - not before the supervisor confirms it, and not after.
     const inB = await sign(poster.secret, job.id, "IN", { resourceId: B.id }, dev("b"));
-    t.ok(inB.status === 200 && inB.body?.hoursPass === undefined, "an unconfirmed site-poster sign-in gives no pass", `${inB.status} ${inB.text.slice(0, 120)}`);
+    t.ok(inB.status === 200 && inB.body?.hoursPass === undefined, "a site-poster sign-in gives no pass", `${inB.status} ${inB.text.slice(0, 120)}`);
     t.status(await claim({ resourceId: B.id }, dev("b")), 404, "...and nothing to claim while it waits for the supervisor");
     const attB = await db.siteAttendance.findFirst({ where: { resourceId: B.id, jobId: job.id }, orderBy: { signInAt: "desc" } });
-    const conf = await keep(await c.post(c.site(sup, "/signin"), null, { action: "CONFIRM", attendanceId: attB?.id }));
-    t.status(conf, 200, "the supervisor confirms B's poster sign-in on their link");
-    const clB = await claim({ resourceId: B.id }, dev("b"));
-    t.ok(clB.status === 200 && typeof clB.body?.hoursPass?.pass === "string", "once confirmed, the phone claims its pass", `${clB.status}`);
+    t.status(await keep(await c.post(c.site(sup, "/signin"), null, { action: "CONFIRM", attendanceId: attB?.id })), 200, "the supervisor confirms B's poster sign-in on their link");
+    t.ok((await db.siteAttendance.findUnique({ where: { id: attB?.id ?? "none" }, select: { status: true } }))?.status === "CONFIRMED", "...it is CONFIRMED now");
+    t.status(await claim({ resourceId: B.id }, dev("b")), 404, "a confirmed site-poster sign-in still gives nothing to claim (supervisor QR only)");
     t.status(await claim({ resourceId: A.id }, dev("b")), 404, "B's phone can't claim a pass for A");
-    const wB = await week(clB.body?.hoursPass?.pass, dev("b"));
-    t.ok(wB.status === 200 && wB.body?.week?.name === B.name, "B reads B's week", `${wB.status}`);
 
-    // An office / yard / truck point counts straight away.
+    // An office / yard / truck point: no pass, nothing to claim.
     const inC = await sign(yard.secret, yard.id, "IN", { resourceId: C.id }, dev("c"));
-    t.ok(inC.status === 200 && typeof inC.body?.hoursPass?.pass === "string", "a yard point sign-in gives the pass (it counts straight away)", `${inC.status}`);
-    const passC = inC.body?.hoursPass?.pass;
-    t.status(await week(passC, dev("c")), 200, "C reads C's week");
+    t.ok(inC.status === 200 && inC.body?.ok === true && inC.body?.hoursPass === undefined, "a yard point sign-in goes through but gives no pass", `${inC.status}`);
+    t.status(await claim({ resourceId: C.id }, dev("c")), 404, "...and nothing to claim from it");
 
-    // A hire worker at the yard: keyed by name + company.
+    // A typed-name labour hire worker: no pass even on the supervisor's QR ("the hire worker is never going to have access").
     const hire = { name: `Kim Rc${tag}`, company: "Advanced Labour Hire" };
-    const inH = await sign(yard.secret, yard.id, "IN", { hire }, dev("h"));
-    t.ok(inH.status === 200 && typeof inH.body?.hoursPass?.pass === "string", "a hire worker's point sign-in gives the pass", `${inH.status}`);
-    const passH = inH.body?.hoursPass?.pass;
-    t.status(await claim({ hire: { name: hire.name, company: "Other Crew Co" } }, dev("h")), 404, "the same name at another company is another person: nothing to claim");
+    const inH = await qrIn({ hire }, dev("h"));
+    t.ok(inH.status === 200 && inH.body?.ok === true && inH.body?.hoursPass === undefined, "a labour hire worker's supervisor-QR sign-in goes through but gives no pass", `${inH.status} ${inH.text.slice(0, 120)}`);
+    t.status(await claim({ hire }, dev("h")), 404, "...and a labour hire worker can't claim one");
 
-    // (3) Hours = the timesheets'. Sign A and the hire worker out; seed two finished sign-ins last week for each.
+    // MH-002 (a): a supervisor-QR sign-in on a job F isn't allocated to.
+    const inF = await qrIn({ resourceId: F.id }, dev("f"));
+    const attF = await db.siteAttendance.findFirst({ where: { resourceId: F.id, jobId: job.id }, orderBy: { signInAt: "desc" }, select: { allocated: true } });
+    t.ok(inF.status === 200 && inF.body?.ok === true && attF?.allocated === false && inF.body?.hoursPass === undefined, "MH-002: a supervisor-QR sign-in on a job they aren't allocated to goes through but gives no pass", `${inF.status} ${attF?.allocated}`);
+    t.status(await claim({ resourceId: F.id }, dev("f")), 404, "MH-002: ...and nothing to claim from it");
+
+    // MH-002 (b): one phone signs in X, Y, then Z - the third gets no pass; the first two keep theirs.
+    const inX = await qrIn({ resourceId: X.id }, dev("m"));
+    const inY = await qrIn({ resourceId: Y.id }, dev("m"));
+    const inZ = await qrIn({ resourceId: Z.id }, dev("m"));
+    t.ok(typeof inX.body?.hoursPass?.pass === "string" && typeof inY.body?.hoursPass?.pass === "string", "MH-002: one phone - the first and second people get a pass", `${inX.status} ${inY.status}`);
+    t.ok(inZ.status === 200 && inZ.body?.ok === true && inZ.body?.hoursPass === undefined, "MH-002: the third different person on that phone signs in but gets no pass", `${inZ.status}`);
+    t.status(await claim({ resourceId: Z.id }, dev("m")), 404, "MH-002: ...and can't claim one on that phone");
+    t.status(await week(inX.body?.hoursPass?.pass, dev("m")), 200, "MH-002: the first person's pass still works");
+    t.status(await claim({ resourceId: X.id }, dev("m")), 404, "MH-002: a new claim on that phone is refused (30 days)");
+
+    // D (removed further down) and the ABN contractor on salary E: allocated supervisor-QR sign-ins.
+    const inD = await qrIn({ resourceId: D.id }, dev("d"));
+    const passD = inD.body?.hoursPass?.pass;
+    t.ok(inD.status === 200 && typeof passD === "string", "D's supervisor-QR sign-in gives the pass", `${inD.status}`);
+    const inE = await qrIn({ resourceId: E.id }, dev("e"));
+    const passE = inE.body?.hoursPass?.pass;
+    t.ok(inE.status === 200 && typeof passE === "string", "an ABN contractor on salary gets the pass like anyone on the register", `${inE.status}`);
+
+    // (3) Hours = the timesheet's. Sign A and E out; seed two finished sign-ins last week for A.
     t.status(await sign(await qr(), job.id, "OUT", { resourceId: A.id }, dev("a")), 200, "A signs out on the QR");
-    t.status(await sign(yard.secret, yard.id, "OUT", { hire }, dev("h")), 200, "the hire worker signs out at the yard");
+    t.status(await sign(await qr(), job.id, "OUT", { resourceId: E.id }, dev("e")), 200, "E signs out on the QR");
     const lw = c.lastWeek;
-    const seed = (who, date, h1, h2) => db.siteAttendance.create({ data: {
-      place: "YARD", placeLabel: "Yard", date, ...who, deviceId: who.resourceId ? dev("a") : dev("h"),
+    const seed = (date, h1, h2) => db.siteAttendance.create({ data: {
+      place: "YARD", placeLabel: "Yard", date, resourceId: A.id, workerName: A.name, deviceId: dev("a"),
       signInAt: new Date(`${date}T${h1}:00+11:00`), signOutAt: new Date(`${date}T${h2}:00+11:00`), signInMethod: "POINT", signOutMethod: "POINT", status: "CONFIRMED",
     } });
-    await seed({ resourceId: A.id, workerName: A.name }, lw, "06:30", "15:07");
-    await seed({ resourceId: A.id, workerName: A.name }, addDays(lw, 1), "07:00", "10:45");
-    await seed({ resourceId: null, workerName: hire.name, company: hire.company }, lw, "06:00", "14:20");
-    await seed({ resourceId: null, workerName: hire.name, company: hire.company }, addDays(lw, 2), "06:00", "16:00");
+    await seed(lw, "06:30", "15:07");
+    await seed(addDays(lw, 1), "07:00", "10:45");
     const same = (mine, row, what) => {
       const want = row ? Object.values(row.days).flat() : [];
       const got = (mine?.days ?? []).flatMap((d) => d.lines.filter((l) => l.kind === "SITE"));
@@ -128,13 +153,8 @@ export default {
       const ts = await c.json(`/api/timesheets?week=${w}`, "MANAGER");
       const row = ts.body?.people?.find((p) => p.resourceId === A.id);
       const mine = (await week(passA, dev("a"), w)).body?.week;
-      same(mine, row, `staff, ${label}`);
-      t.ok(mine?.status === (ts.body?.approval ? "APPROVED" : "OPEN") && mine?.travelTotal === (row?.travelTotal ?? 0), `staff, ${label}: the status follows the week's lock; travel total = the timesheet's`, mine?.status);
-      const lh = await c.json(`/api/timesheets/labour-hire?week=${w}&company=all`, "MANAGER");
-      const hrow = lh.body?.people?.find((p) => p.name?.toLowerCase() === hire.name.toLowerCase());
-      const hmine = (await week(passH, dev("h"), w)).body?.week;
-      same(hmine, hrow, `hire, ${label}`);
-      t.ok(hmine?.travelTotal === null && (hmine?.days ?? []).every((d) => d.travel.length === 0), `hire, ${label}: no travel`);
+      same(mine, row, `A, ${label}`);
+      t.ok(mine?.status === (ts.body?.approval ? "APPROVED" : "OPEN") && mine?.travelTotal === (row?.travelTotal ?? 0), `A, ${label}: the status follows the week's lock; travel total = the timesheet's`, mine?.status);
     }
     if (!(await c.json(`/api/timesheets?week=${c.thisWeek}`, "MANAGER")).body?.approval) {
       const st = (await week(passA, dev("a"))).body?.week;
@@ -152,19 +172,20 @@ export default {
     t.status(await week(passA, dev("a"), addDays(c.thisWeek, 1)), 400, "a day that isn't a Monday: refused");
     const mine = (await week(passA, dev("a"))).body?.week ?? {};
     const text = JSON.stringify(mine);
-    t.ok(![S.name, B.name, C.name, hire.name].some((n) => text.includes(n)), "A's reply has nobody else's name");
+    t.ok(![S.name, B.name, C.name, D.name, E.name, F.name, X.name, hire.name].some((n) => text.includes(n)), "A's reply has nobody else's name");
     t.ok(Object.keys(mine).sort().join() === "days,name,nextWeek,prevWeek,queryText,status,statusText,total,travelTotal,weekEnd,weekStart", "the week: just name, dates, days, totals and status", Object.keys(mine).sort().join());
     const ln = (mine.days ?? []).flatMap((d) => d.lines)[0];
     t.ok(!!ln && Object.keys(ln).sort().join() === "flags,hours,in,kind,lunchMinutes,out,place", "a line: place, in / out, lunch, hours, flags - no id", ln ? Object.keys(ln).sort().join() : "no line");
     t.ok(!new RegExp(`${A.id}|${job.id}|${P.id}|payRate|rate|SALARY|attendanceId`).test(text), "no ids, rate or pay basis anywhere in it");
 
-    // A removed sign-in: C's only one goes - the pass stops working and nothing can be claimed.
-    const attC = await db.siteAttendance.findFirst({ where: { resourceId: C.id }, orderBy: { signInAt: "desc" } });
-    const rm = await c.del(`/api/attendance/${attC?.id}`, "ADMIN", { reason: `RC115 ${tag}` });
+    // A removed sign-in: D's only one goes - the pass stops working and nothing can be claimed.
+    t.status(await week(passD, dev("d")), 200, "D reads D's week");
+    const attD = await db.siteAttendance.findFirst({ where: { resourceId: D.id }, orderBy: { signInAt: "desc" } });
+    const rm = await c.del(`/api/attendance/${attD?.id}`, "ADMIN", { reason: `RC115 ${tag}` });
     if (rm.status === 200) {
-      t.status(await week(passC, dev("c")), 401, "after the office removes C's only sign-in, C's pass is refused");
-      t.status(await claim({ resourceId: C.id }, dev("c")), 404, "...and a removed sign-in can't be claimed");
-    } else t.block(`couldn't remove C's sign-in (${rm.status}) - week locked on the snapshot?`);
+      t.status(await week(passD, dev("d")), 401, "after the office removes D's only sign-in, D's pass is refused");
+      t.status(await claim({ resourceId: D.id }, dev("d")), 404, "...and a removed sign-in can't be claimed");
+    } else t.block(`couldn't remove D's sign-in (${rm.status}) - week locked on the snapshot?`);
 
     // Read only: the route writes nothing (same sign-in / review counts before and after a few reads).
     const counts = async () => [await db.siteAttendance.count(), await db.payWeekReview.count(), await db.timesheetWeek.count()].join();
@@ -177,14 +198,18 @@ export default {
     const pg = await c.text("/site/in/hours", null);
     t.ok(pg.status === 200 && !/Application error/.test(pg.text), "the My hours page opens with no login", pg.status);
 
-    // 60 a minute per pass.
-    let ok = 0, limited = null;
-    for (let i = 0; i < 70; i++) {
-      const r = await c.post("/api/site/in/hours", null, { action: "WEEK", pass: passA, deviceId: dev("a") });
+    // The ABN contractor's week = their timesheet row (no lunch - salaried), then MH-004: 20 reads a minute per pass.
+    const tsE = await c.json(`/api/timesheets?week=${c.thisWeek}`, "MANAGER");
+    const eWeek = (await week(passE, dev("e"))).body?.week; // read 1 of this pass
+    same(eWeek, tsE.body?.people?.find((p) => p.resourceId === E.id), "the ABN contractor on salary, this week");
+    t.ok((eWeek?.days ?? []).flatMap((d) => d.lines).every((l) => l.lunchMinutes === 0) && !/ABN|SALARY|engagement/i.test(JSON.stringify(eWeek ?? {})), "...no lunch off, and nothing about how they're employed in the reply");
+    let ok = eWeek ? 1 : 0, limited = null;
+    for (let i = 0; i < 30; i++) {
+      const r = await c.post("/api/site/in/hours", null, { action: "WEEK", pass: passE, deviceId: dev("e") });
       if (r.status === 200) ok++; else { limited = r.status; break; }
     }
-    t.ok(limited === 429 && ok < 60, "the pass is rate-limited (60 a minute, then 429)", `${ok} then ${limited}`);
-    t.status(await week(clB.body?.hoursPass?.pass, dev("b")), 200, "...another person's pass isn't held up");
+    t.ok(ok === 20 && limited === 429, "MH-004: WEEK takes 20 reads a minute per pass - the 21st gets 429", `${ok} then ${limited}`);
+    t.status(await week(passA, dev("a")), 200, "...another person's pass isn't held up");
 
     // No money anywhere a phone looked; nothing called outside.
     const leaked = phone.filter((b) => !noMoney(b));

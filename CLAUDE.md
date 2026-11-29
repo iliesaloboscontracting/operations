@@ -278,21 +278,29 @@ business, without becoming unnecessarily complicated.
   JobActual or cost; how travel is paid is still to be agreed. Turning regional
   off keeps every leg. Release check `66-regional-travel`.
   **My hours** (30 Nov 2026, Ilies: "approve the my hours plan with share"; `src/lib/myHours/`, `/site/in/hours`,
-  `POST /api/site/in/hours` - rides the photos tunnel, no Cloudflare change): a crew member's own week on their own phone -
-  this week and the 4 before it (Mon-Sun Sydney; older / later refused on the server), each day's place, in / out (24 h),
-  lunch taken off, hours, "Changed by the office" / "No sign-out – tell your supervisor"; travel separately (register staff);
+  `POST /api/site/in/hours` - rides the photos tunnel, no Cloudflare change): a Labour-register person's own week on their
+  own phone - this week and the 4 before it (Mon-Sun Sydney; older / later refused on the server), each day's place, in /
+  out (24 h), lunch taken off, hours, "Changed by the office" / "No sign-out – tell your supervisor"; travel separately;
   week + travel totals; status Open / Approved (the TimesheetWeek lock) + accounts' QUERY line. The numbers are the
-  timesheets' own rows - `timesheetWeek` (the approved snapshot once locked) for staff, `labourHireWeek` for hire (name +
-  company, through the office's company mappings) - never a second calculation. Narrow DTO, `linkSafe` on every reply,
-  read only. **The "my hours" pass** (`makeHoursPass` / `readHoursPass`, kind "MH" - never interchangeable with the travel
-  pass "P"; `R:<resourceId>` or `H:<name>|<company>` + device id, 120 days; in the body, never an address): given in the
-  sign-in reply only when it counts straight away (the supervisor's QR, an office / yard / truck point), else CLAIMED by the
-  phone from a CONFIRMED, not removed scan sign-in (SUPERVISOR_QR / POSTER / POINT, never MANUAL / OFFICE) of that person
-  from that device in the last 14 days - so a site poster sign-in only once the supervisor confirms it. Every read re-checks
-  the HMAC, expiry, device and that the phone still has such a sign-in (any age) - a removed one stops it. 60 reads a
-  minute per pass; claims 10 a minute per phone, 60 per address. localStorage `lobos-hours-pass`; "Not you?" clears it with
-  the name and the travel pass (`forgetMe`). "Share my week" = plain text built on the phone (`shareText`), navigator.share
-  or copy. Release check `115-my-hours`.
+  Timesheets page's own row (`timesheetWeek` - the approved snapshot once locked) - never a second calculation. Narrow DTO,
+  `linkSafe` on every reply, read only. **Who** (Ilies, 30 Nov 2026): every register person - "Anyone within the system is
+  considered Lobos staff, irrespective of how they're employed" (employees, ABN contractors, salaried - no lunch shown -
+  office staff, drivers; nothing filters by engagement, pay basis or category). **Typed-name labour hire never**: "the hire
+  worker is never going to have access to the app ... they will never see those timesheets". **The "my hours" pass**
+  (`makeHoursPass` / `readHoursPass`, kind "MH" - never interchangeable with the travel pass "P"; `R:<resourceId>` + device
+  id, 120 days; in the body, never an address): **supervisor QR only** ("supervisor QR only for the hours pass") - given in
+  the reply to a sign-in on a supervisor's live QR (the supervisor / hand-over link's 30-second code, signInMethod
+  SUPERVISOR_QR), or CLAIMED by the phone from such a sign-in of that person from that device in the last 14 days (a
+  renewal, a lost pass). **MH-002** ("approve MH-002"): only when that sign-in is `allocated` (on the job's board, as the
+  travel pass), and never when the phone signed in more than 2 different people on supervisor QRs in 30 days (the first two
+  keep their passes; a new claim on that phone is refused) - the sign-in itself is never affected
+  (`lib/myHours/rules.ts mayGetPass`, `tooManyPeopleOnPhone`). Never an office / yard / truck point or a site poster - not
+  even once the supervisor confirms it - and never MANUAL / OFFICE. Every read re-checks the HMAC, expiry, device and that
+  the phone still has an allocated, not removed SUPERVISOR_QR sign-in of the person (any age - the pass's 120 days set its
+  life) - a removed one stops it. MH-004: WEEK 20 reads a minute per pass and 120 per address; claims 10 a minute per
+  phone, 60 per address. MH-005: new phones get a `crypto.randomUUID()` device id (old ids still work). localStorage
+  `lobos-hours-pass`; "Not you?" clears it with the name and the travel pass (`forgetMe`). "Share my week" = plain text
+  built on the phone (`shareText`), navigator.share or copy. Release check `115-my-hours`.
 - **Site requests** (added 2026-10-21, `/requests`, `src/lib/siteRequests.ts`,
   `requestTypes.ts`; since 25 Oct 2026 the queries and actions to and from
   the directors and accounts (`OFFICE_KINDS`) have their own board,
