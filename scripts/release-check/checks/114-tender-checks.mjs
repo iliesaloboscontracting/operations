@@ -31,6 +31,7 @@ import path from "node:path";
 import { noMoney } from "../lib/context.mjs";
 
 const KINDS = ["TENDER_OVERDUE", "TENDER_DUE_SOON_UNASSIGNED", "TENDER_DUE_SOON_NOT_STARTED", "TENDER_DUPLICATE_NUMBER", "TENDER_NO_DUE_DATE"];
+const ALL_KINDS = [...KINDS, "TENDER_REVIEW_QUEUE", "TENDER_SUBMITTED_NO_OUTCOME"]; // + T6 / T7 (29 Nov 2026)
 const OPENISH = ["OPEN", "ACKNOWLEDGED", "ACTIONED"];
 const netLines = (c) => { try { return readFileSync(c.p.netLog, "utf8").split("\n").filter(Boolean).length; } catch { return 0; } };
 const addDays = (iso, n) => new Date(Date.parse(iso + "T00:00:00Z") + n * 86_400_000).toISOString().slice(0, 10);
@@ -63,6 +64,16 @@ export default {
       T("nodate", { receivedDate: addDays(today, -20) }), // T5
       T("snz", { dueDate: addDays(today, -4) }), T("dn", { dueDate: addDays(today, -5) }), // two more T1s: a Manager snoozes / marks done (TC-001 B)
     ];
+    // T6 / T7 (29 Nov 2026): a register with a review queue and old submitted tenders - every row has a due date ahead, so
+    // only the two summaries fire. "summaryFixed": reviewed (needsReview false) and decided (won).
+    const summary = (fixedUp = false) => [
+      ...Array.from({ length: 12 }, (_, i) => T(`rq${String(i).padStart(2, "0")}`, { name: `RC114 ${tag} review $${i}000 job ${i}`, dueDate: addDays(today, 30),
+        needsReview: !fixedUp, needsReviewSince: fixedUp ? null : addDays(today, -20 + i) })), // 4-20 days waiting
+      T("rq3d", { dueDate: addDays(today, 30), needsReview: !fixedUp, needsReviewSince: fixedUp ? null : addDays(today, -3) }), // exactly 3 days - not counted
+      ...Array.from({ length: 3 }, (_, i) => T(`sb${i}`, { status: fixedUp ? "won" : "submitted", dueDate: addDays(today, -90), submittedDate: addDays(today, -70 - i) })),
+      T("sb60", { status: "submitted", dueDate: addDays(today, -70), submittedDate: addDays(today, -60) }), // exactly 60 days - not counted
+      T("sbnone", { status: "submitted", dueDate: addDays(today, -70), submittedDate: null }), // no submittedDate - not counted
+    ];
     const fixed = () => [
       T("late", { name: `RC114 ${tag} late $5,000 fitout`, dueDate: addDays(today, -3), status: "submitted" }),
       T("soon", { dueDate: today, assignee: "rc-person", status: "estimating" }),
@@ -85,7 +96,7 @@ export default {
         schema_version: "tenders-board.v1", generated_at: new Date().toISOString(), as_at: today, period: { from: u.searchParams.get("from"), to: u.searchParams.get("to") },
         routing: { configured: true, people: [{ key: "rc-person", name: `RC Person ${tag}`, scope: "test" }] },
         counts: {}, byPerson: {}, bySource: {}, byWeek: [], values_ex_gst: { submitted: SUBMITTED, won: null, openPipeline: VALUE },
-        tenders: mode === "fixed" ? fixed() : problems(),
+        tenders: mode === "fixed" ? fixed() : mode === "summary" ? summary() : mode === "summaryFixed" ? summary(true) : problems(),
       });
     });
     await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -238,8 +249,8 @@ export default {
       // ---- (6) kill switch (read-only runs) ----
       mode = "problems";
       const before6 = seen.filter((s) => s.path === "/api/tenders-board").length;
-      const k1 = await runChild("off-all", { off: KINDS.join(","), write: false });
-      t.ok(!!k1 && k1.signals.length === 0 && KINDS.every((k) => k1.notChecked.includes(k)), "LCI_RULES_OFF with all five: none raised, all left as they are", JSON.stringify(k1 && { n: k1.signals.length, nc: k1.notChecked }));
+      const k1 = await runChild("off-all", { off: ALL_KINDS.join(","), write: false });
+      t.ok(!!k1 && k1.signals.length === 0 && ALL_KINDS.every((k) => k1.notChecked.includes(k)), "LCI_RULES_OFF with all seven: none raised, all left as they are", JSON.stringify(k1 && { n: k1.signals.length, nc: k1.notChecked }));
       t.ok(seen.filter((s) => s.path === "/api/tenders-board").length === before6, "...and Estimating isn't asked");
       const k2 = await runChild("off-one", { off: "tender_duplicate_number", write: false });
       t.ok(!!k2 && !k2.signals.some((s) => s.kind === "TENDER_DUPLICATE_NUMBER") && k2.signals.some((s) => s.kind === "TENDER_OVERDUE") && k2.notChecked.includes("TENDER_DUPLICATE_NUMBER"), "one code off: only that one is missing");
@@ -262,6 +273,39 @@ export default {
       const ev = await db.findingEvent.findMany({ where: { findingId: { in: mainIds }, action: "AUTO_RESOLVED" }, select: { findingId: true, by: true, note: true } });
       t.ok(new Set(ev.map((e) => e.findingId)).size === 5 && ev.every((e) => e.by === "System" && /rule no longer fires/.test(e.note ?? "")), "each with an AUTO_RESOLVED System event: the rule no longer fires");
       t.ok(!ev.some((e) => /past|lapsed/i.test(e.note ?? "")), "fixed, not lapsed");
+
+      // ---- T6 / T7 (29 Nov 2026): ONE summary each, not one per tender ----
+      const SUMS = ["TENDER_REVIEW_QUEUE", "TENDER_SUBMITTED_NO_OUTCOME"];
+      const sums = async () => Object.fromEntries((await db.finding.findMany({ where: { ruleCode: { in: SUMS } }, include: { evidence: true } })).map((f) => [f.ruleCode, f]));
+      mode = "summary";
+      const q1 = await runChild("summary");
+      const sumSigs = (q1?.signals ?? []).filter((s) => SUMS.includes(s.kind));
+      t.ok(sumSigs.length === 2 && (q1?.signals ?? []).filter((s) => !SUMS.includes(s.kind)).length === 0, "T6 / T7: exactly two summary findings from the register, nothing per tender", JSON.stringify((q1?.signals ?? []).map((s) => s.kind)));
+      const qS = sumSigs.find((s) => s.kind === "TENDER_REVIEW_QUEUE"), wS = sumSigs.find((s) => s.kind === "TENDER_SUBMITTED_NO_OUTCOME");
+      t.ok(qS?.severity === "MEDIUM" && qS?.values?.tenders === 12 && qS?.title === `12 tenders waiting in the review queue (oldest since ${addDays(today, -20)})`, "T6: MEDIUM, counts the 12 waiting over 3 days (not the one at exactly 3)", JSON.stringify(qS && { s: qS.severity, v: qS.values, t: qS.title }));
+      t.ok(qS?.evidence?.length === 10 && qS.evidence[0].recordId === `rc114-${tag}-rq00` && qS.evidence[9].recordId === `rc114-${tag}-rq09`, "T6: the oldest 10 as evidence, oldest first");
+      t.ok(wS?.severity === "INFO" && wS?.values?.tenders === 3 && /^3 tenders submitted over 60 days ago with no result - chase the builders$/.test(wS?.title ?? ""), "T7: counts the 3 over 60 days (not exactly 60, not the one with no submittedDate)", JSON.stringify(wS && { s: wS.severity, v: wS.values }));
+      t.ok(sumSigs.every((s) => !JSON.stringify(s).includes("$") && noMoney(JSON.stringify(s))) && q1?.alerts === 0 && q1?.wantAlert === 0, "T6 / T7: no money in them (the $ in the names taken out), no phone alert");
+      const sum1 = await sums();
+      t.ok(SUMS.every((k) => sum1[k]?.status === "OPEN"), "...both stored, open");
+      const sumIds = new Set(SUMS.map((k) => sum1[k]?.id));
+      const oc = await c.json("/api/findings/card", "OWNER");
+      t.ok(lines(oc.body).some((l) => l.id === sum1.TENDER_REVIEW_QUEUE?.id) && (oc.body?.dataGaps ?? []).some((l) => l.id === sum1.TENDER_SUBMITTED_NO_OUTCOME?.id), "the owner's card: the review queue as a line, the submitted ones under data gaps");
+      const mc = await c.json("/api/findings/card", "MANAGER");
+      t.ok([...lines(mc.body), ...(mc.body?.dataGaps ?? [])].filter((l) => sumIds.has(l.id)).every((l) => l.href === null), "a Manager's card: no link he can't open");
+      t.ok(![...lines((await c.json("/api/findings/card", "COORDINATOR")).body), ...[]].some((l) => sumIds.has(l.id)), "never on the coordinator's card");
+      const dov = await c.json("/api/directors/overview", "DIRECTOR");
+      t.ok((dov.body?.findings ?? []).filter((f) => sumIds.has(f.id)).length === 2, "the Directors overview lists both for a DIRECTOR");
+      if (c.users.OPS_AI) t.status(await c.post(`/api/findings/${sum1.TENDER_REVIEW_QUEUE?.id}`, "OPS_AI", { action: "RESOLVE", note: "rc agent" }), 403, "the Building Agent can't close the review-queue summary");
+      mode = "summaryFixed";
+      await runChild("summary-fixed");
+      const sum2 = await sums();
+      t.ok(sum2.TENDER_SUBMITTED_NO_OUTCOME?.status === "RESOLVED" && OPENISH.includes(sum2.TENDER_REVIEW_QUEUE?.status) && !!sum2.TENDER_REVIEW_QUEUE?.signalClearedAt, "reviewed and decided: T7 (INFO) closes on the next run, T6 is marked cleared");
+      await db.finding.updateMany({ where: { id: sum2.TENDER_REVIEW_QUEUE?.id, status: { in: OPENISH } }, data: { signalClearedAt: new Date(Date.now() - 2 * 86_400_000) } });
+      await runChild("summary-closed");
+      const sum3 = await sums();
+      t.ok(["RESOLVED", "VERIFIED"].includes(sum3.TENDER_REVIEW_QUEUE?.status) && sum3.TENDER_REVIEW_QUEUE?.resolvedBy === "System", "a clear day later T6 closes itself");
+      raisedIds.push(...[...sumIds].filter(Boolean));
 
       // ---- (7) no write to Estimating, no outbound ----
       t.ok(seen.length > 0 && seen.every((s) => s.method === "GET"), "the fake Estimating saw GETs only - nothing written back", JSON.stringify([...new Set(seen.map((s) => s.method))]));

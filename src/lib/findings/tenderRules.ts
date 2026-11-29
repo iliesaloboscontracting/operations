@@ -7,6 +7,8 @@
 //   T3 TENDER_DUE_SOON_NOT_STARTED  MEDIUM  due within 2 working days, assigned, still received / assigned
 //   T4 TENDER_DUPLICATE_NUMBER      MEDIUM  two or more tenders (withdrawn ones left out) share a quote number
 //   T5 TENDER_NO_DUE_DATE           INFO    open (not submitted) for more than 7 days with no due date - a data gap
+//   T6 TENDER_REVIEW_QUEUE          MEDIUM  ONE summary: open tenders flagged needsReview for more than 3 days
+//   T7 TENDER_SUBMITTED_NO_OUTCOME  INFO    ONE summary: still submitted, submittedDate more than 60 days ago
 // No money: the feed's valueEstimate / submittedValue never reach these rules (toTenderInputs keeps the fields the
 // rules need), and any amount typed into a tender's name is taken out of the words. Never a phone push
 // (NEVER_PUSHED_KINDS). Each closes itself once the tender is fixed in Estimating, the engine's normal way: T1-T4 after
@@ -14,11 +16,13 @@
 // date ends the key), so a due day that passes first closes as LAPSED and T1 takes over.
 // Estimating down, the key not set, a feed in the wrong shape, or a list cut off at BOARD_MAX_TENDERS: no tender check
 // runs (tenderNotChecked) - open findings are left exactly as they are, never closed, and nothing new is raised.
-// TODO (a later step, waits on tenders-board.v1 adding `needsReview` and `submittedDate` - additive fields):
-//   T6 the review queue (tenders flagged needsReview), T7 submitted with no outcome (from submittedDate).
+// T6 / T7 (29 Nov 2026, Ilies approved them in "approve tender checks" once the feed had the fields; Estimating 8d7bb6b
+// sends needsReview / needsReviewSince / submittedDate): hundreds of tenders match, so each is ONE company-wide summary
+// ("N tenders ..."), its oldest 10 as evidence - never one finding per tender. Their count updates as it changes; T6
+// closes after a clear day once none is over 3 days, T7 (INFO) on the next run once none is over 60 days.
 import type { Signal } from "./signals";
 import type { TendersBoardV1 } from "../tenders/board";
-import { BOARD_MAX_TENDERS } from "../tenders/rules";
+import { BOARD_MAX_TENDERS, type BoardExtras } from "../tenders/rules";
 import { TENDER_KINDS, type TenderKind } from "./config";
 import { addDays, daysBetween, isWeekend } from "../dates";
 import { nameWithoutAmounts } from "../dailyLog/money";
@@ -28,6 +32,9 @@ export const TENDER_RULES = {
   dueSoonUnassignedWorkingDays: 3,
   dueSoonNotStartedWorkingDays: 2,
   noDueDateAfterDays: 7,
+  reviewQueueOverDays: 3, // T6: needsReviewSince more than this many days ago (Sydney)
+  submittedNoOutcomeOverDays: 60, // T7: submittedDate more than this many days ago
+  summaryListMax: 10, // T6 / T7: the oldest this many tenders as evidence
 } as const;
 
 // Where a tender finding opens: the Directors Tenders tab (the card turns it into Estimating for an Admin without
@@ -44,6 +51,8 @@ export const tenderBoardPeriod = (today: string) => ({ from: `${Number(today.sli
 export type TenderInput = {
   id: string; quoteNo: string | null; name: string; status: string;
   receivedDate: string | null; dueDate: string | null; assignee: string | null; daysOpen: number | null;
+  // T6 / T7 (server-only extras from the feed, lib/tenders/rules.ts toBoardExtras); missing = not flagged / not known
+  needsReview?: boolean; needsReviewSince?: string | null; submittedDate?: string | null;
 };
 export type TenderBoardInput = {
   tenders: TenderInput[];
@@ -55,12 +64,16 @@ export type TenderBoardInput = {
 
 // TC-003 (Ilies approved, 28 Nov 2026): cut off = Estimating sent MORE rows than the cap, counted before any bad row
 // is dropped - so 2006 rows with a bad id among them is still cut off, and exactly 2000 good ones is not.
-export function toTenderInputs(board: Pick<TendersBoardV1, "tenders" | "routing">, rawCount: number): TenderBoardInput {
+export function toTenderInputs(board: Pick<TendersBoardV1, "tenders" | "routing">, rawCount: number, extras: ReadonlyMap<string, BoardExtras> = new Map()): TenderBoardInput {
   return {
-    tenders: board.tenders.map((t) => ({
-      id: t.id, quoteNo: t.quoteNo, name: t.name, status: t.status, receivedDate: t.receivedDate, dueDate: t.dueDate,
-      assignee: t.assignee, daysOpen: t.daysOpen,
-    })),
+    tenders: board.tenders.map((t) => {
+      const x = extras.get(t.id);
+      return {
+        id: t.id, quoteNo: t.quoteNo, name: t.name, status: t.status, receivedDate: t.receivedDate, dueDate: t.dueDate,
+        assignee: t.assignee, daysOpen: t.daysOpen,
+        needsReview: x?.needsReview === true, needsReviewSince: x?.needsReviewSince ?? null, submittedDate: x?.submittedDate ?? null,
+      };
+    }),
     people: board.routing.people.map((p) => ({ key: p.key, name: p.name })),
     routingConfigured: board.routing.configured,
     cutOff: rawCount > BOARD_MAX_TENDERS,
@@ -129,6 +142,8 @@ const GENERIC_TITLE: Record<TenderKind, string> = {
   TENDER_DUE_SOON_NOT_STARTED: "A tender is due soon and estimating hasn't started - see the Tenders tab",
   TENDER_DUPLICATE_NUMBER: "Two or more tenders share a quote number - see the Tenders tab",
   TENDER_NO_DUE_DATE: "An open tender has no due date - see the Tenders tab",
+  TENDER_REVIEW_QUEUE: "Tenders are waiting in the review queue - see the Tenders tab",
+  TENDER_SUBMITTED_NO_OUTCOME: "Tenders submitted over 60 days ago have no result - chase the builders",
 };
 function moneyFreeSignal(s: Signal): Signal {
   const values: Signal["values"] = {};
@@ -228,7 +243,54 @@ export function tenderSignals(board: TenderBoardInput | null | undefined, today:
       values: { quoteNo: qNo, tenders: list.length },
     });
   }
+  out.push(...summarySignals(board.tenders, today));
   return out.map(moneyFreeSignal);
+}
+
+// ---------- T6 / T7: one summary finding each ----------
+
+// Not decided yet - a tender that's won, lost, declined, withdrawn or not quoted is out of the review queue.
+const STILL_OPEN = new Set(["received", "assigned", "estimating", "submitted"]);
+const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+const SUMMARY_SUBJECT = { type: "COMPANY" as const, id: "tender-register", name: "Tender register" };
+
+// The tenders a summary counts, oldest first (by its date, then the label) - every one counted, the oldest 10 listed.
+type Dated = { t: TenderInput; day: string };
+const oldestFirst = (a: Dated, b: Dated) => a.day.localeCompare(b.day) || labelOf(a.t).localeCompare(labelOf(b.t));
+
+export function summarySignals(tenders: TenderInput[], today: string): Signal[] {
+  const out: Signal[] = [];
+  // T6: open, flagged for review, and waiting more than 3 days since it came in.
+  const queue: Dated[] = tenders
+    .filter((t) => t.needsReview === true && STILL_OPEN.has(normStatus(t.status)) && !!t.needsReviewSince && ISO.test(t.needsReviewSince)
+      && daysBetween(t.needsReviewSince, today) > TENDER_RULES.reviewQueueOverDays)
+    .map((t) => ({ t, day: t.needsReviewSince! })).sort(oldestFirst);
+  if (queue.length) {
+    out.push({
+      kind: "TENDER_REVIEW_QUEUE", subject: SUMMARY_SUBJECT, projectId: null, audience: "COMMERCIAL",
+      dedupeKey: "TENDER_REVIEW_QUEUE:COMPANY:tender-register", severity: "MEDIUM",
+      title: `${plural(queue.length, "tender")} waiting in the review queue (oldest since ${queue[0].day})`,
+      provisional: false, confidence: "HIGH", href: TENDER_HREF,
+      evidence: queue.slice(0, TENDER_RULES.summaryListMax).map((x) => tenderRef(x.t)),
+      values: { tenders: queue.length, oldestSince: queue[0].day, overDays: TENDER_RULES.reviewQueueOverDays },
+    });
+  }
+  // T7: still submitted, and submitted more than 60 days ago. No submittedDate = not counted.
+  const waiting: Dated[] = tenders
+    .filter((t) => normStatus(t.status) === "submitted" && !!t.submittedDate && ISO.test(t.submittedDate)
+      && daysBetween(t.submittedDate, today) > TENDER_RULES.submittedNoOutcomeOverDays)
+    .map((t) => ({ t, day: t.submittedDate! })).sort(oldestFirst);
+  if (waiting.length) {
+    out.push({
+      kind: "TENDER_SUBMITTED_NO_OUTCOME", subject: SUMMARY_SUBJECT, projectId: null, audience: "COMMERCIAL",
+      dedupeKey: "TENDER_SUBMITTED_NO_OUTCOME:COMPANY:tender-register", severity: "INFO",
+      title: `${plural(waiting.length, "tender")} submitted over ${TENDER_RULES.submittedNoOutcomeOverDays} days ago with no result - chase the builders`,
+      provisional: false, confidence: "HIGH", href: TENDER_HREF,
+      evidence: waiting.slice(0, TENDER_RULES.summaryListMax).map((x) => tenderRef(x.t)),
+      values: { tenders: waiting.length, oldestSubmitted: waiting[0].day, overDays: TENDER_RULES.submittedNoOutcomeOverDays },
+    });
+  }
+  return out;
 }
 
 // The tender checks not run this time: all five when the board didn't answer properly or the list was cut off; T2 / T3

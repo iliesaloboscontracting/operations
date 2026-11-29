@@ -772,9 +772,18 @@ business, without becoming unnecessarily complicated.
     once fixed in Estimating (one clear day; the INFO one on the next run; the due-soon ones are dated by the due day,
     so an unfixed one LAPSES and TENDER_OVERDUE takes over). Estimating down / the key unset / the wrong shape / a list
     cut off at 2000 -> all five not checked, open ones left as they are; no tender routing in Estimating -> the two
-    due-soon ones not checked. `LCI_RULES_OFF` takes the codes (all five off = Estimating isn't asked). Not yet: T6
-    review queue and T7 submitted with no outcome - they wait on tenders-board.v1 adding `needsReview` and
-    `submittedDate` (additive). Release check `114-tender-checks`.
+    due-soon ones not checked. `LCI_RULES_OFF` takes the codes (all seven off = Estimating isn't asked). Release check
+    `114-tender-checks`.
+    - **T6 / T7** (29 Nov 2026 - Ilies approved them in "approve tender checks" once the feed had the fields; Estimating
+      8d7bb6b sends `needsReview`, `needsReviewSince`, `submittedDate` per row, read server-side only by
+      `toBoardExtras` - the Directors Tenders tab DTO is unchanged, TND-002). Hundreds of tenders match, so each is ONE
+      company-wide **summary** finding (key `<CODE>:COMPANY:tender-register`), its oldest 10 tenders as evidence, the
+      count updated each run: TENDER_REVIEW_QUEUE (MEDIUM): open tenders (not won / lost / declined / withdrawn)
+      flagged needsReview with needsReviewSince more than 3 days ago - "N tenders waiting in the review queue (oldest
+      since <date>)"; TENDER_SUBMITTED_NO_OUTCOME (INFO - there is no LOW; under Data gaps on the card): status still
+      submitted and submittedDate more than 60 days ago - "N tenders submitted over 60 days ago with no result - chase
+      the builders" (no submittedDate = not counted). Same walls as T1-T5: both screens, no money, never pushed, the
+      Building Agent can't act, skipped (not closed) when the feed is down / cut off, the "still showing" marking.
     - Security fixes (Ilies approved TC-001 B + C and TC-002..TC-005, 28 Nov 2026: "approve all"): a tender finding a
       Manager / Admin marks Done, snoozes or calls a false alarm while its rule still finds it stays on the Directors
       overview, marked ("Done by <name> - still overdue", "Snoozed by <name> until <date> - ...", "Marked a false alarm

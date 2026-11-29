@@ -69,6 +69,7 @@ export const screenFor = (f: { ruleCode: string; audience: string }): FindingScr
 // Estimating's tenders-board.v1. No money in any of them, and never a phone push.
 export const TENDER_KINDS = [
   "TENDER_OVERDUE", "TENDER_DUE_SOON_UNASSIGNED", "TENDER_DUE_SOON_NOT_STARTED", "TENDER_DUPLICATE_NUMBER", "TENDER_NO_DUE_DATE",
+  "TENDER_REVIEW_QUEUE", "TENDER_SUBMITTED_NO_OUTCOME", // T6 / T7 (29 Nov 2026): one summary finding each
 ] as const;
 export type TenderKind = (typeof TENDER_KINDS)[number];
 // Kinds on BOTH screens: screenFor() says Operations (the owner / Admins / Managers' "Needs attention" card), and the

@@ -29,7 +29,7 @@ const netLines = (c) => { try { return readFileSync(c.p.netLog, "utf8").split("\
 const OPENISH = ["OPEN", "ACKNOWLEDGED", "ACTIONED"];
 const DIRECTOR_KINDS = ["COST_VS_CONTRACT", "DATA_NO_CONTRACT_VALUE", "TENDER_WON_NO_PROJECT", "XERO_UNMATCHED", "XERO_REAUTH", "LABOUR_HOURS_VS_BUDGET"];
 // The tender checks (28 Nov 2026) are on both screens - the Operations card and the Directors overview (114-tender-checks).
-const BOTH_SCREENS = ["TENDER_OVERDUE", "TENDER_DUE_SOON_UNASSIGNED", "TENDER_DUE_SOON_NOT_STARTED", "TENDER_DUPLICATE_NUMBER", "TENDER_NO_DUE_DATE"];
+const BOTH_SCREENS = ["TENDER_OVERDUE", "TENDER_DUE_SOON_UNASSIGNED", "TENDER_DUE_SOON_NOT_STARTED", "TENDER_DUPLICATE_NUMBER", "TENDER_NO_DUE_DATE", "TENDER_REVIEW_QUEUE", "TENDER_SUBMITTED_NO_OUTCOME"];
 const directorsScreen = (f) => DIRECTOR_KINDS.includes(f.ruleCode) || f.audience === "DIRECTOR" || BOTH_SCREENS.includes(f.ruleCode);
 const REASONS = /^Closed in the 25 Nov cleanup: (past day|rule retired|the new rule no longer flags it|regrouped by cause|the problem had already gone) - /;
 const NOT_A_SITE = (name) => /^yard$/i.test((name ?? "").trim()) || /^test\b/i.test((name ?? "").trim());

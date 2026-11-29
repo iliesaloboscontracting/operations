@@ -21,6 +21,7 @@ const EXPECTED: Record<SignalKind, FindingScreen> = {
   // The tender checks (28 Nov 2026): the Operations card AND the Directors overview (BOTH_SCREENS_KINDS, tested below)
   TENDER_OVERDUE: "OPERATIONS", TENDER_DUE_SOON_UNASSIGNED: "OPERATIONS", TENDER_DUE_SOON_NOT_STARTED: "OPERATIONS",
   TENDER_DUPLICATE_NUMBER: "OPERATIONS", TENDER_NO_DUE_DATE: "OPERATIONS",
+  TENDER_REVIEW_QUEUE: "OPERATIONS", TENDER_SUBMITTED_NO_OUTCOME: "OPERATIONS", // T6 / T7 (29 Nov 2026), both screens too
 };
 
 test("every kind lands on exactly one screen (with its usual audience)", () => {

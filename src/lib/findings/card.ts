@@ -81,6 +81,8 @@ export const CARD_LABEL: Record<string, string> = {
   TENDER_DUE_SOON_NOT_STARTED: "Tender due soon, not started",
   TENDER_DUPLICATE_NUMBER: "Quote number used twice",
   TENDER_NO_DUE_DATE: "Tender with no due date",
+  TENDER_REVIEW_QUEUE: "Tenders waiting in the review queue",
+  TENDER_SUBMITTED_NO_OUTCOME: "Tenders submitted, no result after 60 days",
 };
 export const cardLabel = (rule: string) => CARD_LABEL[rule] ?? rule.charAt(0) + rule.slice(1).toLowerCase().replace(/_/g, " ");
 

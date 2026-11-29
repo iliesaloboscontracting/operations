@@ -14,7 +14,7 @@ import { buildCard, cardHref, cardVariant, onCard, type CardFinding } from "./ca
 import { kpiOfRule, stillShowingNote, type ClosedStillTrue } from "./view";
 import { AGENT_NO_TENDER_WRITE, agentRefusedOn, canActOnThisFinding, canSeeThisFinding } from "./actions";
 import { assertNoMoney } from "../moneyGuard";
-import { BOARD_MAX_TENDERS, toBoardDto } from "../tenders/rules";
+import { BOARD_MAX_TENDERS, toBoardDto, toBoardExtras } from "../tenders/rules";
 
 const FRI = "2026-11-27"; // a Friday (Sydney)
 const t = (x: Partial<TenderInput> & { id: string }): TenderInput => ({
@@ -205,7 +205,7 @@ test("T5 TENDER_NO_DUE_DATE: not submitted, open more than 7 days, no due date -
 
 test("no money: the feed's values never reach the rules, and an amount typed into a name is taken out", () => {
   // The DTO Estimating's feed becomes (with prices) -> the rules' inputs (without).
-  const dto = toBoardDto({
+  const raw = {
     schema_version: "tenders-board.v1", routing: { configured: true, people: [{ key: "yoel", name: "Yoel" }] },
     tenders: [
       { id: "m1", quoteNo: "26_900", name: "Fitout $1.2M (budget $850k)", status: "received", dueDate: "2026-11-20", receivedDate: "2026-11-01", valueEstimate: 1200000, submittedValue: 990000 },
@@ -213,9 +213,13 @@ test("no money: the feed's values never reach the rules, and an amount typed int
       { id: "m3", quoteNo: "$26_901", name: "Unassigned $10", status: "received", dueDate: "2026-11-30", valueEstimate: 10 },
       { id: "m4", quoteNo: "26_902", name: "No date $99", status: "received", receivedDate: "2026-10-01", valueEstimate: 99 },
       { id: "m5", quoteNo: "26_903", name: "Not started $7", status: "received", dueDate: "2026-11-30", assignee: "yoel", valueEstimate: 7 },
+      // T6 / T7 (the feed's extra keys)
+      { id: "m6", quoteNo: "26_904", name: "Imported $3,000 strip", status: "received", dueDate: "2026-12-20", needsReview: true, needsReviewSince: "2026-11-01", valueEstimate: 3000 },
+      { id: "m7", quoteNo: "26_905", name: "Waiting $40k", status: "submitted", submittedDate: "2026-08-01", valueEstimate: 40000, submittedValue: 41000 },
     ],
-  });
-  const inputs = toTenderInputs(dto, 5);
+  };
+  const dto = toBoardDto(raw);
+  const inputs = toTenderInputs(dto, 7, toBoardExtras(raw));
   assert.ok(!JSON.stringify(inputs).match(/valueEstimate|submittedValue|1200000|990000/), "no value field reaches the rules");
   const s = tenderSignals(inputs, FRI);
   assert.deepEqual([...new Set(s.map((x) => x.kind))].sort(), [...TENDER_KINDS].sort(), "every rule fired on the priced feed");
@@ -492,4 +496,104 @@ test("TC-001 C: the Building Agent login reads tender findings but never acts on
   assert.equal(ls.find((l) => l.id === "o")!.canAct, true, "other lines unchanged");
   const mine = buildCard([cf({ id: "t" })], "OPERATIONS", new Set(), mgr);
   assert.equal(mine.top[0].kind === "ONE" && mine.top[0].line.canAct, true);
+});
+
+// ---------- T6 / T7: one summary finding each ----------
+
+const SAT = "2026-11-28";
+const addD = (iso: string, n: number) => new Date(Date.parse(iso + "T00:00:00Z") + n * 86_400_000).toISOString().slice(0, 10);
+const one = (s: Signal[], kind: string) => { const k = kinds(s, kind); assert.ok(k.length <= 1, `${kind}: one summary at most`); return k[0]; };
+
+test("the feed's T6 / T7 keys: validated, server-only - the Directors Tenders tab DTO doesn't change (TND-002)", () => {
+  const raw = { schema_version: "tenders-board.v1", tenders: [
+    { id: "a", status: "received", needsReview: true, needsReviewSince: "2026-11-01", submittedDate: "2026-08-01" },
+    { id: "b", status: "received", needsReview: "yes", needsReviewSince: "1 Nov", submittedDate: 20261101 }, // wrong types
+    { id: "bad id!", status: "received", needsReview: true, needsReviewSince: "2026-11-01" },
+  ] };
+  const x = toBoardExtras(raw);
+  assert.deepEqual(x.get("a"), { needsReview: true, needsReviewSince: "2026-11-01", submittedDate: "2026-08-01" });
+  assert.deepEqual(x.get("b"), { needsReview: false, needsReviewSince: null, submittedDate: null }, "only a real boolean / YYYY-MM-DD counts");
+  assert.equal(x.has("bad id!"), false);
+  const dto = toBoardDto(raw);
+  assert.ok(!/needsReview|submittedDate/.test(JSON.stringify(dto)), "the tab's DTO carries none of them");
+  const inp = toTenderInputs(dto, 3, x);
+  assert.equal(inp.tenders.find((r) => r.id === "a")!.needsReview, true);
+  assert.equal(toTenderInputs(dto, 3).tenders[0].needsReview, false, "no extras passed: nothing flagged");
+});
+
+test("T6 TENDER_REVIEW_QUEUE: ONE summary for open tenders flagged for review more than 3 days, oldest first, 10 listed", () => {
+  const list = [
+    t({ id: "x3", needsReview: true, needsReviewSince: "2026-11-25" }), // exactly 3 days - not yet
+    t({ id: "x4", needsReview: true, needsReviewSince: "2026-11-24" }), // 4 days
+    t({ id: "est", status: "estimating", needsReview: true, needsReviewSince: "2026-11-10" }),
+    t({ id: "sub", status: "submitted", needsReview: true, needsReviewSince: "2026-11-09" }),
+    ...["won", "lost", "withdrawn", "declined", "notQuoted"].map((status, i) => t({ id: `c${i}`, status, needsReview: true, needsReviewSince: "2026-10-01" })),
+    t({ id: "nodate", needsReview: true, needsReviewSince: null }), // no date: can't tell how long - not counted
+    t({ id: "unflagged", needsReview: false, needsReviewSince: "2026-10-01" }),
+    ...Array.from({ length: 12 }, (_, i) => t({ id: `old${String(i).padStart(2, "0")}`, needsReview: true, needsReviewSince: `2026-10-${String(10 + i).padStart(2, "0")}` })),
+  ];
+  const s = one(tenderSignals(board(list), SAT), "TENDER_REVIEW_QUEUE")!;
+  assert.equal(s.severity, "MEDIUM");
+  assert.equal(s.dedupeKey, "TENDER_REVIEW_QUEUE:COMPANY:tender-register", "one fixed key for the register");
+  assert.equal(s.subject.type, "COMPANY");
+  assert.equal(s.values.tenders, 15, "x4 + est + sub + the 12 old ones");
+  assert.equal(s.title, "15 tenders waiting in the review queue (oldest since 2026-10-10)");
+  assert.equal(s.evidence.length, 10, "the oldest 10 listed");
+  assert.deepEqual(s.evidence.map((e) => e.recordId), Array.from({ length: 10 }, (_, i) => `old${String(i).padStart(2, "0")}`));
+  assert.equal(s.href, TENDER_HREF);
+  // Counts move with the register; none over 3 days -> nothing.
+  const fewer = one(tenderSignals(board([t({ id: "x4", needsReview: true, needsReviewSince: "2026-11-24" })]), SAT), "TENDER_REVIEW_QUEUE")!;
+  assert.equal(fewer.title, "1 tender waiting in the review queue (oldest since 2026-11-24)");
+  assert.equal(one(tenderSignals(board([t({ id: "x3", needsReview: true, needsReviewSince: "2026-11-25" })]), SAT), "TENDER_REVIEW_QUEUE"), undefined);
+});
+
+test("T7 TENDER_SUBMITTED_NO_OUTCOME: ONE summary for tenders still submitted more than 60 days; no submittedDate = not counted", () => {
+  const list = [
+    t({ id: "d60", status: "submitted", submittedDate: "2026-09-29" }), // exactly 60 days - not yet
+    t({ id: "d61", status: "submitted", submittedDate: "2026-09-28" }),
+    t({ id: "d90", status: " Submitted ", submittedDate: "2026-08-30" }),
+    t({ id: "none", status: "submitted", submittedDate: null }),
+    ...["won", "lost", "withdrawn", "declined", "received"].map((status, i) => t({ id: `c${i}`, status, submittedDate: "2026-06-01" })),
+  ];
+  const s = one(tenderSignals(board(list), SAT), "TENDER_SUBMITTED_NO_OUTCOME")!;
+  assert.equal(s.severity, "INFO", "the lowest severity there is (no LOW) - under Data gaps on the card");
+  assert.equal(s.dedupeKey, "TENDER_SUBMITTED_NO_OUTCOME:COMPANY:tender-register");
+  assert.equal(s.values.tenders, 2);
+  assert.equal(s.values.oldestSubmitted, "2026-08-30");
+  assert.equal(s.title, "2 tenders submitted over 60 days ago with no result - chase the builders");
+  assert.deepEqual(s.evidence.map((e) => e.recordId), ["d90", "d61"], "oldest first");
+  const many = one(tenderSignals(board(Array.from({ length: 14 }, (_, i) => t({ id: `s${i}`, status: "submitted", submittedDate: addD("2026-07-01", i) }))), SAT), "TENDER_SUBMITTED_NO_OUTCOME")!;
+  assert.equal(many.values.tenders, 14);
+  assert.equal(many.evidence.length, 10);
+  assert.equal(many.evidence[0].recordId, "s0");
+});
+
+test("T6 / T7: no money in the summary, and the engine updates the count, never pushes, closes when none are left", () => {
+  const st = new Store();
+  const b1 = board([
+    t({ id: "a", name: "Strip $9,000", needsReview: true, needsReviewSince: "2026-11-01" }),
+    t({ id: "b", name: "Fitout 2M", needsReview: true, needsReviewSince: "2026-11-02" }),
+    t({ id: "s", status: "submitted", submittedDate: "2026-08-01" }),
+  ]);
+  const ops1 = st.run(buildSignals({ ...EMPTY, today: SAT, tenders: b1 }), SAT);
+  assert.ok(ops1.every((o) => !o.alert));
+  assert.deepEqual(alertsDue(ops1.map((o) => ({ ...o, alert: true })), true), [], "never pushed");
+  for (const o of ops1) assert.ok(!/[$＄﹩]|9,000|\b2M\b/u.test(JSON.stringify(o)), JSON.stringify(o));
+  assert.equal(st.one("TENDER_REVIEW_QUEUE:COMPANY:tender-register").status, "OPEN");
+  // One more tender joins the queue: the same finding, its count updated.
+  const b2 = board([...b1.tenders, t({ id: "c", needsReview: true, needsReviewSince: "2026-11-03" })]);
+  st.run(buildSignals({ ...EMPTY, today: SAT, tenders: b2 }), SAT, [], 12);
+  assert.equal(st.rows.filter((r) => r.ruleCode === "TENDER_REVIEW_QUEUE").length, 1);
+  assert.equal(JSON.parse(st.one("TENDER_REVIEW_QUEUE:COMPANY:tender-register").currentValue!).tenders, 3);
+  // Estimating down: left alone.
+  const before = JSON.stringify(st.rows);
+  assert.equal(st.run(buildSignals({ ...EMPTY, today: SAT, tenders: null }), SAT, notChecked({ wonTenders: [], labourVsBudget: [], tenders: null }), 13).length, 0);
+  assert.equal(JSON.stringify(st.rows), before);
+  // Reviewed and decided: T7 (INFO) closes on the next run, T6 after a clear day.
+  const done = board([t({ id: "s", status: "won", submittedDate: "2026-08-01" })]);
+  st.run(buildSignals({ ...EMPTY, today: SAT, tenders: done }), SAT, [], 15);
+  assert.equal(st.one("TENDER_SUBMITTED_NO_OUTCOME:COMPANY:tender-register").status, "RESOLVED");
+  assert.equal(st.one("TENDER_REVIEW_QUEUE:COMPANY:tender-register").status, "OPEN");
+  st.run(buildSignals({ ...EMPTY, today: "2026-11-29", tenders: done }), "2026-11-29");
+  assert.equal(st.one("TENDER_REVIEW_QUEUE:COMPANY:tender-register").status, "RESOLVED");
 });

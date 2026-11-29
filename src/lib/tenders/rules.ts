@@ -90,6 +90,21 @@ const KEY = /^[a-z0-9_-]{1,40}$/;
 // At most this many tenders are taken from one feed (the tender checks treat a full list as "cut off").
 export const BOARD_MAX_TENDERS = 2000;
 
+// The tender checks' extra per-row keys (T6 / T7, Ilies 28 Nov 2026: "approve tender checks"; Estimating 8d7bb6b sends
+// them, additive): needsReview (boolean), needsReviewSince and submittedDate (Sydney YYYY-MM-DD or null). Validated
+// here and kept OUT of toBoardDto, so the Directors Tenders tab's DTO stays exactly as agreed (TND-002) - only the
+// findings engine reads these, on the server.
+export type BoardExtras = { needsReview: boolean; needsReviewSince: string | null; submittedDate: string | null };
+export function toBoardExtras(raw: unknown): Map<string, BoardExtras> {
+  const out = new Map<string, BoardExtras>();
+  const rows = (Array.isArray(obj(raw).tenders) ? (obj(raw).tenders as unknown[]) : []).slice(0, BOARD_MAX_TENDERS).map(obj);
+  for (const t of rows) {
+    if (!tenderId(t.id)) continue;
+    out.set(t.id, { needsReview: t.needsReview === true, needsReviewSince: isoDay(t.needsReviewSince), submittedDate: isoDay(t.submittedDate) });
+  }
+  return out;
+}
+
 export function toBoardDto(raw: unknown): TendersBoardV1 {
   const b = obj(raw);
   const routing = obj(b.routing);

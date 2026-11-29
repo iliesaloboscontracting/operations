@@ -21,6 +21,8 @@ const KPI_OF: { prefix: string; kpi: string }[] = [
   { prefix: "TENDER_DUE_SOON_", kpi: "C1" },
   { prefix: "TENDER_DUPLICATE_NUMBER", kpi: "C1" },
   { prefix: "TENDER_NO_DUE_DATE", kpi: "C1" },
+  { prefix: "TENDER_REVIEW_QUEUE", kpi: "C1" },
+  { prefix: "TENDER_SUBMITTED_NO_OUTCOME", kpi: "C1" },
 ];
 export const kpiOfRule = (rule: string) => KPI_OF.find((k) => rule.startsWith(k.prefix))?.kpi ?? "DQ";
 
@@ -37,6 +39,7 @@ export const RULE_LABEL: Record<string, string> = {
   TIP_INVOICE_NO_DOCKET: "tip invoices with no docket from site",
   XERO_UNMATCHED: "Xero upload: sales invoices not tied to a job",
   TENDER_NO_DUE_DATE: "open tenders with no due date",
+  TENDER_SUBMITTED_NO_OUTCOME: "tender register: submitted over 60 days ago with no result",
 };
 
 export type FindingDTO = {
@@ -61,6 +64,7 @@ const STILL: Record<string, string> = {
   TENDER_OVERDUE: "still overdue", TENDER_DUE_SOON_UNASSIGNED: "still due soon with nobody assigned",
   TENDER_DUE_SOON_NOT_STARTED: "still due soon and not started", TENDER_DUPLICATE_NUMBER: "the number is still shared",
   TENDER_NO_DUE_DATE: "still no due date",
+  TENDER_REVIEW_QUEUE: "tenders still waiting in the review queue", TENDER_SUBMITTED_NO_OUTCOME: "still no result from the builders",
 };
 export function stillShowingNote(f: ClosedStillTrue, openKeys: ReadonlySet<string>): string | null {
   if (f.signalClearedAt || openKeys.has(f.dedupeKey)) return null;
