@@ -14,7 +14,10 @@ import { tipMismatches } from "../receipts/tipStore";
 import { addDays } from "../dates";
 import { costAllocation } from "../costAllocation";
 import { LABOUR_BACKFILL_CUTOFF } from "../trackingData";
-import { LCI_RULES, isTestProject, rulesOff } from "./config";
+import { LCI_RULES, TENDER_KINDS, isTestProject, rulesOff } from "./config";
+import { loadBoard } from "../tenders/board";
+import { noteTenderRun, tenderBoardPeriod, toTenderInputs, type TenderBoardInput } from "./tenderRules";
+import { BOARD_MAX_TENDERS } from "../tenders/rules";
 import { groupUncosted, lciDateExceptions, restartAlerts, supervisorGapsLci, uncostedDayCounts, type UncostedInput, type UncostedLine } from "./lciRules";
 
 export const TRACKING_RULES: TrackingRules = {
@@ -52,6 +55,8 @@ export async function loadSignals() {
   const wonTenders = won ? won.rows : null;
   const labourVsBudget = await loadLabourVsBudget();
   const tips = await tipMismatches(d.today); // Receipts R3
+  // The tender checks; null = Estimating didn't answer properly. All five off (LCI_RULES_OFF): Estimating isn't asked.
+  const tenders = TENDER_KINDS.every((k) => rulesOff().has(k)) ? null : await loadTenderBoard(d.today);
 
   // LCI_RULES_OFF=<codes>: those rules aren't run, and their findings are left as they are.
   const off = rulesOff();
@@ -74,11 +79,12 @@ export async function loadSignals() {
       xeroConnection: xeroConn ? { ...xeroConn, lastSyncAt: xeroConn.lastSyncAt?.toISOString() ?? null } : null,
       labourVsBudget,
       tipMismatches: tips,
+      tenders,
   });
   return {
     today: d.today,
     asAt: d.now.toISOString(),
-    notChecked: [...notChecked({ wonTenders, labourVsBudget }), ...off],
+    notChecked: [...notChecked({ wonTenders, labourVsBudget, tenders }), ...off],
     signals: all.filter((s) => !off.has(s.kind)),
   };
 }
@@ -172,4 +178,18 @@ async function loadLabourVsBudget(): Promise<LabourVsBudgetInput[] | null> {
     if (t.state === "OK") out.push({ projectId: p.id, projectName: p.name, budgetRef: t.budgetRef, rows: t.rows });
   }
   return out;
+}
+
+// The tender checks (Ilies, 28 Nov 2026: "approve tender checks"): Estimating's tenders-board.v1, the same read-only
+// call as Directors -> Tenders, over a period that takes in every open tender plus the closed ones the duplicate-number
+// check needs (lib/findings/tenderRules.ts tenderBoardPeriod). Null when the key isn't set, Estimating didn't answer,
+// refused, or sent the wrong shape - then no tender check runs and their findings are left as they are.
+export async function loadTenderBoard(today: string): Promise<TenderBoardInput | null> {
+  const r = await loadBoard(tenderBoardPeriod(today)).catch(() => null);
+  if (!r || r.state !== "OK") return null;
+  const board = toTenderInputs(r.board, r.rawCount, r.extras); // extras: T6 / T7 (needsReview, submittedDate)
+  // TC-003: a register over the cap is skipped - logged once a run, and said on the Directors data-confidence list.
+  noteTenderRun({ at: new Date().toISOString(), cutOff: board.cutOff, rawCount: board.rawCount });
+  if (board.cutOff) console.log(`findings: tender checks not run - Estimating sent ${board.rawCount} tenders, over the ${BOARD_MAX_TENDERS} cap`);
+  return board;
 }

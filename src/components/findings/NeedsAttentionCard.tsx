@@ -139,7 +139,7 @@ function Line({ l, onDone, max }: { l: CardLine; onDone: () => void; max: number
         {l.cleared && <span className="shrink-0 text-[10px] text-emerald-300" title="It's no longer found - it closes itself soon">clearing</span>}
         <span className="shrink-0 text-gray-500">{since(l.since)}</span>
         {l.href && <Link href={l.href} className="shrink-0 font-medium text-brand-300 hover:underline">Fix</Link>}
-        {!l.doneButStillShowing && (
+        {!l.doneButStillShowing && l.canAct !== false && ( /* TC-001 C: no Done / Snooze where this login may not act */
           <>
             <button onClick={() => setMode(mode === "SNOOZE" ? null : "SNOOZE")} className="shrink-0 text-gray-400 hover:text-gray-100">Snooze</button>
             <button onClick={() => setMode(mode === "DONE" ? null : "DONE")} className="shrink-0 text-gray-400 hover:text-gray-100">Done</button>

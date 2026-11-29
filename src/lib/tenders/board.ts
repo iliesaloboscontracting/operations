@@ -3,7 +3,7 @@
 // nowhere else - a browser never reaches these Estimating routes. Who may see prices is decided by the API route
 // (guardDirector), not by Estimating.
 import { estimatingCall, estimatingRaw, type Who } from "../estimatingClient";
-import { BOARD_SCHEMA, boardSecret, toBoardDto, type QuoteMeta } from "./rules";
+import { BOARD_SCHEMA, boardSecret, toBoardDto, toBoardExtras, type BoardExtras, type QuoteMeta } from "./rules";
 
 export type TenderRow = {
   id: string; version: number; quoteNo: string | null; name: string; client: string | null; siteAddress: string | null;
@@ -31,7 +31,9 @@ export type BoardState =
   | { state: "UNREACHABLE" }
   | { state: "REFUSED"; status: number; code?: string; error?: string }
   | { state: "BAD_FORMAT" }
-  | { state: "OK"; board: TendersBoardV1 };
+  // rawCount (TC-003): rows Estimating sent, before any was dropped or cut; extras (T6 / T7): needsReview /
+  // needsReviewSince / submittedDate by tender id. Both stay on the server - never sent to a browser.
+  | { state: "OK"; board: TendersBoardV1; rawCount: number; extras: Map<string, BoardExtras> };
 
 export async function loadBoard(period: { from?: string; to?: string }): Promise<BoardState> {
   const key = boardSecret();
@@ -43,7 +45,8 @@ export async function loadBoard(period: { from?: string; to?: string }): Promise
   if (r.status === 0) return { state: "UNREACHABLE" };
   if (r.status !== 200 || !r.body) return { state: "REFUSED", status: r.status, code: r.body?.code, error: r.body?.error };
   if (r.body.schema_version !== BOARD_SCHEMA || !Array.isArray(r.body.tenders)) return { state: "BAD_FORMAT" };
-  return { state: "OK", board: toBoardDto(r.body) }; // TND-002: the agreed fields only
+  // TND-002: the agreed fields only. rawCount stays on the server (the Tenders tab route sends `board` only).
+  return { state: "OK", board: toBoardDto(r.body), rawCount: r.body.tenders.length, extras: toBoardExtras(r.body) };
 }
 
 const keyOrOff = () => boardSecret();

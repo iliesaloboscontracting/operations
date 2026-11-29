@@ -1,23 +1,23 @@
 {
   "sign-in": {
     "seconds": 294.9,
-    "bytes": 6192147,
-    "sha256": "5c52059aaa77af65826fa68edb70dedec6ea3f2b15657410a0aee7a375382ece",
-    "source": "Sign-in how-to video - voiced (26 Nov 2026).html",
-    "imported": "2026-11-26"
+    "bytes": 6257348,
+    "sha256": "6f00a3570c478961596c8bde03922f3a91395c7ea951a193c7ea13e9660f5dd2",
+    "source": "sign-in.html",
+    "imported": "2026-11-29"
   },
   "site-documents": {
     "seconds": 375.2,
-    "bytes": 7941296,
-    "sha256": "6d853a4d259e37b7a1a730108bad1c34a9684d235adc0718649ad5a6dc09a8bb",
-    "source": "Site documents video - voiced (26 Nov 2026).html",
-    "imported": "2026-11-26"
+    "bytes": 8006509,
+    "sha256": "a8538a99e785dad3d0f5cd24dc4e72a4ebb5ea79845d276c37c9518f3df7ae10",
+    "source": "site-documents.html",
+    "imported": "2026-11-29"
   },
   "variation-docket": {
     "seconds": 295.2,
-    "bytes": 6317362,
-    "sha256": "ecd9759943326160762306a0fe1859a92feec3cfdb0c15c687a64d432922b8b1",
-    "source": "Variation docket how-to video - voiced (26 Nov 2026).html",
-    "imported": "2026-11-26"
+    "bytes": 6382579,
+    "sha256": "90c8557108cd8737013dcdda7caba8fc6d7bd4d336880056de3ebd354c4a98f0",
+    "source": "variation-docket.html",
+    "imported": "2026-11-29"
   }
 }

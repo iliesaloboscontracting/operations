@@ -65,6 +65,26 @@ export type FindingScreen = "DIRECTORS" | "OPERATIONS";
 export const screenFor = (f: { ruleCode: string; audience: string }): FindingScreen =>
   DIRECTOR_KINDS.has(f.ruleCode) || f.audience === "DIRECTOR" ? "DIRECTORS" : "OPERATIONS";
 
+// Tender register checks (Ilies, 28 Nov 2026: "approve tender checks"; lib/findings/tenderRules.ts), read from
+// Estimating's tenders-board.v1. No money in any of them, and never a phone push.
+export const TENDER_KINDS = [
+  "TENDER_OVERDUE", "TENDER_DUE_SOON_UNASSIGNED", "TENDER_DUE_SOON_NOT_STARTED", "TENDER_DUPLICATE_NUMBER", "TENDER_NO_DUE_DATE",
+  "TENDER_REVIEW_QUEUE", "TENDER_SUBMITTED_NO_OUTCOME", // T6 / T7 (29 Nov 2026): one summary finding each
+] as const;
+export type TenderKind = (typeof TENDER_KINDS)[number];
+// Kinds on BOTH screens: screenFor() says Operations (the owner / Admins / Managers' "Needs attention" card), and the
+// Directors overview lists them too (the directors, the owner and director access). Today: the tender checks.
+export const BOTH_SCREENS_KINDS: ReadonlySet<string> = new Set<string>(TENDER_KINDS);
+// T6 / T7 (29 Nov 2026) are ONE summary finding each, counting every waiting tender. TC-008 (Ilies approved 29 Nov 2026:
+// "fix TC-008 and TC-009"): they can be snoozed to a date (accepted risk) but never called a false alarm - that would
+// hide every tender in the count until the rule stopped firing once.
+export const SUMMARY_KINDS: ReadonlySet<string> = new Set<string>(["TENDER_REVIEW_QUEUE", "TENDER_SUBMITTED_NO_OUTCOME"]);
+export const SUMMARY_NO_FALSE_ALARM = "Snooze it to a date - this one counts every waiting tender";
+export const onDirectorsScreen = (f: { ruleCode: string; audience: string }) =>
+  screenFor(f) === "DIRECTORS" || BOTH_SCREENS_KINDS.has(f.ruleCode);
+// Kinds that never push to a phone, whatever their severity (the tender checks - Ilies's plan: no pushes).
+export const NEVER_PUSHED_KINDS: ReadonlySet<string> = new Set<string>(TENDER_KINDS);
+
 // ---------- LCI Stage 1 (Ilies, 25 Nov 2026: "approve all defaults") ----------
 // Plan: operations-agent-log/reports/LCI full coverage plan (25 Nov 2026).md, sections 1 and 3.
 

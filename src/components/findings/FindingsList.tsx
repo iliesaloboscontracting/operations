@@ -57,7 +57,9 @@ export default function FindingsList({ title, findings, meta, extra = [], emptyT
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-gray-500">
                   <span>Open since {sydDay(f.firstSeenAt)}</span>
                   {f.signalClearedAt && <span className="text-emerald-400">No longer showing since {sydDay(f.signalClearedAt)} - to close</span>}
-                  {f.status !== "OPEN" && <span>{f.status === "ACKNOWLEDGED" ? "Acknowledged" : "Being actioned"}{f.ownerName ? ` · ${f.ownerName}` : ""}</span>}
+                  {/* TC-001 B: closed by someone while the rule still finds it - kept here, marked. */}
+                  {f.stillShowing && <span className="rounded-full bg-amber-500/20 px-1.5 text-amber-200">{f.stillShowing}</span>}
+                  {!f.stillShowing && f.status !== "OPEN" && <span>{f.status === "ACKNOWLEDGED" ? "Acknowledged" : "Being actioned"}{f.ownerName ? ` · ${f.ownerName}` : ""}</span>}
                   {f.provisional && <span>Data incomplete</span>}
                   {help && <Help id={f.kpi} />}
                   <button onClick={() => setOpenId(f.id)} className="text-brand-300 hover:underline">Details</button>
@@ -74,7 +76,7 @@ export default function FindingsList({ title, findings, meta, extra = [], emptyT
                 <div className="text-gray-200">{g.items.length} {g.label}</div>
                 <div className="mt-1 flex flex-wrap gap-1.5">
                   {g.items.slice(0, 12).map((f) => (
-                    <button key={f.id} onClick={() => setOpenId(f.id)} className="rounded-full border border-edge px-2 py-0.5 text-[11px] text-gray-300 hover:bg-panel2">{f.subjectName}{f.lesson ? " · lesson from last time" : ""}</button>
+                    <button key={f.id} onClick={() => setOpenId(f.id)} className="rounded-full border border-edge px-2 py-0.5 text-[11px] text-gray-300 hover:bg-panel2">{f.subjectName}{f.lesson ? " · lesson from last time" : ""}{f.stillShowing ? ` · ${f.stillShowing}` : ""}</button>
                   ))}
                   {g.items.length > 12 && <span className="px-1 text-[11px] text-gray-500">+{g.items.length - 12} more</span>}
                 </div>
@@ -89,7 +91,7 @@ export default function FindingsList({ title, findings, meta, extra = [], emptyT
           {showAll ? "Show fewer" : `Show all ${singles.length}`}
         </button>
       )}
-      {openId && <FindingPanel id={openId} onClose={() => setOpenId(null)} onChanged={onRefresh} lesson={findings.find((f) => f.id === openId)?.lesson} />}
+      {openId && <FindingPanel id={openId} onClose={() => setOpenId(null)} onChanged={onRefresh} lesson={findings.find((f) => f.id === openId)?.lesson} stillShowing={findings.find((f) => f.id === openId)?.stillShowing} />}
     </Card>
   );
 }

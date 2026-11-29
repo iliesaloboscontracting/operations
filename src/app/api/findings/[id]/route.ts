@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
 import { withErrorHandling } from "@/lib/apiHandler";
 import { todaySydney } from "@/lib/today";
-import { applyFindingAction, canActOnThisFinding, canSeeThisFinding, coordinatorMayAct } from "@/lib/findings/actions";
+import { AGENT_NO_TENDER_WRITE, agentRefusedOn, applyFindingAction, canActOnThisFinding, canSeeThisFinding, coordinatorMayAct } from "@/lib/findings/actions";
 import { SNOOZE_MAX_DAYS, screenFor } from "@/lib/findings/config";
 import { toFindingDTO } from "@/lib/findings/view";
 import { requestNo, STATUS_FOR_OFFICE } from "@/lib/requestTypes";
@@ -71,6 +71,9 @@ export const POST = withErrorHandling(async (req: NextRequest, { params: paramsP
     return NextResponse.json({ ok: true });
   }
   if (!f || !canSeeThisFinding(user, f)) return NextResponse.json({ error: "Not found." }, { status: 404 });
+  // TC-001 C (Ilies approved, 28 Nov 2026): the Building Agent login never changes a both-screens finding (the tender
+  // checks) - Done, Snooze, dismiss, assign, comment or verify: 403, nothing written.
+  if (agentRefusedOn(user, f)) return NextResponse.json({ error: AGENT_NO_TENDER_WRITE }, { status: 403 });
   if (!canActOnThisFinding(user, f)) return NextResponse.json({ error: screenFor(f) === "OPERATIONS" ? "Only Iliesa, Admins and Managers act on these." : "Only Iliesa or a director acts on findings." }, { status: 403 });
   const candidate = body.action === "ASSIGN" && typeof body.ownerUserId === "string"
     ? await prisma.user.findFirst({ where: { id: body.ownerUserId, active: true }, select: { id: true, name: true, email: true, role: true, directorAccess: true } })

@@ -10,8 +10,9 @@
 // Timesheets / Accounts / Coordinator / Yard logins see none (the accounts login answers queries
 // on her Invoices page, not findings).
 import { isOwner } from "../owner";
-import { COORDINATOR_KINDS, SNOOZE_MAX_DAYS, screenFor } from "./config";
+import { BOTH_SCREENS_KINDS, COORDINATOR_KINDS, SNOOZE_MAX_DAYS, SUMMARY_KINDS, SUMMARY_NO_FALSE_ALARM, onDirectorsScreen, screenFor } from "./config";
 import { addDays } from "../dates";
+import { BUILDING_AGENT_EMAIL } from "../session";
 
 export type Actor = { id: string; name: string; email: string; role: string; directorAccess: boolean };
 export type FindingAction = "ACKNOWLEDGE" | "ASSIGN" | "RESOLVE" | "DISMISS" | "COMMENT" | "VERIFY";
@@ -44,10 +45,20 @@ export function canActOnFindings(u: Pick<Actor, "email" | "role" | "directorAcce
 type FindingRef = { ruleCode: string; audience: string };
 export function canSeeThisFinding(u: Pick<Actor, "email" | "role" | "directorAccess">, f: FindingRef): boolean {
   if (!canSeeFinding(u, f.audience)) return false;
-  return !(u.role === "DIRECTOR" && screenFor(f) === "OPERATIONS");
+  return !(u.role === "DIRECTOR" && !onDirectorsScreen(f)); // a kind on both screens (the tender checks) too
 }
+// TC-001 C (Ilies approved, 28 Nov 2026: "approve all"): the Building Agent login (Operations AI) reads the
+// both-screens findings (the tender checks) but never changes one - no Done, Snooze, dismiss, assign, comment,
+// verify or query. Same rule as the bins' refuseAgent: known by its email (BUILDING_AGENT_EMAIL).
+export const AGENT_NO_TENDER_WRITE = "The Building Agent login can't change a tender finding.";
+export const isBuildingAgent = (u: Pick<Actor, "email">) => (u.email ?? "").trim().toLowerCase() === BUILDING_AGENT_EMAIL.toLowerCase();
+export const agentRefusedOn = (u: Pick<Actor, "email">, f: Pick<FindingRef, "ruleCode">) => BOTH_SCREENS_KINDS.has(f.ruleCode) && isBuildingAgent(u);
+
 export function canActOnThisFinding(u: Pick<Actor, "email" | "role" | "directorAccess">, f: FindingRef): boolean {
+  if (agentRefusedOn(u, f)) return false;
   if (screenFor(f) === "DIRECTORS") return canActOnFindings(u);
+  // On both screens (the tender checks, 28 Nov 2026): whoever may act on either screen.
+  if (BOTH_SCREENS_KINDS.has(f.ruleCode) && canActOnFindings(u)) return true;
   return isOwner(u.email) || u.role === "ADMIN" || u.role === "MANAGER";
 }
 
@@ -65,6 +76,7 @@ export const coordinatorMayAct = (u: Pick<Actor, "role">, f: FindingRef & { stat
 export type FindingForAction = {
   status: string; severity: string; dedupeKey: string; signalClearedAt: Date | null;
   resolvedBy: string | null; resolvedWhileFiring: boolean; ownerUserId: string | null;
+  ruleCode?: string; // TC-008: a summary finding (SUMMARY_KINDS) is never a false alarm
 };
 export type ActionResult =
   | { error: string }
@@ -114,6 +126,8 @@ export function applyFindingAction(
       const kind = String(body.kind ?? "");
       const reason = text(body.reason);
       if (kind !== "FALSE_ALARM" && kind !== "ACCEPTED_RISK") return { error: "Pick false alarm or accepted risk." };
+      // TC-008 (Ilies approved 29 Nov 2026): a summary (T6 / T7) can be snoozed to a date, never called a false alarm.
+      if (kind === "FALSE_ALARM" && f.ruleCode && SUMMARY_KINDS.has(f.ruleCode)) return { error: SUMMARY_NO_FALSE_ALARM };
       if (reason.length < 2) return { error: "Say why it's being dismissed." };
       let until: string | null = null;
       if (kind === "ACCEPTED_RISK") {
