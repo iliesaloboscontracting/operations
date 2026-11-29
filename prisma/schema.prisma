@@ -3378,3 +3378,19 @@ model IncidentEvent {
 
   @@index([incidentId, createdAt])
 }
+
+// The Estimating intake relay (28 Nov 2026, Ilies: "build the relay, option 1"; src/lib/intakeRelay/): one row per call
+// to POST /api/relay/estimating-intake that was forwarded to Estimating or refused. Append-only - nothing updates or
+// deletes a row. NEVER the body, the laptop token or any header value: time, outcome, status, a fixed reason and the
+// Cloudflare source IP only. Refused rows stop at 500 a Sydney day (after that only the server journal counts them).
+model IntakeRelayCall {
+  id      String   @id @default(cuid())
+  at      DateTime @default(now())
+  outcome String // FORWARDED | REFUSED | UPSTREAM_ERROR
+  status  Int // the status the laptop got
+  reason  String? // a fixed code from lib/intakeRelay/rules.ts (REFUSED / UPSTREAM_ERROR), never input
+  ip      String? // cf-connecting-ip, shape-checked
+
+  @@index([at])
+  @@index([outcome, at])
+}
