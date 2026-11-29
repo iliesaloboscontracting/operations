@@ -17,6 +17,7 @@ import { endOpenElsewhere } from "@/lib/signinOverlap";
 import { parseGps } from "@/lib/payroll/rules";
 import { outsideWindow, posterRefusal, type PosterWindow } from "@/lib/posterGuard/rules";
 import { posterWindowOn, projectHours, windowForJob } from "@/lib/posterGuard/store";
+import { passForSignIn } from "@/lib/myHours/store";
 
 // POST /api/site/in/sign - someone signing in or out from their phone.
 //   { ticket, jobId, action: "STATUS" | "IN" | "OUT", deviceId?,
@@ -180,6 +181,9 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
       // Message at sign-in (23 Nov 2026): a token for this saved sign-in - the phone asks for its messages with it
       // afterwards (/api/site/in/office-notes). No message is looked up here, so nothing about them can hold the sign-in up.
       ...messageTokenFor(signedIn.id),
+      // My hours (30 Nov 2026): the "my hours" pass only when this sign-in counts straight away (the supervisor's QR, an
+      // office / yard / truck point). A site poster's waits for the supervisor - the phone claims it once confirmed.
+      ...passForSignIn(who, deviceId, !toConfirm),
     });
   }
 

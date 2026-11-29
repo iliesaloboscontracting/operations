@@ -275,6 +275,22 @@ business, without becoming unnecessarily complicated.
   (locked into the snapshot) and the CSVs / payroll files - never site hours,
   JobActual or cost; how travel is paid is still to be agreed. Turning regional
   off keeps every leg. Release check `66-regional-travel`.
+  **My hours** (30 Nov 2026, Ilies: "approve the my hours plan with share"; `src/lib/myHours/`, `/site/in/hours`,
+  `POST /api/site/in/hours` - rides the photos tunnel, no Cloudflare change): a crew member's own week on their own phone -
+  this week and the 4 before it (Mon-Sun Sydney; older / later refused on the server), each day's place, in / out (24 h),
+  lunch taken off, hours, "Changed by the office" / "No sign-out – tell your supervisor"; travel separately (register staff);
+  week + travel totals; status Open / Approved (the TimesheetWeek lock) + accounts' QUERY line. The numbers are the
+  timesheets' own rows - `timesheetWeek` (the approved snapshot once locked) for staff, `labourHireWeek` for hire (name +
+  company, through the office's company mappings) - never a second calculation. Narrow DTO, `linkSafe` on every reply,
+  read only. **The "my hours" pass** (`makeHoursPass` / `readHoursPass`, kind "MH" - never interchangeable with the travel
+  pass "P"; `R:<resourceId>` or `H:<name>|<company>` + device id, 120 days; in the body, never an address): given in the
+  sign-in reply only when it counts straight away (the supervisor's QR, an office / yard / truck point), else CLAIMED by the
+  phone from a CONFIRMED, not removed scan sign-in (SUPERVISOR_QR / POSTER / POINT, never MANUAL / OFFICE) of that person
+  from that device in the last 14 days - so a site poster sign-in only once the supervisor confirms it. Every read re-checks
+  the HMAC, expiry, device and that the phone still has such a sign-in (any age) - a removed one stops it. 60 reads a
+  minute per pass; claims 10 a minute per phone, 60 per address. localStorage `lobos-hours-pass`; "Not you?" clears it with
+  the name and the travel pass (`forgetMe`). "Share my week" = plain text built on the phone (`shareText`), navigator.share
+  or copy. Release check `115-my-hours`.
 - **Site requests** (added 2026-10-21, `/requests`, `src/lib/siteRequests.ts`,
   `requestTypes.ts`; since 25 Oct 2026 the queries and actions to and from
   the directors and accounts (`OFFICE_KINDS`) have their own board,

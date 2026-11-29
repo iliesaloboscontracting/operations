@@ -164,6 +164,33 @@ export function readTravelPassIssued(pass: unknown, deviceId: unknown, now = Dat
   return kind === "P" && resourceId && dev === deviceId.slice(0, 64) && Number(exp) >= now ? { resourceId, issuedAt: Number(exp) - PASS_MS } : null;
 }
 
+// --- the "my hours" pass: this phone may read this person's own hours (Ilies, 30 Nov 2026: "approve the my hours
+// plan with share") ---------------------------------------------------------------------------------------------------
+// Its own kind ("MH"), so it and the travel pass ("P") can never stand in for each other. Tied to the person (`R:<id>`
+// for a Labour-register person, `H:<name>|<company>` tidied for a hire worker - lib/myHours/rules.ts passKeyFor) and
+// the phone's device id; 120 days. Given out only for a CONFIRMED sign-in of that person from that phone (the sign-in
+// reply, or a claim afterwards - lib/myHours/store.ts); the hours route checks it on every call. The person key is
+// base64url inside, so a "|" typed in a hire worker's name can't shift the fields.
+const HOURS_PASS_MS = 120 * 86_400_000;
+const PASS_KEY_RE = /^(R:[A-Za-z0-9_-]{1,64}|H:[^\n]{1,128})$/; // the length keeps the pass under unsign's 400 characters
+export const validDeviceId = (d: unknown): d is string => typeof d === "string" && /^[A-Za-z0-9_-]{6,64}$/.test(d);
+export function makeHoursPass(passKey: string, deviceId: string, now = Date.now()): { pass: string; expires: number } | null {
+  if (!validDeviceId(deviceId) || !PASS_KEY_RE.test(passKey)) return null;
+  const expires = now + HOURS_PASS_MS;
+  return { pass: sign(`MH|${b64(passKey)}|${deviceId}|${expires}`), expires };
+}
+export function readHoursPass(pass: unknown, deviceId: unknown, now = Date.now()): { passKey: string; expires: number } | null {
+  const p = unsign(pass);
+  if (!p || !validDeviceId(deviceId)) return null;
+  const parts = p.split("|");
+  if (parts.length !== 4) return null;
+  const [kind, key, dev, exp] = parts;
+  const e = Number(exp);
+  if (kind !== "MH" || !key || dev !== deviceId || !Number.isFinite(e) || e < now || e - now > HOURS_PASS_MS) return null;
+  const passKey = unb64(key);
+  return PASS_KEY_RE.test(passKey) ? { passKey, expires: e } : null;
+}
+
 // --- site documents: a short-lived ticket to open one file (SD-001, Ilies approved 26 Nov 2026) ---------------------
 // A supervisor's phone asks for it on its link (POST .../documents/files/:id/ticket); the file then opens at
 // /api/site/doc/<ticket> - an address WITHOUT the link's secret in it, so a forwarded or remembered file address
