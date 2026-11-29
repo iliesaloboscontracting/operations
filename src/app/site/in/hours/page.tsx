@@ -5,7 +5,7 @@ import { ChevronLeft, ChevronRight, Loader2, Share2 } from "lucide-react";
 import SiteBrand from "@/components/site/SiteBrand";
 import { serverErrorMessage } from "@/lib/apiFetch";
 import { deviceId, hoursPass, ME_KEY, store, type HoursPass } from "@/lib/signinDevice";
-import { dayLabel, FLAG_TEXT, hoursText, lunchText, NO_PASS, shareText, timesText, type MyFlag, type MyWeek } from "@/lib/myHours/rules";
+import { dayLabel, FLAG_TEXT, hoursText, lineTimes, lunchText, NO_PASS, shareText, timesText, type MyFlag, type MyWeek } from "@/lib/myHours/rules";
 
 // My hours (Ilies, 30 Nov 2026: "approve the my hours plan with share"): the phone owner's own week - this week and the
 // 4 before it, Monday to Sunday - exactly as the office's timesheet has it (the approved one once the office locks the
@@ -115,7 +115,7 @@ export default function MyHoursPage() {
                       <span className="shrink-0 font-semibold text-gray-100">{l.hours == null ? "–" : hoursText(l.hours)}</span>
                     </div>
                     <div className="text-xs text-gray-400">
-                      {timesText(l.in, l.out)}{l.kind === "SITE" && l.out && ` · ${lunchText(l.lunchMinutes)}`}
+                      {lineTimes(l)}{l.kind === "SITE" && l.out && ` · ${lunchText(l.lunchMinutes)}`}
                     </div>
                     {l.flags.map((f) => (
                       <div key={f} className={`text-xs ${WARN.includes(f) ? "text-amber-300" : "text-gray-400"}`}>{FLAG_TEXT[f]}</div>
@@ -144,7 +144,7 @@ export default function MyHoursPage() {
               <span className="text-gray-300">Week total</span>
               <span className="font-semibold text-gray-100" data-testid="my-hours-total">{hoursText(week.total)}</span>
             </div>
-            {week.travelTotal != null && (
+            {week.travelTotal != null && (week.travelTotal > 0 || week.days.some((d) => d.travel.length > 0)) && (
               <div className="mt-1 flex items-baseline justify-between text-sm">
                 <span className="text-gray-400">Travel (separate)</span>
                 <span className="text-violet-200">{hoursText(week.travelTotal)}</span>

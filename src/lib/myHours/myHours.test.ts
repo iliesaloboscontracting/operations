@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  allowedWeeks, claimable, CLAIM_DAYS, FLAG_TEXT, hireOfPass, hit, hoursText, myWeek, NO_PASS, passKeyFor, personKeyOfPass, pickWeek, QUERY_TEXT,
+  allowedWeeks, claimable, CLAIM_DAYS, FLAG_TEXT, hireOfPass, hit, hoursText, lineTimes, myWeek, NO_PASS, passKeyFor, personKeyOfPass, pickWeek, QUERY_TEXT,
   shareText, statusOf, STATUS_TEXT, to24h, type MyWeek,
 } from "./rules";
 import { makeHoursPass, makeTravelPass, readHoursPass, readTravelPass } from "../signin";
@@ -190,6 +190,8 @@ test("a missing sign-out is flagged; someone still on site isn't called missing"
   const still = staffLines([{ ...RAW[2], onSite: true }]);
   const w2 = myWeek({ name: "Sam", weekStart: WEEK, dates: weekDates(WEEK), currentWeekStart: WEEK, person: peopleOf(WEEK, still)[0], hire: false, locked: false, review: null });
   assert.deepEqual(w2.days[2].lines[0].flags, ["STILL_ON"]);
+  assert.equal(lineTimes(w2.days[2].lines[0]), "6:00–still on", "still signed in reads 'still on', not 'no sign-out'");
+  assert.equal(lineTimes(wed), "6:00–no sign-out");
   const toConfirm = staffLines([{ ...RAW[0], status: "TO_CONFIRM" }]);
   const w3 = myWeek({ name: "Sam", weekStart: WEEK, dates: weekDates(WEEK), currentWeekStart: WEEK, person: peopleOf(WEEK, toConfirm)[0], hire: false, locked: false, review: null });
   assert.deepEqual(w3.days[0].lines[0].flags, ["TO_CONFIRM"]);

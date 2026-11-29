@@ -164,6 +164,8 @@ export function dayLabel(date: string, withYear = false) {
 export const hoursText = (h: number) => `${Number.isInteger(h) ? h.toFixed(1) : String(h)} h`;
 export const lunchText = (m: number) => `${m} min lunch`;
 export const timesText = (from: string, to: string | null) => `${from}–${to ?? "no sign-out"}`;
+// A line's times: someone still signed in reads "still on", not "no sign-out".
+export const lineTimes = (l: Pick<MyLine, "in" | "out" | "flags">) => (!l.out && l.flags.includes("STILL_ON") ? `${l.in}–still on` : timesText(l.in, l.out));
 const TRAVEL_WORD = { OUT: "Travel to", HOME: "Travel home from" } as const;
 
 // "Share my week": plain text built on the phone from the reply above - nothing else goes in it.
@@ -177,7 +179,7 @@ export function shareText(w: MyWeek): string {
     }
     for (const l of d.lines) {
       const place = l.kind === "TIP_RUN" ? `Tip run – ${l.place}` : l.place;
-      const bits = [label, place, timesText(l.in, l.out), ...(l.kind === "SITE" && l.out ? [lunchText(l.lunchMinutes)] : []), l.hours == null ? "no hours yet" : hoursText(l.hours)];
+      const bits = [label, place, lineTimes(l),...(l.kind === "SITE" && l.out ? [lunchText(l.lunchMinutes)] : []), l.hours == null ? "no hours yet" : hoursText(l.hours)];
       const notes = l.flags.filter((f) => f === "CHANGED_BY_OFFICE" || f === "NO_SIGN_OUT").map((f) => FLAG_TEXT[f].toLowerCase());
       out.push(bits.join("  ") + (notes.length ? ` (${notes.join(", ")})` : ""));
     }
