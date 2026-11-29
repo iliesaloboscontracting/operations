@@ -8,11 +8,11 @@ import {
   type TenderBoardInput, type TenderInput,
 } from "./tenderRules";
 import { buildSignals, notChecked, type Signal } from "./signals";
-import { TENDER_KINDS, rulesOff, verifyAfterDays } from "./config";
+import { SUMMARY_KINDS, SUMMARY_NO_FALSE_ALARM, TENDER_KINDS, rulesOff, verifyAfterDays } from "./config";
 import { alertsDue, latestByKey, planRun, type FindingState, type Op } from "./engine";
 import { buildCard, cardHref, cardVariant, onCard, type CardFinding } from "./card";
 import { kpiOfRule, stillShowingNote, type ClosedStillTrue } from "./view";
-import { AGENT_NO_TENDER_WRITE, agentRefusedOn, canActOnThisFinding, canSeeThisFinding } from "./actions";
+import { AGENT_NO_TENDER_WRITE, agentRefusedOn, applyFindingAction, canActOnThisFinding, canSeeThisFinding } from "./actions";
 import { assertNoMoney } from "../moneyGuard";
 import { BOARD_MAX_TENDERS, toBoardDto, toBoardExtras } from "../tenders/rules";
 
@@ -596,4 +596,51 @@ test("T6 / T7: no money in the summary, and the engine updates the count, never 
   assert.equal(st.one("TENDER_REVIEW_QUEUE:COMPANY:tender-register").status, "OPEN");
   st.run(buildSignals({ ...EMPTY, today: "2026-11-29", tenders: done }), "2026-11-29");
   assert.equal(st.one("TENDER_REVIEW_QUEUE:COMPANY:tender-register").status, "RESOLVED");
+});
+
+// ---------- TC-008 / TC-009 (Ilies approved 29 Nov 2026: "fix TC-008 and TC-009") ----------
+
+test("TC-008: a summary finding (T6 / T7) can be snoozed to a date but never called a false alarm; other kinds unchanged", () => {
+  const actor = { id: "m", name: "Pat", email: "m@t", role: "MANAGER", directorAccess: false };
+  const ctx = { actor, now: new Date("2026-11-28T01:00:00Z"), today: SAT };
+  const fin = (ruleCode: string) => ({ status: "OPEN", severity: "MEDIUM", dedupeKey: `${ruleCode}:COMPANY:tender-register`, signalClearedAt: null, resolvedBy: null, resolvedWhileFiring: false, ownerUserId: null, ruleCode });
+  for (const kind of SUMMARY_KINDS) {
+    const r = applyFindingAction(fin(kind), "DISMISS", { kind: "FALSE_ALARM", reason: "not real" }, ctx);
+    assert.deepEqual(r, { error: SUMMARY_NO_FALSE_ALARM }, `${kind}: false alarm refused`);
+    assert.equal(SUMMARY_NO_FALSE_ALARM, "Snooze it to a date - this one counts every waiting tender");
+    const s = applyFindingAction(fin(kind), "DISMISS", { kind: "ACCEPTED_RISK", reason: "builders on leave", until: "2026-12-05" }, ctx);
+    assert.ok("data" in s && s.data.dismissKind === "ACCEPTED_RISK", `${kind}: a snooze is allowed`);
+  }
+  const t1 = applyFindingAction(fin("TENDER_OVERDUE"), "DISMISS", { kind: "FALSE_ALARM", reason: "already in" }, ctx);
+  assert.ok("data" in t1 && t1.data.dismissKind === "FALSE_ALARM", "TENDER_OVERDUE: false alarm still allowed");
+  const noCode = applyFindingAction({ ...fin("X"), ruleCode: undefined }, "DISMISS", { kind: "FALSE_ALARM", reason: "x y" }, ctx);
+  assert.ok("data" in noCode, "a caller that doesn't pass the rule: as before");
+  assert.deepEqual([...SUMMARY_KINDS].sort(), ["TENDER_REVIEW_QUEUE", "TENDER_SUBMITTED_NO_OUTCOME"]);
+});
+
+test("TC-009: the summary's oldest 10 are in its values - refreshed every run, oldest first, no money", () => {
+  const q = (list: TenderInput[]) => one(tenderSignals(board(list), SAT), "TENDER_REVIEW_QUEUE")!;
+  const first = q([
+    t({ id: "a", name: "Strip $9,000 job", needsReview: true, needsReviewSince: "2026-11-01" }),
+    t({ id: "b", name: "Fitout 1.2M", needsReview: true, needsReviewSince: "2026-10-20" }),
+  ]);
+  assert.equal(first.values.oldest, "2026-10-20 - 26_b Fitout\n2026-11-01 - 26_a Strip job");
+  assert.ok(!/[$＄﹩]|9,000|1\.2M/u.test(String(first.values.oldest)));
+  // The board changes: b reviewed, c joins - the list is this run's.
+  const next = q([
+    t({ id: "a", name: "Strip $9,000 job", needsReview: true, needsReviewSince: "2026-11-01" }),
+    t({ id: "c", name: "Mosman", needsReview: true, needsReviewSince: "2026-11-05" }),
+  ]);
+  assert.equal(next.values.oldest, "2026-11-01 - 26_a Strip job\n2026-11-05 - 26_c Mosman");
+  const many = q(Array.from({ length: 14 }, (_, i) => t({ id: `m${String(i).padStart(2, "0")}`, needsReview: true, needsReviewSince: addD("2026-10-01", i) })));
+  const lines = String(many.values.oldest).split("\n");
+  assert.equal(lines.length, 10, "capped at 10");
+  assert.equal(lines[0], "2026-10-01 - 26_m00 Job m00");
+  const w = one(tenderSignals(board([t({ id: "s", status: "submitted", submittedDate: "2026-08-01", name: "Old one" })]), SAT), "TENDER_SUBMITTED_NO_OUTCOME")!;
+  assert.equal(w.values.oldest, "2026-08-01 - 26_s Old one");
+  // The engine keeps the latest list on the same finding.
+  const st = new Store();
+  st.run(buildSignals({ ...EMPTY, today: SAT, tenders: board([t({ id: "a", needsReview: true, needsReviewSince: "2026-11-01" })]) }), SAT);
+  st.run(buildSignals({ ...EMPTY, today: SAT, tenders: board([t({ id: "z", needsReview: true, needsReviewSince: "2026-10-02" })]) }), SAT, [], 12);
+  assert.equal(JSON.parse(st.one("TENDER_REVIEW_QUEUE:COMPANY:tender-register").currentValue!).oldest, "2026-10-02 - 26_z Job z");
 });

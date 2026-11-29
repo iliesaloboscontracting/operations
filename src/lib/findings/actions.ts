@@ -10,7 +10,7 @@
 // Timesheets / Accounts / Coordinator / Yard logins see none (the accounts login answers queries
 // on her Invoices page, not findings).
 import { isOwner } from "../owner";
-import { BOTH_SCREENS_KINDS, COORDINATOR_KINDS, SNOOZE_MAX_DAYS, onDirectorsScreen, screenFor } from "./config";
+import { BOTH_SCREENS_KINDS, COORDINATOR_KINDS, SNOOZE_MAX_DAYS, SUMMARY_KINDS, SUMMARY_NO_FALSE_ALARM, onDirectorsScreen, screenFor } from "./config";
 import { addDays } from "../dates";
 import { BUILDING_AGENT_EMAIL } from "../session";
 
@@ -76,6 +76,7 @@ export const coordinatorMayAct = (u: Pick<Actor, "role">, f: FindingRef & { stat
 export type FindingForAction = {
   status: string; severity: string; dedupeKey: string; signalClearedAt: Date | null;
   resolvedBy: string | null; resolvedWhileFiring: boolean; ownerUserId: string | null;
+  ruleCode?: string; // TC-008: a summary finding (SUMMARY_KINDS) is never a false alarm
 };
 export type ActionResult =
   | { error: string }
@@ -125,6 +126,8 @@ export function applyFindingAction(
       const kind = String(body.kind ?? "");
       const reason = text(body.reason);
       if (kind !== "FALSE_ALARM" && kind !== "ACCEPTED_RISK") return { error: "Pick false alarm or accepted risk." };
+      // TC-008 (Ilies approved 29 Nov 2026): a summary (T6 / T7) can be snoozed to a date, never called a false alarm.
+      if (kind === "FALSE_ALARM" && f.ruleCode && SUMMARY_KINDS.has(f.ruleCode)) return { error: SUMMARY_NO_FALSE_ALARM };
       if (reason.length < 2) return { error: "Say why it's being dismissed." };
       let until: string | null = null;
       if (kind === "ACCEPTED_RISK") {

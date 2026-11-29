@@ -297,6 +297,12 @@ export default {
       const dov = await c.json("/api/directors/overview", "DIRECTOR");
       t.ok((dov.body?.findings ?? []).filter((f) => sumIds.has(f.id)).length === 2, "the Directors overview lists both for a DIRECTOR");
       if (c.users.OPS_AI) t.status(await c.post(`/api/findings/${sum1.TENDER_REVIEW_QUEUE?.id}`, "OPS_AI", { action: "RESOLVE", note: "rc agent" }), 403, "the Building Agent can't close the review-queue summary");
+      // TC-009: the oldest 10 in the finding's values (refreshed each run), shown in its detail.
+      const qd = await c.json(`/api/findings/${sum1.TENDER_REVIEW_QUEUE?.id}`, "OWNER");
+      const oldestLines = String(qd.body?.finding?.currentValue?.oldest ?? "").split("\n").filter(Boolean);
+      t.ok(qd.status === 200 && oldestLines.length === 10 && oldestLines[0].startsWith(`${addDays(today, -20)} - `) && oldestLines.every((l, i) => i === 0 || l >= oldestLines[i - 1]), "TC-009: the review queue's detail lists its oldest 10, oldest first", JSON.stringify(oldestLines.slice(0, 2)));
+      t.ok(!oldestLines.join("\n").includes("$") && noMoney(oldestLines.join("\n")), "TC-009: ...with no money (the $ in the names taken out)");
+      t.ok(/<ul[^>]*>\{oldest\.map/.test(readFileSync(path.join(c.p.appDir, "src", "components", "directors", "FindingPanel.tsx"), "utf8")), "TC-009: the panel shows them as plain text (source)");
       mode = "summaryFixed";
       await runChild("summary-fixed");
       const sum2 = await sums();
@@ -306,6 +312,25 @@ export default {
       const sum3 = await sums();
       t.ok(["RESOLVED", "VERIFIED"].includes(sum3.TENDER_REVIEW_QUEUE?.status) && sum3.TENDER_REVIEW_QUEUE?.resolvedBy === "System", "a clear day later T6 closes itself");
       raisedIds.push(...[...sumIds].filter(Boolean));
+
+      // ---- TC-008: a summary can be snoozed to a date, never called a false alarm ----
+      mode = "summary";
+      await runChild("summary-again"); // the queue comes back: the same finding reopens
+      const qId = sum1.TENDER_REVIEW_QUEUE?.id;
+      const qBefore = await db.finding.findUnique({ where: { id: qId } });
+      t.ok(OPENISH.includes(qBefore?.status), "the review queue is back (reopened)", qBefore?.status);
+      const evN = await db.findingEvent.count({ where: { findingId: qId } });
+      const fa = await c.post(`/api/findings/${qId}`, "MANAGER", { action: "DISMISS", kind: "FALSE_ALARM", reason: "Release check: not real" });
+      t.ok(fa.status === 400 && /Snooze it to a date - this one counts every waiting tender/.test((await fa.json().catch(() => ({})))?.error ?? ""), "TC-008: a Manager's false alarm on the review-queue summary -> 400 with the words", String(fa.status));
+      const qAfter = await db.finding.findUnique({ where: { id: qId } });
+      t.ok(JSON.stringify(qAfter) === JSON.stringify(qBefore) && (await db.findingEvent.count({ where: { findingId: qId } })) === evN, "...and nothing changed");
+      t.status(await c.post(`/api/findings/${qId}`, "MANAGER", { action: "DISMISS", kind: "ACCEPTED_RISK", reason: "Release check: builders on leave", until: addDays(today, 5) }), 200, "TC-008: a Manager snoozes it to a date");
+      const sov = await c.json("/api/directors/overview", "OWNER");
+      const sq = (sov.body?.findings ?? []).find((f) => f.id === qId);
+      t.ok(sq?.stillShowing === `Snoozed by ${mgrName} until ${addDays(today, 5)} - tenders still waiting in the review queue`, "TC-008: ...and it stays on the Directors overview, marked", JSON.stringify(sq?.stillShowing));
+      mode = "summaryFixed";
+      await runChild("summary-fixed-again"); // the queue cleared: the snoozed one drops off
+      t.ok(!((await c.json("/api/directors/overview", "OWNER")).body?.findings ?? []).some((f) => f.id === qId), "once the queue is clear it drops off");
 
       // ---- (7) no write to Estimating, no outbound ----
       t.ok(seen.length > 0 && seen.every((s) => s.method === "GET"), "the fake Estimating saw GETs only - nothing written back", JSON.stringify([...new Set(seen.map((s) => s.method))]));

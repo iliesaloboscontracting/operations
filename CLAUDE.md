@@ -784,6 +784,10 @@ business, without becoming unnecessarily complicated.
       submitted and submittedDate more than 60 days ago - "N tenders submitted over 60 days ago with no result - chase
       the builders" (no submittedDate = not counted). Same walls as T1-T5: both screens, no money, never pushed, the
       Building Agent can't act, skipped (not closed) when the feed is down / cut off, the "still showing" marking.
+      Security fixes (Ilies approved 29 Nov 2026: "fix TC-008 and TC-009"): TC-008 a summary (`SUMMARY_KINDS`) can be
+      snoozed to a date but never called a false alarm (400 "Snooze it to a date - this one counts every waiting
+      tender"; the panel offers Snooze only); TC-009 its oldest 10 are also in its values (`oldest`, one "<date> -
+      <tender>" per line, refreshed every run, money-checked) and listed in the finding's detail panel.
     - Security fixes (Ilies approved TC-001 B + C and TC-002..TC-005, 28 Nov 2026: "approve all"): a tender finding a
       Manager / Admin marks Done, snoozes or calls a false alarm while its rule still finds it stays on the Directors
       overview, marked ("Done by <name> - still overdue", "Snoozed by <name> until <date> - ...", "Marked a false alarm

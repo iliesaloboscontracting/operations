@@ -257,6 +257,13 @@ const SUMMARY_SUBJECT = { type: "COMPANY" as const, id: "tender-register", name:
 // The tenders a summary counts, oldest first (by its date, then the label) - every one counted, the oldest 10 listed.
 type Dated = { t: TenderInput; day: string };
 const oldestFirst = (a: Dated, b: Dated) => a.day.localeCompare(b.day) || labelOf(a.t).localeCompare(labelOf(b.t));
+// TC-009 (Ilies approved 29 Nov 2026: "fix TC-008 and TC-009"): the oldest 10 as words in the finding's values too -
+// values are refreshed on every sighting (evidence is only added on a change), so the list a director reads is always
+// this run's. One "<date> - <tender>" per line, one string (the engine compares values by equality - a list would
+// count as a change every run). Labels are already cleaned; any line that still looks like money shows its date only.
+export const OLDEST_LINES_KEY = "oldest";
+const oldestLines = (list: Dated[]) => list.slice(0, TENDER_RULES.summaryListMax)
+  .map((x) => { const line = `${x.day} - ${labelOf(x.t)}`; return looksMoneyFree(line) ? line : `${x.day} - (not shown)`; }).join("\n");
 
 export function summarySignals(tenders: TenderInput[], today: string): Signal[] {
   const out: Signal[] = [];
@@ -272,7 +279,7 @@ export function summarySignals(tenders: TenderInput[], today: string): Signal[] 
       title: `${plural(queue.length, "tender")} waiting in the review queue (oldest since ${queue[0].day})`,
       provisional: false, confidence: "HIGH", href: TENDER_HREF,
       evidence: queue.slice(0, TENDER_RULES.summaryListMax).map((x) => tenderRef(x.t)),
-      values: { tenders: queue.length, oldestSince: queue[0].day, overDays: TENDER_RULES.reviewQueueOverDays },
+      values: { tenders: queue.length, oldestSince: queue[0].day, overDays: TENDER_RULES.reviewQueueOverDays, oldest: oldestLines(queue) },
     });
   }
   // T7: still submitted, and submitted more than 60 days ago. No submittedDate = not counted.
@@ -287,7 +294,7 @@ export function summarySignals(tenders: TenderInput[], today: string): Signal[] 
       title: `${plural(waiting.length, "tender")} submitted over ${TENDER_RULES.submittedNoOutcomeOverDays} days ago with no result - chase the builders`,
       provisional: false, confidence: "HIGH", href: TENDER_HREF,
       evidence: waiting.slice(0, TENDER_RULES.summaryListMax).map((x) => tenderRef(x.t)),
-      values: { tenders: waiting.length, oldestSubmitted: waiting[0].day, overDays: TENDER_RULES.submittedNoOutcomeOverDays },
+      values: { tenders: waiting.length, oldestSubmitted: waiting[0].day, overDays: TENDER_RULES.submittedNoOutcomeOverDays, oldest: oldestLines(waiting) },
     });
   }
   return out;

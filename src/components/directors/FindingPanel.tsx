@@ -11,6 +11,7 @@ import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
 import { whenText } from "@/lib/requestTypes";
 import type { FindingDetail } from "@/app/api/findings/[id]/route";
 import { DLink, Help, PriorityPill } from "./parts";
+import { SUMMARY_KINDS } from "@/lib/findings/config";
 
 type People = { owners: { id: string; name: string }[]; opsOwners?: { id: string; name: string }[]; askUsers: { id: string; name: string; kind: string }[]; askLinks: { id: string; name: string; role: string | null }[] };
 type Mode = null | "ASSIGN" | "RESOLVE" | "DISMISS" | "COMMENT" | "VERIFY" | "ASK";
@@ -62,7 +63,7 @@ export default function FindingPanel({ id, onClose, onChanged, lesson, stillShow
   function submit() {
     if (mode === "ASSIGN") return act("ASSIGN", { ownerUserId: form.owner, note: form.note });
     if (mode === "RESOLVE") return act("RESOLVE", { note: form.note });
-    if (mode === "DISMISS") return act("DISMISS", { kind: form.kind ?? "FALSE_ALARM", reason: form.note, until: form.until });
+    if (mode === "DISMISS") return act("DISMISS", { kind: form.kind ?? dismissDefault, reason: form.note, until: form.until });
     if (mode === "COMMENT") return act("COMMENT", { note: form.note });
     if (mode === "VERIFY") return act("VERIFY", { result: form.result ?? "EFFECTIVE", note: form.note });
     if (mode === "ASK") {
@@ -73,6 +74,10 @@ export default function FindingPanel({ id, onClose, onChanged, lesson, stillShow
 
   const f = d?.finding;
   const open = f ? OPENISH.includes(f.status) : false;
+  // TC-008 / TC-009: a summary (T6 / T7) counts every waiting tender - snooze to a date only, and its oldest 10 listed.
+  const summary = !!f && SUMMARY_KINDS.has(f.ruleCode);
+  const oldest = summary && typeof f!.currentValue?.oldest === "string" ? (f!.currentValue.oldest as string).split("\n").filter(Boolean) : [];
+  const dismissDefault = summary ? "ACCEPTED_RISK" : "FALSE_ALARM";
   return (
     <div className="fixed inset-0 z-40 flex justify-end bg-black/50" onClick={onClose}>
       <div className="h-full w-full max-w-lg overflow-y-auto border-l border-edge bg-panel p-4 shadow-xl sm:p-5" onClick={(e) => e.stopPropagation()}>
@@ -104,10 +109,17 @@ export default function FindingPanel({ id, onClose, onChanged, lesson, stillShow
 
             {f!.currentValue && Object.keys(f!.currentValue).length > 0 && (
               <dl className="mb-3 grid grid-cols-[minmax(0,10rem)_1fr] gap-x-3 gap-y-0.5 rounded-lg bg-panel2 p-3 text-xs">
-                {Object.entries(f!.currentValue).filter(([, v]) => v !== null).map(([k, v]) => (
+                {Object.entries(f!.currentValue).filter(([k, v]) => v !== null && !(summary && k === "oldest")).map(([k, v]) => (
                   <div key={k} className="contents"><dt className="text-gray-500">{k}</dt><dd className="text-gray-200">{valueText(v)}</dd></div>
                 ))}
               </dl>
+            )}
+            {/* TC-009: the oldest 10 this run (plain text). */}
+            {oldest.length > 0 && (
+              <div className="mb-3 rounded-lg bg-panel2 p-3 text-xs">
+                <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-gray-500">Oldest {oldest.length}</div>
+                <ul className="space-y-0.5 text-gray-200">{oldest.map((line, i) => <li key={i}>{line}</li>)}</ul>
+              </div>
             )}
 
             {d.queries.length > 0 && (
@@ -136,7 +148,7 @@ export default function FindingPanel({ id, onClose, onChanged, lesson, stillShow
                     {open && <button onClick={() => { setMode("ASK"); set("by", plusDays(2)); }} className="rounded-lg border border-brand-500/50 px-3 py-1.5 text-sm text-brand-200 hover:bg-panel">Ask…</button>}
                     {open && <button onClick={() => setMode("ASSIGN")} className="rounded-lg border border-edge px-3 py-1.5 text-sm text-gray-200 hover:bg-panel">Owner</button>}
                     {open && <button onClick={() => setMode("RESOLVE")} className="rounded-lg border border-emerald-500/40 px-3 py-1.5 text-sm text-emerald-300 hover:bg-panel">Resolve</button>}
-                    {open && <button onClick={() => setMode("DISMISS")} className="rounded-lg border border-edge px-3 py-1.5 text-sm text-gray-300 hover:bg-panel">Dismiss</button>}
+                    {open && <button onClick={() => { setMode("DISMISS"); if (summary && !form.until) set("until", plusDays(14)); }} className="rounded-lg border border-edge px-3 py-1.5 text-sm text-gray-300 hover:bg-panel">{summary ? "Snooze" : "Dismiss"}</button>}
                     {f!.status === "RESOLVED" && f!.resolvedWhileFiring && <button onClick={() => setMode("VERIFY")} className="rounded-lg border border-emerald-500/40 px-3 py-1.5 text-sm text-emerald-300 hover:bg-panel">Verify</button>}
                     <button onClick={() => setMode("COMMENT")} className="rounded-lg border border-edge px-3 py-1.5 text-sm text-gray-300 hover:bg-panel">Comment</button>
                   </div>
@@ -162,9 +174,11 @@ export default function FindingPanel({ id, onClose, onChanged, lesson, stillShow
                     )}
                     {mode === "DISMISS" && (
                       <div className="flex flex-wrap gap-3 text-sm text-gray-300">
-                        <label className="flex items-center gap-1.5"><input type="radio" checked={(form.kind ?? "FALSE_ALARM") === "FALSE_ALARM"} onChange={() => set("kind", "FALSE_ALARM")} /> False alarm</label>
-                        <label className="flex items-center gap-1.5"><input type="radio" checked={form.kind === "ACCEPTED_RISK"} onChange={() => { set("kind", "ACCEPTED_RISK"); if (!form.until) set("until", plusDays(14)); }} /> Accepted risk until</label>
-                        {form.kind === "ACCEPTED_RISK" && <input type="date" className={`${input} w-auto`} value={form.until ?? ""} onChange={(e) => set("until", e.target.value)} />}
+                        {/* TC-008: no "False alarm" on a summary - snooze it to a date. */}
+                        {!summary && <label className="flex items-center gap-1.5"><input type="radio" checked={(form.kind ?? dismissDefault) === "FALSE_ALARM"} onChange={() => set("kind", "FALSE_ALARM")} /> False alarm</label>}
+                        <label className="flex items-center gap-1.5"><input type="radio" checked={(form.kind ?? dismissDefault) === "ACCEPTED_RISK"} onChange={() => { set("kind", "ACCEPTED_RISK"); if (!form.until) set("until", plusDays(14)); }} /> {summary ? "Snooze until" : "Accepted risk until"}</label>
+                        {(form.kind ?? dismissDefault) === "ACCEPTED_RISK" && <input type="date" className={`${input} w-auto`} value={form.until ?? ""} onChange={(e) => set("until", e.target.value)} />}
+                        {summary && <p className="w-full text-[11px] text-gray-500">This one counts every waiting tender, so it can only be snoozed to a date.</p>}
                       </div>
                     )}
                     {mode === "VERIFY" && (
