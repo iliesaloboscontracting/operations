@@ -5,7 +5,7 @@
 // "Recommences") and inactive with no dates - each with a contract value that must never come back. Then: the spans and
 // their flags, the no-dates list, no money, read-only, and the same access as /api/calendar for every login (Viewer,
 // Manager, Admin and the coordinator in; TIMESHEETS / ACCOUNTS / DIRECTOR / YARD / no login refused, as before).
-// WRITES on the test copy: 6 projects, a person, one job with an assignment.
+// WRITES on the test copy: 6 projects, a person, two jobs with an assignment each.
 import { noMoney } from "../lib/context.mjs";
 
 const plus = (iso, n) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -32,6 +32,9 @@ export default {
     const person = await db.resource.create({ data: { type: "PERSONNEL", name: `RC span person ${tag}` } });
     const job = await db.job.create({ data: { projectId: P.recommences.id, title: P.recommences.name, date: new Date(`${plus(T, -20)}T00:00:00.000Z`), shift: "DAY", status: "ACTIVE" } });
     await db.assignment.create({ data: { jobId: job.id, resourceId: person.id, role: "Labourer" } });
+    // The TBC project is booked 5 days ahead: since 30 Nov 2026 its bar stops at that last booked day (116-calendar-bars).
+    const tbcJob = await db.job.create({ data: { projectId: P.tbc.id, title: P.tbc.name, date: new Date(`${plus(T, 5)}T00:00:00.000Z`), shift: "DAY", status: "ACTIVE" } });
+    await db.assignment.create({ data: { jobId: tbcJob.id, resourceId: person.id, role: "Labourer" } });
 
     const from = T, to = plus(T, 90);
     const url = `/api/calendar/spans?from=${from}&to=${to}`;
@@ -49,8 +52,10 @@ export default {
     const s2 = span("tentative");
     t.ok(s2 && s2.tentative === true && s2.from === plus(T, 10) && s2.finish === plus(T, 60), "tentative start: flagged tentative", JSON.stringify(s2 && { tentative: s2.tentative, from: s2.from }));
     const s3 = span("tbc");
-    t.ok(s3 && s3.finishTbc === true && s3.finish === null && s3.to === to && s3.clippedEnd === true && s3.pastFinish === null,
-      "finish TBC: runs to the edge of the view, flagged TBC", JSON.stringify(s3 && { tbc: s3.finishTbc, to: s3.to }));
+    // Since 30 Nov 2026 (Ilies: "Make the smarter bars change"): a TBC finish stops at the last booked day, not the edge.
+    t.ok(s3 && s3.finishTbc === true && s3.finish === null && s3.to === plus(T, 5) && s3.clippedEnd === false && s3.pastFinish === null
+      && s3.tbcEnd?.reason === "LAST_BOOKED" && s3.tbcEnd?.until === plus(T, 5),
+      "finish TBC: drawn to its last booked day (not the edge of the view), flagged TBC", JSON.stringify(s3 && { tbc: s3.finishTbc, to: s3.to, e: s3.tbcEnd }));
     const s4 = span("overdue");
     t.ok(s4 && s4.pastFinish?.reason === "STILL_ACTIVE" && s4.pastFinish?.until === T && s4.from === T && s4.to === T,
       "still active after its expected finish: past expected finish, the bar carries on to today", JSON.stringify(s4 && s4.pastFinish));
@@ -78,7 +83,7 @@ export default {
     const coText = await co.text();
     t.ok(co.status === 200 && noMoney(coText) && !moneyKeys.test(coText) && !coText.includes("987654"), "Coordinator reply: 200, no money", co.status);
     const keys = new Set((body?.spans ?? []).flatMap((s) => Object.keys(s)));
-    const allowed = ["projectId", "name", "jobNo", "status", "start", "finish", "finishTbc", "tentative", "pastFinish", "upcoming", "from", "to", "clippedStart", "clippedEnd"];
+    const allowed = ["projectId", "name", "jobNo", "status", "start", "finish", "finishTbc", "tentative", "pastFinish", "tbcEnd", "upcoming", "from", "to", "clippedStart", "clippedEnd"];
     t.ok([...keys].every((k) => allowed.includes(k)), "a span carries only names, dates and flags", [...keys].filter((k) => !allowed.includes(k)).join(","));
 
     // (5) Exactly the access /api/calendar has: the same answer for every login.
