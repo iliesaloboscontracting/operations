@@ -2,6 +2,7 @@
 // allocated crew next to who actually signed in, the hours that works out
 // to, and what needs a look. Times only - never a dollar figure.
 import type { Prisma } from "@prisma/client";
+import { officeChasingOn } from "./officeChasing";
 import { effectiveTimes } from "./shiftTimes";
 import { prisma } from "./prisma";
 import { jobLabel, pointCrew, POINT_BREAK_MINUTES, signedHours, sydneyTime, type Place } from "./signin";
@@ -247,6 +248,8 @@ export async function attendanceForDate(date: string) {
     const mine = pointRows.filter((a) => a.place === place && (a.vehicleId ?? null) === vehicleId);
     const signedIn = new Set(mine.filter((a) => a.status !== "REJECTED").map((a) => a.resourceId));
     const staff = place === "OFFICE" ? await pointCrew("OFFICE") : [];
+    // Ilies 30 Nov 2026 "Stop chasing office staff": no Office not-signed-in lists unless OFFICE_NO_SHOWS=on (lib/officeChasing.ts)
+    const chaseOffice = place === "OFFICE" && officeChasingOn();
     const day = weekday(date);
     let note: string | null = null;
     if (vehicleId) {
@@ -271,8 +274,8 @@ export async function attendanceForDate(date: string) {
       breakMinutes: POINT_BREAK_MINUTES,
       allocated: staff,
       rows: mine.map((a) => { const r = rowOf(a, { date, today, breakMin: POINT_BREAK_MINUTES, devices, point: true, day: dayMap, staff: staffAll }); markFlag(r); return r; }),
-      noShows: (place === "OFFICE" && date <= today && day >= 1 && day <= 5 ? staff.filter((p) => !signedIn.has(p.id)) : []).map(withMark) as NoShow[],
-      ahead: (place === "OFFICE" && date === tomorrow && day >= 1 && day <= 5 ? staff : []).map(withMark) as NoShow[], // NI-002
+      noShows: (chaseOffice && date <= today && day >= 1 && day <= 5 ? staff.filter((p) => !signedIn.has(p.id)) : []).map(withMark) as NoShow[],
+      ahead: (chaseOffice && date === tomorrow && day >= 1 && day <= 5 ? staff : []).map(withMark) as NoShow[], // NI-002
     };
   };
   const trucks = new Map<string, string>();
