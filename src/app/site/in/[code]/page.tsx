@@ -7,10 +7,10 @@ import CrewMessages from "@/components/site/CrewMessages";
 import { HowToLink } from "@/components/site/HowToGuide";
 import { SIGNIN_GUIDE } from "@/lib/howTo";
 import { howtoVideoPath } from "@/lib/howtoVideos";
-import { Camera, Car, CirclePlay, Home, Loader2, LogIn, LogOut, Truck } from "lucide-react";
+import { Camera, Car, CirclePlay, Clock, Home, Loader2, LogIn, LogOut, Truck } from "lucide-react";
 import { serverErrorMessage } from "@/lib/apiFetch";
 import { resizePhoto } from "@/lib/imageResize";
-import { deviceId, ME_KEY, PASS_KEY, store, useQuietGps } from "@/lib/signinDevice";
+import { claimHoursPass, deviceId, forgetMe, ME_KEY, PASS_KEY, saveHoursPass, store, useQuietGps } from "@/lib/signinDevice";
 import { looksLikeLobos } from "@/lib/staffMatch";
 import { OTHER_COMPANY } from "@/lib/labourHire/rules";
 import { requiredTimeoutMessage } from "@/lib/prestart/rules";
@@ -64,6 +64,9 @@ export default function CrewSignInPage({ params: paramsP }: { params: Promise<{ 
   // Message at sign-in (23 Nov 2026): the token a saved sign-in hands back; the office's notes for this person are
   // fetched with it on the final screen - after the odometer and any pre-start, so they never get in the way.
   const [msgToken, setMsgToken] = useState<string | null>(null);
+  // My hours (30 Nov 2026): the button shows once this phone holds a "my hours" pass for this person - only ever from a
+  // sign-in on a supervisor's live QR (Ilies: "supervisor QR only for the hours pass"), in its reply or claimed here.
+  const [hasHours, setHasHours] = useState(false);
   // Accounts stage 2 (Ilies: GPS "with sign in", "do not change the way the current sign in works"): the
   // phone's position is asked for once, quietly, while the Sign in button shows, and sent with the sign-in
   // only. Never tracked; a refusal or no fix never holds the sign-in up.
@@ -96,6 +99,15 @@ export default function CrewSignInPage({ params: paramsP }: { params: Promise<{ 
     },
     [scan, jobId]
   );
+
+  // Who the phone is: pick up (or renew) its "my hours" pass quietly - nothing waits on it.
+  useEffect(() => {
+    setHasHours(false);
+    if (!me) return;
+    let live = true;
+    claimHoursPass(me).then((p) => { if (live) setHasHours(!!p); });
+    return () => { live = false; };
+  }, [me]);
 
   // Once we know the job and who they are, ask whether they're in or out.
   useEffect(() => {
@@ -145,6 +157,7 @@ export default function CrewSignInPage({ params: paramsP }: { params: Promise<{ 
       setPrestartRequired(r.prestartRequired === true);
       setPrestart(typeof r.prestart === "string" ? r.prestart : typeof r.postcheck === "string" ? r.postcheck : null);
       if (typeof r.travelPass === "string") store(PASS_KEY, r.travelPass);
+      if (r.hoursPass) { saveHoursPass(r.hoursPass, me); setHasHours(true); }
       setTravel({ link: !!r.travelLink, home: !!r.travelHome, tip: !!r.tipRun });
       if (typeof r.messages === "string") setMsgToken(r.messages); // a sign-in only; kept through a later sign-out
       return null;
@@ -194,6 +207,7 @@ export default function CrewSignInPage({ params: paramsP }: { params: Promise<{ 
               {checkSent.map((f, i) => <div key={i}>• {f.itemLabel} - {f.priority}{f.markedDown ? " (marked Down)" : ""}</div>)}
             </div>
           )}
+          {hasHours && <MyHoursLink />}
           {travel.tip && <TipRunLink />}
           {travel.home ? <TravellingHome /> : <p className="text-sm text-gray-500">You can close this page.</p>}
           {travel.link && !travel.home && <TravelLink />}
@@ -225,10 +239,11 @@ export default function CrewSignInPage({ params: paramsP }: { params: Promise<{ 
             <div className="text-lg font-semibold text-gray-100">
               {"hire" in me ? `${me.hire.name} (${me.hire.company})` : me.name}
             </div>
-            <button className="mt-1 text-sm text-gray-400 underline" onClick={() => { setMe(store<Me>(ME_KEY, null)); setStatus(null); }}>
+            <button className="mt-1 text-sm text-gray-400 underline" onClick={() => { forgetMe(); setMe(null); setStatus(null); setHasHours(false); }}>
               Not you?
             </button>
           </div>
+          {hasHours && <MyHoursLink />}
           {error && <div className="rounded-lg bg-red-900/30 px-3 py-2 text-sm text-red-300">{error}</div>}
           {!status ? (
             <div className="py-6 text-center text-gray-500"><Loader2 className="mx-auto animate-spin" /></div>
@@ -290,6 +305,15 @@ function SameShift({ ask, busy, onAnswer, onCancel }: { ask: ShiftAsk; busy: boo
       {ask.tipRun && <TipRunLink note="Going back to tip the truck? Use Start tip run instead - no sign-in needed." />}
       <button className="w-full py-2 text-sm text-gray-400" onClick={onCancel}>Cancel</button>
     </div>
+  );
+}
+
+// My hours (30 Nov 2026): the phone owner's own week - its own page, so the sign-in here is never reset or held up.
+function MyHoursLink() {
+  return (
+    <a href="/site/in/hours" className="flex items-center justify-center gap-2 rounded-xl border border-edge bg-panel px-4 py-3 text-sm font-medium text-brand-300" data-testid="my-hours-link">
+      <Clock size={16} /> My hours
+    </a>
   );
 }
 
