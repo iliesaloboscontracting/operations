@@ -256,6 +256,8 @@ business, without becoming unnecessarily complicated.
   Lobos-owned truck (POSTER link with `place`; SiteAttendance with `place`
   and no job). Office lists Personnel category "Office" — no board
   allocation needed; these count straight away and odd ones are flagged.
+  Office "not signed in" lists are OFF (30 Nov 2026, Ilies: "Stop chasing office staff"): the Office QR
+  still works and signed office hours still count; `OFFICE_NO_SHOWS=on` brings the lists back (`lib/officeChasing.ts`).
   **Regional travel** (2 Nov 2026, Ilies; `src/lib/travel/`): `Project.regional`
   (Managers / Admins set it on the project page or the board's job row - one flag
   for every day of the project; everyone sees the "Regional" badge). Labour-register
