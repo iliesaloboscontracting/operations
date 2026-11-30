@@ -3426,7 +3426,7 @@ model IntakeRelayCall {
 model PhoneBinding {
   id                  String   @id @default(cuid())
   deviceId            String   @unique
-  personKey           String? // R:<resourceId> | H:<name>|<company> (tidied, lower case); null when RELEASED
+  personKey           String? // R:<resourceId> | H:<tidied name> (the company is not part of it since 1 Dec 2026; older H:<name>|<company> keys are tidied when read) | H:~<name as typed> when the tidy can't read it; null when RELEASED
   name                String? // the owner's name as signed in - shown to the office; the phone only ever gets the first name
   status              String // BOUND | PENDING | RELEASED
   source              String // FIRST_SIGN_IN | HISTORY | NEW_PHONE | RELEASED - how it got its current owner

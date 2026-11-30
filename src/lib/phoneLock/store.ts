@@ -11,7 +11,7 @@
 import { Prisma, type PhoneBinding } from "@prisma/client";
 import { prisma } from "../prisma";
 import {
-  PHONE_DAYS, PHONE_METHODS, decidePhone, deriveOwner, heldForPhone, maskDevice, pendingOutcome, phoneKeyOf, phoneLockOn, refusalText, validDevice,
+  PHONE_DAYS, PHONE_METHODS, canonPhoneKey, decidePhone, deriveOwner, heldForPhone, maskDevice, pendingOutcome, phoneKeyOf, phoneLockOn, refusalText, validDevice,
   type AskFor, type PhoneDecision,
 } from "./rules";
 
@@ -142,7 +142,7 @@ async function ownerOf(deviceId: string, now: Date, whoKey: string): Promise<Own
     row = await settle(row, now);
     // The owner may have moved to another phone since (a PENDING one of theirs confirmed elsewhere). PL-001 rework: this
     // phone, BOUND to them, is being used right now - so a confirmed hold elsewhere doesn't take it away.
-    const inUse = row.status === "BOUND" && row.personKey === whoKey ? { inUse: deviceId } : {};
+    const inUse = row.status === "BOUND" && canonPhoneKey(row.personKey ?? "") === canonPhoneKey(whoKey) ? { inUse: deviceId } : {};
     if (row.personKey && (await settlePersonPending(row.personKey, deviceId, now, inUse))) row = (await prisma.phoneBinding.findUnique({ where: { deviceId } })) ?? row;
     return row.status === "RELEASED" || !row.personKey ? null : { personKey: row.personKey, name: row.name, pending: row.status === "PENDING", row };
   }
@@ -176,15 +176,15 @@ async function hasOtherPhone(personKey: string, deviceId: string, now: Date): Pr
 export type PhoneCheck = { decision: PhoneDecision; deviceId: string | null; who: string; owner: Owner | null };
 
 // Before a phone sign-in / sign-out / status: what this phone may do for this person. Writes only to settle a PENDING one.
-// Hire keys written before 1 Dec 2026 carried the company ("H:<name>|<company>"); today's key is the name only. Once per
-// server start, before any phone is looked at, the old ones are written in today's form (the event history keeps what it
-// said at the time). Nothing else changes; a failure is logged and tried again next time.
-const legacy = globalThis as unknown as { __phoneKeysTidied?: boolean };
+// Hire keys written before 1 Dec 2026 carried the company ("H:<name>|<company>"); today's key is the name only. Before
+// any phone is looked at, any old ones are written in today's form (the event history keeps what it said at the time):
+// a quick read each time (PH-003 - so it is checked end to end and heals itself), the write only when one is found.
+// Nothing else changes; a failure is logged and tried again next time. ("H:~..." keys - PH-002 - never hold a "|".)
 async function tidyLegacyKeys() {
-  if (legacy.__phoneKeysTidied) return;
   try {
+    const old = await prisma.$queryRaw<{ n: bigint | number }[]>`SELECT COUNT(*) AS n FROM "PhoneBinding" WHERE "personKey" LIKE 'H:%|%'`;
+    if (!Number(old[0]?.n ?? 0)) return;
     await prisma.$executeRaw`UPDATE "PhoneBinding" SET "personKey" = substr("personKey", 1, instr("personKey", '|') - 1) WHERE "personKey" LIKE 'H:%|%'`;
-    legacy.__phoneKeysTidied = true;
   } catch (e) {
     console.error("phoneLock: tidying old hire keys failed", e instanceof Error ? e.name : "error");
   }
@@ -272,7 +272,7 @@ export async function bindPhone(c: PhoneCheck, attendanceId: string, name: strin
     if (pending) await event({ deviceId, action: "NEW_PHONE", personKey: c.who, name, attendanceId, reason: "A new phone, signed in at the same moment as another - waiting for the supervisor / office to confirm" });
     // Someone else got this phone a moment ago: unless it's this same person, the sign-in waits to be confirmed.
     const now2 = await prisma.phoneBinding.findUnique({ where: { deviceId }, select: { personKey: true } });
-    if (now2?.personKey === c.who) return false;
+    if (now2?.personKey && canonPhoneKey(now2.personKey) === canonPhoneKey(c.who)) return false;
     if (pending) return false; // already held TO_CONFIRM, and flagged above
     await prisma.siteAttendance.update({ where: { id: attendanceId }, data: { status: "TO_CONFIRM" } });
     await event({ deviceId, action: "AT_ONCE", personKey: c.who, name, attendanceId, reason: "Two people signed in on this fresh phone at the same moment - held to confirm" });

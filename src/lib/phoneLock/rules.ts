@@ -41,8 +41,14 @@ export const validDevice = (d: unknown): d is string => typeof d === "string" &&
 // The person: a register person by their id, a labour hire / subcontract worker by the name they typed - the same tidied
 // name key the labour hire timesheet uses (lib/labourHire/rules.ts): case, spaces and punctuation ignored. The company is
 // NOT part of it (1 Dec 2026, Ilies) - the same name on that phone is the same worker whatever company they pick.
+// PH-002 (Ilies approved 1 Dec 2026): a name the tidy can't read (Arabic, Chinese, only symbols - workerKey says
+// "(no name)") is kept as typed instead - lower case, spaces collapsed, "|" taken out - under "H:~", so two such names
+// are never one person.
 export function phoneKeyOf(p: { resourceId: string | null; workerName: string; company: string | null }): string {
-  return p.resourceId ? `R:${p.resourceId}` : `H:${workerKey(p.workerName)}`.slice(0, 200);
+  if (p.resourceId) return `R:${p.resourceId}`;
+  const k = workerKey(p.workerName);
+  if (k !== "(no name)") return `H:${k}`.slice(0, 200);
+  return `H:~${(p.workerName ?? "").normalize("NFKC").toLowerCase().replace(/\|/g, "").replace(/\s+/g, " ").trim()}`.slice(0, 200);
 }
 // Keys written before 1 Dec 2026 carried the company ("H:<name>|<company>"): the same person as "H:<name>".
 export function canonPhoneKey(k: string): string {

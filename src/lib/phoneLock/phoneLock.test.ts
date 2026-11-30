@@ -26,6 +26,20 @@ test("the person: a register person by id, labour hire by the typed name only (t
   assert.equal(canonPhoneKey("H:tom l|lobos"), "H:tom l", "an old key (with the company) is today's name-only key");
   assert.equal(canonPhoneKey("H:tom l"), "H:tom l");
   assert.equal(canonPhoneKey("R:res1"), "R:res1", "register keys untouched");
+  // PH-002: names the tidy can't read are kept as typed - never one shared "(no name)" person.
+  const ar1 = phoneKeyOf({ resourceId: null, workerName: "محمد علي", company: "Advanced" });
+  const ar2 = phoneKeyOf({ resourceId: null, workerName: "عبد الحق", company: "Advanced" });
+  const zh = phoneKeyOf({ resourceId: null, workerName: "王 伟", company: null });
+  assert.ok(ar1.startsWith("H:~") && ar2.startsWith("H:~") && zh.startsWith("H:~"), ar1);
+  assert.notEqual(ar1, ar2, "two different Arabic names are two people");
+  assert.notEqual(ar1, zh);
+  assert.equal(phoneKeyOf({ resourceId: null, workerName: "  محمد   علي ", company: "Other" }), ar1, "spacing and company don't matter");
+  assert.notEqual(phoneKeyOf({ resourceId: null, workerName: "--", company: null }), phoneKeyOf({ resourceId: null, workerName: "##", company: null }), "symbol-only names aren't one person");
+  assert.ok(!phoneKeyOf({ resourceId: null, workerName: "a|b ☺", company: null }).includes("|") || phoneKeyOf({ resourceId: null, workerName: "a|b ☺", company: null }) === "H:a b", "a key never holds '|'");
+  assert.ok(!phoneKeyOf({ resourceId: null, workerName: "☺|☺", company: null }).includes("|"), "...not even a kept-as-typed one");
+  assert.equal(canonPhoneKey(ar1), ar1, "a kept-as-typed key is left alone");
+  assert.equal(decidePhone({ ...on, owner: { personKey: ar1, name: "محمد علي" }, who: ar2, hasOtherPhone: false }).kind, "REFUSE", "another non-Latin name on a bound phone: refused");
+  assert.equal(decidePhone({ ...on, owner: { personKey: ar1, name: "محمد علي" }, who: ar1, hasOtherPhone: false }).kind, "OWNER");
 });
 
 test("the owner from a phone's sign-ins: the most confirmed in 60 days, ties to the most recent", () => {

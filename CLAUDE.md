@@ -356,7 +356,12 @@ business, without becoming unnecessarily complicated.
   in anyone else or like tick those guys would be the supervisors or anybody with that supervisor link"; `src/lib/phoneLock/`,
   `PhoneBinding` + append-only `PhoneBindingEvent`): **a phone signs in its owner, and only its owner** - every phone path
   (supervisor QR, site poster, office / yard / truck point; IN, OUT and STATUS) checks the device id (untrusted,
-  `[A-Za-z0-9_-]{6,64}`). The person = `R:<resourceId>`, or labour hire `H:<name>|<company>` (tidied, lower case). Anyone
+  `[A-Za-z0-9_-]{6,64}`). The person = `R:<resourceId>`, or labour hire `H:<name>` - the typed name only, tidied, lower case
+  (1 Dec 2026, Ilies "yes build it": not the company - hire workers typed "Lobos", "advanced", "Advance group" before the
+  company list, so their own phone must not refuse them for picking Advanced Labour Hire; older `H:<name>|<company>`
+  keys are tidied when read; PH-002: a name the tidy can't read - Arabic, Chinese, only symbols - is kept as typed,
+  `H:~<name>`; PH-001 accepted by Ilies: two hire workers typing the very same name are one person to the phone rule -
+  extra new-phone holds, nobody locked out). Anyone
   else on a bound phone: 409 "This phone is set up for <first name>. Ask your supervisor to tick you in." (first name only,
   nothing saved; STATUS says `refused`). The owner's own sign-out always works; the supervisor signs others out. **Owner**:
   the first person a fresh phone signs in (FIRST_SIGN_IN); a phone with no row yet (all phones before this) = the person
