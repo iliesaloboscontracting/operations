@@ -189,14 +189,14 @@ export default {
       const oldSt = await onQr("STATUS", { hire: { name: `Old Rc${tag} Hire`, company: "Advanced Labour Hire" } }, dev("ho"));
       t.ok(oldSt.status === 200 && oldSt.body?.phoneMine === true && !oldSt.body?.refused, "...an old binding with the company in its key: the same name picking Advanced is the owner", oldSt.text.slice(0, 120));
       const oldOther = await onQr("STATUS", { hire: { name: `Ola Rc${tag} Hire`, company: "Advance group" } }, dev("ho"));
-      t.ok(oldOther.body?.refused === true || oldOther.status === 409, "...and another name on it is still refused", oldOther.text.slice(0, 120));
+      t.ok((typeof oldOther.body?.refused === "string" && oldOther.body.refused.startsWith("This phone is set up for Old")) || oldOther.status === 409, "...and another name on it is still refused", oldOther.text.slice(0, 120));
       t.ok((await binding(dev("ho")))?.personKey === `H:old rc${tag.toLowerCase()} hire`, "...and the old key was written in today's name-only form (PH-003)", (await binding(dev("ho")))?.personKey);
       // PH-002: names the tidy can't read are kept as typed - two of them are two people.
       const ar = { name: "محمد علي", company: "Advanced Labour Hire" }; // no Latin tag - workerKey would keep only the tag (PH-008); each run uses a fresh snapshot copy
       t.status(await onQr("IN", { hire: ar }, dev("ar")), 200, "a hire worker with an Arabic name signs in on a fresh phone");
       t.ok((await binding(dev("ar")))?.personKey?.startsWith("H:~"), "...the phone is theirs by the name as typed (PH-002)", (await binding(dev("ar")))?.personKey);
       const ar2 = await onQr("STATUS", { hire: { name: "عبد الحق", company: "Advanced Labour Hire" } }, dev("ar"));
-      t.ok(ar2.body?.refused === true || ar2.status === 409, "...another Arabic name on that phone is refused (not one shared 'no name')", ar2.text.slice(0, 120));
+      t.ok((typeof ar2.body?.refused === "string" && ar2.body.refused.startsWith("This phone is set up for محمد")) || ar2.status === 409, "...another Arabic name on that phone is refused (not one shared 'no name')", ar2.text.slice(0, 120));
       t.status(await onQr("OUT", { hire: ar }, dev("ar")), 200, "...the owner signs out");
 
       // (5) An existing phone with no binding: its owner from its sign-ins.
