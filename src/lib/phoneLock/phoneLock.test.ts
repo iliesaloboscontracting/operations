@@ -4,23 +4,28 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   NEW_PHONE_POINT, NEW_PHONE_SITE, NOT_YOU_TEXT, PHONE_DAYS, PHONE_METHODS, decidePhone, deriveOwner, firstNameOf, heldForPhone, heldText, maskDevice,
-  askText, cantSignOutText, elsewhereText, newPhoneWarning, outRefused, pendingOutcome, phoneKeyOf, phoneLockOn, refusalText, releaseReason, validDevice,
+  askText, cantSignOutText, elsewhereText, newPhoneWarning, outRefused, pendingOutcome, phoneKeyOf, canonPhoneKey, phoneLockOn, refusalText, releaseReason, validDevice,
 } from "./rules";
 
 const at = (h: number, day = 1) => new Date(Date.UTC(2026, 10, day, h));
 const on = { on: true, deviceOk: true };
 
-test("the person: a register person by id, labour hire by the typed name + company (tidied)", () => {
+test("the person: a register person by id, labour hire by the typed name only (tidied) - not the company", () => {
   assert.equal(phoneKeyOf({ resourceId: "res1", workerName: "Sam Smith", company: null }), "R:res1");
   const joe = phoneKeyOf({ resourceId: null, workerName: "Joe Bloggs", company: "Advanced Labour Hire" });
-  assert.ok(joe.startsWith("H:joe bloggs|"), joe);
+  assert.equal(joe, "H:joe bloggs", "name only - no company in the key");
   assert.equal(phoneKeyOf({ resourceId: null, workerName: "  JOE   bloggs ", company: "advanced  labour hire" }), joe, "case and spacing don't make a different person");
   assert.equal(
     phoneKeyOf({ resourceId: null, workerName: "Sam O'Brien", company: "Advanced Labour Hire Pty Ltd" }),
     phoneKeyOf({ resourceId: null, workerName: "sam obrien", company: "advanced" }),
     "the labour hire timesheet's keys: punctuation ignored, the company's built-in spellings folded in",
   );
-  assert.notEqual(phoneKeyOf({ resourceId: null, workerName: "Joe Bloggs", company: "Advanced" }), phoneKeyOf({ resourceId: null, workerName: "Joe Bloggs", company: "Other Co" }), "same name, other company = another person");
+  assert.equal(phoneKeyOf({ resourceId: null, workerName: "Joe Bloggs", company: "Lobos" }), phoneKeyOf({ resourceId: null, workerName: "Joe Bloggs", company: "Advanced Labour Hire" }), "1 Dec 2026: the same name with another company is the same worker on their phone");
+  assert.equal(phoneKeyOf({ resourceId: null, workerName: "Tom L", company: null }), "H:tom l", "no company at all: the same key");
+  assert.notEqual(phoneKeyOf({ resourceId: null, workerName: "Tom L", company: "Lobos" }), phoneKeyOf({ resourceId: null, workerName: "Tom M", company: "Lobos" }), "another name is another person");
+  assert.equal(canonPhoneKey("H:tom l|lobos"), "H:tom l", "an old key (with the company) is today's name-only key");
+  assert.equal(canonPhoneKey("H:tom l"), "H:tom l");
+  assert.equal(canonPhoneKey("R:res1"), "R:res1", "register keys untouched");
 });
 
 test("the owner from a phone's sign-ins: the most confirmed in 60 days, ties to the most recent", () => {
@@ -49,6 +54,8 @@ test("a bound phone refuses anyone else; the owner goes through as before", () =
   const hireOwner = { personKey: "H:joe bloggs|advanced", name: "Joe Bloggs" };
   assert.equal(decidePhone({ ...on, owner: hireOwner, who: "H:joe bloggs|advanced", hasOtherPhone: false }).kind, "OWNER", "hire: the same name + company is the owner");
   assert.equal(decidePhone({ ...on, owner: hireOwner, who: "H:jo bloggs|advanced", hasOtherPhone: false }).kind, "REFUSE", "hire: another name is someone else");
+  assert.equal(decidePhone({ ...on, owner: hireOwner, who: "H:joe bloggs", hasOtherPhone: false }).kind, "OWNER", "hire: an old key with the company still matches today's name-only key");
+  assert.equal(decidePhone({ ...on, owner: { personKey: "H:joe bloggs", name: "Joe Bloggs" }, who: "H:jo bloggs", hasOtherPhone: false }).kind, "REFUSE", "name only, another name: refused");
   assert.equal(decidePhone({ ...on, owner: hireOwner, who: "R:a", hasOtherPhone: false }).kind, "REFUSE");
   assert.equal(heldForPhone({ kind: "OWNER" }), false, "the owner is never held");
   assert.equal(heldForPhone({ kind: "REFUSE", ownerName: "x" }), false);

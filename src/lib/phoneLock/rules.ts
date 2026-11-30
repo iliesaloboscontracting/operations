@@ -12,7 +12,9 @@
 //   3. A fresh phone binds to the first person it signs in.
 //   4. "Not you?" on a phone bound to the person shown says only the office can change it.
 //   5. The office releases a phone (Sign-ins -> Phones) - the next person to sign in on it becomes the owner.
-//   6. Labour hire: the typed name + company is the person.
+//   6. Labour hire: the typed name is the person - the company they pick or type is not part of it (1 Dec 2026, Ilies:
+//      "yes build it" - hire workers typed "Lobos", "advanced", "Advance group" before the company list came in, so
+//      their own phone must not refuse them for picking Advanced Labour Hire now).
 //   7. Sign-out is never blocked outright: the person's own phone always signs them out; anyone else is told to ask
 //      their supervisor (who can sign them out on the link).
 
@@ -31,18 +33,20 @@ export const newPhoneWarning = (name: string | null | undefined) => `New phone f
 // Kill switch: PHONE_LOCK=off in .env puts sign-in back exactly as it was (no refusals, nothing held, nothing bound).
 export const phoneLockOn = (env: Record<string, string | undefined> = process.env) => (env.PHONE_LOCK ?? "").trim().toLowerCase() !== "off";
 
-import { resolveCompany, workerKey } from "../labourHire/rules";
+import { workerKey } from "../labourHire/rules";
 
 // Device ids are chosen by the phone: untrusted strings, the same shape as everywhere else (lib/signin.ts validDeviceId).
 export const validDevice = (d: unknown): d is string => typeof d === "string" && /^[A-Za-z0-9_-]{6,64}$/.test(d);
 
-// The person: a register person by their id, a labour hire / subcontract worker by the name and company they typed -
-// the same tidied keys the labour hire timesheet and the sign-in messages use (lib/labourHire/rules.ts): the name with
-// case, spaces and punctuation ignored, the company with its built-in spellings folded in ("Advanced Labour Hire Pty
-// Ltd" = "advanced"). The office's company mappings are not applied here.
-const NO_ALIASES = new Map<string, string>();
+// The person: a register person by their id, a labour hire / subcontract worker by the name they typed - the same tidied
+// name key the labour hire timesheet uses (lib/labourHire/rules.ts): case, spaces and punctuation ignored. The company is
+// NOT part of it (1 Dec 2026, Ilies) - the same name on that phone is the same worker whatever company they pick.
 export function phoneKeyOf(p: { resourceId: string | null; workerName: string; company: string | null }): string {
-  return p.resourceId ? `R:${p.resourceId}` : `H:${workerKey(p.workerName)}|${resolveCompany(p.company, NO_ALIASES)}`.slice(0, 200);
+  return p.resourceId ? `R:${p.resourceId}` : `H:${workerKey(p.workerName)}`.slice(0, 200);
+}
+// Keys written before 1 Dec 2026 carried the company ("H:<name>|<company>"): the same person as "H:<name>".
+export function canonPhoneKey(k: string): string {
+  return k.startsWith("H:") ? k.split("|")[0] : k;
 }
 
 // The first name only - never more of who the phone belongs to. Letters, digits, ' and - only; at most 20 characters.
@@ -116,7 +120,7 @@ export type PhoneDecision =
 export function decidePhone(s: { on: boolean; deviceOk: boolean; owner: { personKey: string; name: string | null; pending?: boolean } | null; who: string; hasOtherPhone: boolean }): PhoneDecision {
   if (!s.on) return { kind: "OFF" };
   if (!s.deviceOk) return { kind: "NO_DEVICE" };
-  if (s.owner) return s.owner.personKey !== s.who ? { kind: "REFUSE", ownerName: s.owner.name } : s.owner.pending ? { kind: "OWNER_PENDING" } : { kind: "OWNER" };
+  if (s.owner) return canonPhoneKey(s.owner.personKey) !== canonPhoneKey(s.who) ? { kind: "REFUSE", ownerName: s.owner.name } : s.owner.pending ? { kind: "OWNER_PENDING" } : { kind: "OWNER" };
   return s.hasOtherPhone ? { kind: "NEW_PHONE" } : { kind: "FIRST" };
 }
 // Whether the sign-in (or sign-out) is held for the supervisor / office because of the phone.

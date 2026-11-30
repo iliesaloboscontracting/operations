@@ -176,7 +176,22 @@ async function hasOtherPhone(personKey: string, deviceId: string, now: Date): Pr
 export type PhoneCheck = { decision: PhoneDecision; deviceId: string | null; who: string; owner: Owner | null };
 
 // Before a phone sign-in / sign-out / status: what this phone may do for this person. Writes only to settle a PENDING one.
+// Hire keys written before 1 Dec 2026 carried the company ("H:<name>|<company>"); today's key is the name only. Once per
+// server start, before any phone is looked at, the old ones are written in today's form (the event history keeps what it
+// said at the time). Nothing else changes; a failure is logged and tried again next time.
+const legacy = globalThis as unknown as { __phoneKeysTidied?: boolean };
+async function tidyLegacyKeys() {
+  if (legacy.__phoneKeysTidied) return;
+  try {
+    await prisma.$executeRaw`UPDATE "PhoneBinding" SET "personKey" = substr("personKey", 1, instr("personKey", '|') - 1) WHERE "personKey" LIKE 'H:%|%'`;
+    legacy.__phoneKeysTidied = true;
+  } catch (e) {
+    console.error("phoneLock: tidying old hire keys failed", e instanceof Error ? e.name : "error");
+  }
+}
+
 export async function checkPhone(deviceId: string | null, who: Who, now = new Date()): Promise<PhoneCheck> {
+  await tidyLegacyKeys();
   const key = phoneKeyOf(who);
   if (!phoneLockOn()) return { decision: { kind: "OFF" }, deviceId, who: key, owner: null };
   if (!validDevice(deviceId)) return { decision: { kind: "NO_DEVICE" }, deviceId: null, who: key, owner: null };
@@ -310,6 +325,7 @@ export type PhoneRow = {
 export type PhoneEventRow = { at: string; action: string; phone: string; name: string | null; reason: string | null; by: string };
 
 export async function listPhones(now = new Date()): Promise<{ phones: PhoneRow[]; history: PhoneEventRow[] }> {
+  await tidyLegacyKeys();
   for (const r of await prisma.phoneBinding.findMany({ where: { status: "PENDING" }, take: 200 })) await settle(r, now);
   const [rows, signIns] = await Promise.all([
     prisma.phoneBinding.findMany({ take: 2000, orderBy: { updatedAt: "desc" } }),
@@ -358,6 +374,7 @@ export async function listPhones(now = new Date()): Promise<{ phones: PhoneRow[]
 // The office lets a phone go (Manager+, with a reason): the next person to sign in on it becomes its owner.
 export async function releasePhone(ref: unknown, reason: string, by: string, now = new Date()): Promise<{ error: string } | { ok: true; owner: string | null }> {
   if (typeof ref !== "string" || !/^[AB]:[A-Za-z0-9_-]{1,64}$/.test(ref)) return { error: "Pick a phone from the list." };
+  await tidyLegacyKeys();
   let deviceId: string | null = null;
   if (ref.startsWith("B:")) deviceId = (await prisma.phoneBinding.findUnique({ where: { id: ref.slice(2) }, select: { deviceId: true } }))?.deviceId ?? null;
   else deviceId = (await prisma.siteAttendance.findUnique({ where: { id: ref.slice(2) }, select: { deviceId: true } }))?.deviceId ?? null;

@@ -10,7 +10,8 @@
 //       owns it. A rejected one lets the new phone go (NOT_CONFIRMED).
 //   (3) Points: a new phone at the yard is held for the OFFICE ("the office will confirm"), the office confirms it on
 //       Sign-ins (Status -> Confirmed, with a reason) and the phone is theirs.
-//   (4) Labour hire: the typed name + company is the person (case / spacing don't matter; another name is refused).
+//   (4) Labour hire: the typed name is the person - not the company (1 Dec 2026); case / spacing don't matter; another
+//       name is refused.
 //   (5) Existing phones: one with no binding takes its owner from its sign-ins (most CONFIRMED in 60 days) - someone
 //       else is refused, the owner's next sign-in writes the binding (source HISTORY).
 //   (6) No device id: held TO_CONFIRM, nothing bound.
@@ -171,15 +172,24 @@ export default {
       t.ok(stG2.body?.phoneMine === true && !stG2.body?.newPhone && (await binding(dev("g2")))?.status === "BOUND", "...the new phone is G's", stG2.text.slice(0, 160));
       t.status(await atYard("OUT", { resourceId: G.id }, dev("g2")), 200, "G signs out");
 
-      // (4) Labour hire: the typed name + company.
+      // (4) Labour hire: the typed name (1 Dec 2026: not the company).
       const hire = { name: `Kim Rc${tag} Lee`, company: "Advanced Labour Hire" };
       t.status(await onQr("IN", { hire }, dev("h")), 200, "a labour hire worker signs in on a fresh phone");
-      t.ok((await binding(dev("h")))?.personKey?.startsWith("H:"), "...the phone is theirs by name + company");
+      t.ok((await binding(dev("h")))?.personKey?.startsWith("H:"), "...the phone is theirs by name");
+      t.ok((await binding(dev("h")))?.personKey === `H:kim rc${tag.toLowerCase()} lee`, "...the key is the name only - no company", (await binding(dev("h")))?.personKey);
       const otherHire = await onQr("IN", { hire: { name: `Sam Rc${tag} Lee`, company: "Advanced Labour Hire" } }, dev("h"));
       t.ok(otherHire.status === 409 && otherHire.body?.error === refusal("Kim", "Ask your supervisor or the office to add you."), "another hire worker on that phone: refused with 'Kim' - 'your supervisor or the office to add you' (PL-005)", `${otherHire.status} ${otherHire.body?.error ?? ""}`);
       const sameHire = await onQr("STATUS", { hire: { name: hire.name.toUpperCase(), company: "advanced  labour hire" } }, dev("h"));
       t.ok(sameHire.status === 200 && sameHire.body?.phoneMine === true && !sameHire.body?.refused, "...the same worker typed in other case / spacing is still the owner", sameHire.text.slice(0, 120));
+      const otherCo = await onQr("STATUS", { hire: { name: hire.name, company: "Lobos" } }, dev("h"));
+      t.ok(otherCo.status === 200 && otherCo.body?.phoneMine === true && !otherCo.body?.refused, "...the same worker with ANOTHER company typed is still the owner (1 Dec 2026)", otherCo.text.slice(0, 120));
       t.status(await onQr("OUT", { hire }, dev("h")), 200, "the hire worker signs out on their phone");
+      // An old-format binding (written before 1 Dec 2026, with the company) is read as today's name-only key.
+      await db.phoneBinding.create({ data: { deviceId: dev("ho"), personKey: `H:old rc${tag.toLowerCase()} hire|lobos`, name: `Old Rc${tag} Hire`, status: "BOUND", source: "FIRST_SIGN_IN", boundAt: new Date(), lastUsedAt: new Date() } });
+      const oldSt = await onQr("STATUS", { hire: { name: `Old Rc${tag} Hire`, company: "Advanced Labour Hire" } }, dev("ho"));
+      t.ok(oldSt.status === 200 && oldSt.body?.phoneMine === true && !oldSt.body?.refused, "...an old binding with the company in its key: the same name picking Advanced is the owner", oldSt.text.slice(0, 120));
+      const oldOther = await onQr("STATUS", { hire: { name: `Ola Rc${tag} Hire`, company: "Lobos" } }, dev("ho"));
+      t.ok(oldOther.body?.refused === true || oldOther.status === 409, "...and another name on it is still refused", oldOther.text.slice(0, 120));
 
       // (5) An existing phone with no binding: its owner from its sign-ins.
       const seed = (who, date) => db.siteAttendance.create({ data: {
