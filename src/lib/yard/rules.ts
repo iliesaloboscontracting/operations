@@ -26,9 +26,14 @@ export const isWithYard = (status: string) => YARD_STATUSES.includes(status);
 // (isWithYard is false), but still open (requestTypes OPEN_STATUSES).
 export const ON_THE_WAY = "ON_THE_WAY";
 export const DELIVERED = "Delivered";
+// YC-001 (Ilies approved 30 Nov 2026): one stuck on the way (the collector never tapped Delivered) can be closed by the
+// owner from the office, with a reason - its own outcome, so the record says it wasn't the collector's photo.
+export const DELIVERED_BY_OFFICE = "Delivered (closed by office)";
+export const DELIVERED_OUTCOMES = [DELIVERED, DELIVERED_BY_OFFICE];
+export const isDelivered = (r: { status: string; outcome: string | null }) => r.status === "DONE" && DELIVERED_OUTCOMES.includes(r.outcome ?? "");
 // Picked up from the yard: on the way, or closed as collected / delivered.
 export const leftTheYard = (r: { status: string; outcome: string | null }) =>
-  r.status === ON_THE_WAY || (r.status === "DONE" && (r.outcome === COLLECTED || r.outcome === DELIVERED));
+  r.status === ON_THE_WAY || (r.status === "DONE" && (r.outcome === COLLECTED || DELIVERED_OUTCOMES.includes(r.outcome ?? "")));
 
 // An Admin may send a site request to the yard while it's open with the office: new, seen,
 // waiting on the supervisor, with Alex, being done by Ilies, or sent back. Never an office

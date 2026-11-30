@@ -174,7 +174,8 @@ test("allocate: conditional on READY and not collected; reallocation before Coll
   const f = fakeDb(1);
   const out = await allocate(reqRow(), { collectorId: "p1", kind: "DRIVER" }, "Iliesa", f.db, q.d);
   assert.ok("request" in out);
-  assert.deepEqual(f.calls[0].where, { id: "r1", status: "READY", collectedAt: null });
+  // YC-004: conditional on the collector read too (nobody, here).
+  assert.deepEqual(f.calls[0].where, { id: "r1", status: "READY", collectedAt: null, collectorId: null });
   assert.equal(f.calls[0].data.collectorName, "Sam Driver");
   assert.deepEqual(q.events, ["ALLOCATED"]);
   assert.deepEqual(q.alerts, ["new:p1"]);
@@ -283,4 +284,63 @@ test("a supervisor can't cancel one that's on its way", async () => {
   const g = fakeDb(1);
   await cancelFromLink(reqRow({ collectorId: "p1" }), "Tom", null, g.db, (async () => ({})) as never);
   assert.equal(g.calls[0].data.collectorId, null);
+  // YC-003: ... and the cancel is conditional on the collector read.
+  assert.deepEqual(g.calls[0].where, { id: "r1", status: "READY", collectorId: "p1" });
+});
+
+// ---------- security fixes YC-001..YC-004 (Ilies approved 30 Nov 2026) ----------
+
+test("YC-004: a re-allocation is conditional on the collector read - a stale read gets 409, nothing recorded", async () => {
+  const { allocate } = await import("./collectStore");
+  const q = quiet();
+  const f = fakeDb(0); // someone else changed who in between
+  const out = await allocate(reqRow({ collectorId: "p1", collectorKind: "DRIVER", collectorName: "Sam Driver" }), { collectorId: "p2", kind: "SUPERVISOR" }, "Iliesa", f.db, q.d);
+  assert.deepEqual(out, { error: "It changed - reload the list.", status: 409 });
+  assert.deepEqual(f.calls[0].where, { id: "r1", status: "READY", collectedAt: null, collectorId: "p1" });
+  assert.deepEqual(q.events, []);
+  assert.deepEqual(q.alerts, []);
+});
+
+test("YC-003: a cancel always takes an uncollected allocation off - even one it didn't read", async () => {
+  const { cancelFromLink } = await import("./store");
+  const f = fakeDb(1);
+  await cancelFromLink(reqRow({ status: "READY", collectorId: null }), "Tom", null, f.db, (async () => ({})) as never);
+  assert.equal(f.calls[0].data.collectorId, null, "cleared even though the read said nobody");
+  assert.equal(f.calls[0].data.collectorName, null);
+  assert.deepEqual(f.calls[0].where, { id: "r1", status: "READY", collectorId: null }, "and an allocation crossing it gets 409");
+});
+
+test("YC-001: close from the office - ON_THE_WAY only, a reason without $, conditional, its own outcome and event", async () => {
+  const { officeClose } = await import("./collectStore");
+  const { cleanReason, officeCloseError } = await import("./collect");
+  const { DELIVERED_BY_OFFICE, isDelivered } = await import("./rules");
+  assert.equal(officeCloseError({ status: ON_THE_WAY }), null);
+  for (const s of ["READY", "YARD", "DONE", "CANCELLED"]) assert.ok(officeCloseError({ status: s }), s);
+  assert.ok("error" in cleanReason(""));
+  assert.ok("error" in cleanReason("x"));
+  assert.ok("error" in cleanReason("cost us $40"));
+  assert.ok("error" in cleanReason("x".repeat(301)));
+  assert.deepEqual(cleanReason("  Sam   rang - it's on site "), { reason: "Sam rang - it's on site" });
+  const way = reqRow({ status: ON_THE_WAY, collectorId: "p1" });
+  const q = quiet();
+  const told: string[] = [];
+  const d = { ...q.d, afterOfficeClose: async () => { told.push("requester"); } };
+  const none = fakeDb(1);
+  assert.equal(((await officeClose(reqRow(), "Iliesa", "Sam rang", none.db, d)) as { status: number }).status, 409, "not on the way");
+  assert.equal(((await officeClose(way, "Iliesa", "x", none.db, d)) as { status: number }).status, 400, "no real reason");
+  assert.equal(none.calls.length, 0);
+  const f = fakeDb(1);
+  const out = await officeClose(way, "Iliesa", "Sam rang - it's on site", f.db, d);
+  assert.ok("request" in out);
+  assert.deepEqual(f.calls[0].where, { id: "r1", status: ON_THE_WAY });
+  assert.equal(f.calls[0].data.status, "DONE");
+  assert.equal(f.calls[0].data.outcome, DELIVERED_BY_OFFICE);
+  assert.ok(f.calls[0].data.doneAt instanceof Date);
+  assert.deepEqual(q.events, ["DELIVERED_OFFICE"]);
+  assert.deepEqual(told, ["requester"], "the supervisor who asked is told");
+  const again = fakeDb(0); // closed already / the collector's Delivered landed first
+  assert.deepEqual(await officeClose(way, "Iliesa", "Sam rang", again.db, d), { error: "It changed - reload the list.", status: 409 });
+  assert.deepEqual(q.events, ["DELIVERED_OFFICE"], "nothing more recorded");
+  assert.equal(isDelivered({ status: "DONE", outcome: DELIVERED_BY_OFFICE }), true);
+  assert.equal(leftTheYard({ status: "DONE", outcome: DELIVERED_BY_OFFICE }), true, "stays on the 7-day list");
 });

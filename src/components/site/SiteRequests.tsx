@@ -436,6 +436,7 @@ function MyRequest({ api, r, onChange }: { api: string; r: SiteRequestView; onCh
           {r.yard.readyNote && <div className="mt-1 text-sm text-amber-300">Missing / to buy elsewhere: {r.yard.readyNote}</div>}
           {col && r.status === "READY" && <div className="mt-1 text-sm text-sky-300">{col.collector} will bring it to site.</div>}
           {r.yard.collectedAt && <div className="mt-1 text-sm text-emerald-300">✓ Collected {whenText(r.yard.collectedAt)}{r.yard.collectedBy ? ` · ${r.yard.collectedBy}` : ""}{r.status === "ON_THE_WAY" ? " - on the way to you" : ""}</div>}
+          {r.yard.closedByOffice && <div className="mt-1 text-sm text-emerald-300">✓ Closed by the office as delivered</div>}
           {r.yard.delivered && col?.deliveredAt && <div className="mt-1 text-sm text-emerald-300">✓ Delivered {whenText(col.deliveredAt)}{col.deliveredNote ? ` - “${col.deliveredNote}”` : ""}</div>}
           <div className="flex flex-wrap gap-3">
             {r.yard.hasReadyPhoto && <button onClick={() => setShowReady((s) => (s === "ready" ? null : "ready"))} className="mt-1 text-sm text-gray-300 underline">{showReady === "ready" ? "Hide the yard's photo" : "The yard's photo"}</button>}

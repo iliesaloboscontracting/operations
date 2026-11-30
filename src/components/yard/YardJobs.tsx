@@ -9,6 +9,7 @@ import { PRIORITY_DOT, PRIORITY_LABEL, PRIORITY_TONE, STATUS_FOR_SITE, requestNo
 import { groupYardJobs } from "@/lib/yard/rules";
 import type { YardJobView } from "@/lib/siteRequests";
 import CollectorAllocate from "./CollectorAllocate";
+import OfficeClose from "./OfficeClose";
 
 // Yard jobs (Ilies, 4 Nov 2026): the yard's list - on the yard's shared phone link
 // and on /yard. Grouped by the day it's needed (Sydney), then site. The yard gets the
@@ -97,7 +98,7 @@ export default function YardJobs({ api, who, shared = false, inApp = false, open
         <section className="mt-6">
           <h2 className="mb-2 text-sm font-semibold uppercase tracking-wider text-gray-400">On the way to site ({onTheWay.length})</h2>
           <div className="grid gap-3 lg:grid-cols-2">
-            {onTheWay.map((j) => <Job key={j.id} api={api} j={j} canAct={false} who={who} shared={shared} inApp={inApp} highlight={j.id === openId} onSaved={replace} onError={setError} />)}
+            {onTheWay.map((j) => <Job key={j.id} api={api} j={j} canAct={false} canAllocate={inApp && canAllocate} who={who} shared={shared} inApp={inApp} highlight={j.id === openId} onSaved={replace} onError={setError} />)}
           </div>
         </section>
       )}
@@ -228,6 +229,7 @@ function Job({ api, j, canAct, canAllocate = false, who, shared, inApp, highligh
       {c && <p className="mt-1 text-sm font-semibold text-sky-300">Allocated to {c.collector}{c.collectorKind ? ` (${c.collectorKind})` : ""}{c.allocatedAt ? ` · ${whenText(c.allocatedAt)}` : ""}</p>}
       {j.collectedAt && <p className="mt-1 text-sm text-gray-400">{c?.onTheWay ? "On the way - collected" : "Collected"} {whenText(j.collectedAt)}{j.collectedBy ? ` · ${j.collectedBy}` : ""}</p>}
       {j.delivered && j.deliveredAt && <p className="mt-1 text-sm text-emerald-300">Delivered {whenText(j.deliveredAt)}{c ? ` · ${c.collector}` : ""}</p>}
+      {j.closedByOffice && <p className="mt-1 text-sm text-amber-300">Closed from the office - not marked delivered on site</p>}
       {c?.deliveredNote && <p className="mt-1 text-sm text-gray-300">“{c.deliveredNote}”</p>}
 
       <div className="mt-2 flex flex-wrap gap-3 text-sm">
@@ -239,6 +241,12 @@ function Job({ api, j, canAct, canAllocate = false, who, shared, inApp, highligh
       {/* eslint-disable-next-line @next/next/no-img-element */}
       {show && <img src={`${api}/${j.id}/photo?which=${show}`} alt="" className="mt-2 max-h-72 w-full rounded-lg object-contain" />}
 
+      {/* YC-001: the owner closes one stuck on the way, with a reason. */}
+      {canAllocate && j.status === "ON_THE_WAY" && (
+        <div className="mt-3">
+          <OfficeClose requestId={j.id} onSaved={onSaved} />
+        </div>
+      )}
       {canAllocate && j.status === "READY" && (
         <div className="mt-3">
           <CollectorAllocate requestId={j.id} allocatedTo={c?.collector ?? null} onSaved={onSaved} />

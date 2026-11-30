@@ -12,7 +12,7 @@ import { OFFICE_KINDS, requestNo } from "../requestTypes";
 import { LINK_WHERE, addEvent, linkVisible, yardView } from "../siteRequests";
 import { notifyRequestUpdate } from "../requestAlerts";
 import { notifySupervisorReady, notifyYard } from "./alerts";
-import { COLLECTED, COLLECTED_DAYS, DELIVERED, ON_THE_WAY, YARD_STATUSES, onItIsRepeat, onYardList, yardActionError, type YardAction } from "./rules";
+import { COLLECTED, COLLECTED_DAYS, DELIVERED_OUTCOMES, ON_THE_WAY, YARD_STATUSES, onItIsRepeat, onYardList, yardActionError, type YardAction } from "./rules";
 import { allocatedCollectError } from "./collect";
 import { StockError, afterStockChange, checkStockLines, takeForYardJob } from "../inventory/store";
 import { fmtQty } from "../inventory/rules";
@@ -31,7 +31,7 @@ export async function listYardJobs(now = new Date()) {
       kind: { notIn: OFFICE_KINDS },
       yardAt: { not: null },
       // Yard collections (30 Nov 2026): on the way to site, and delivered ones in the 7-day list too.
-      OR: [{ status: { in: [...YARD_STATUSES, ON_THE_WAY] } }, { status: "DONE", outcome: { in: [COLLECTED, DELIVERED] }, doneAt: { gte: since } }],
+      OR: [{ status: { in: [...YARD_STATUSES, ON_THE_WAY] } }, { status: "DONE", outcome: { in: [COLLECTED, ...DELIVERED_OUTCOMES] }, doneAt: { gte: since } }],
     },
     orderBy: { neededBy: "asc" },
     take: 300,
@@ -97,7 +97,9 @@ export const ON_ITS_WAY = "It's already on its way to you - call the office if i
 export async function cancelFromLink(r: SiteRequest, by: string, reason: string | null, db: Db = prisma, record: typeof addEvent = addEvent): Promise<Result> {
   if (["DONE", "DECLINED", "CANCELLED"].includes(r.status)) return { error: CLOSED_ALREADY, status: 400 };
   if (r.status === ON_THE_WAY) return { error: ON_ITS_WAY, status: 409 };
-  const updated = await moveIfStill(db, r.id, r.status, { status: "CANCELLED", ...(r.collectorId ? NO_ALLOCATION : {}) });
+  // YC-003 (Ilies approved 30 Nov 2026): not collected = the allocation always goes with it, and the move is conditional on
+  // the collector read too - an allocation crossing this cancel gets 409 (reload), so the "who was told" stays right.
+  const updated = await moveWhere(db, { id: r.id, status: r.status, collectorId: r.collectorId ?? null }, { status: "CANCELLED", ...(r.collectedAt ? {} : NO_ALLOCATION) });
   if (!updated) return CHANGED;
   await record(r.id, "CANCELLED", by, reason);
   return { request: updated };

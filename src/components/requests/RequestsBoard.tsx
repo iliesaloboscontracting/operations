@@ -31,6 +31,7 @@ import OffHireDialog from "@/components/hire/OffHireDialog";
 import { isWithYard, sendToYardError } from "@/lib/yard/rules";
 import { mayAllocate } from "@/lib/yard/collect";
 import CollectorAllocate from "@/components/yard/CollectorAllocate";
+import OfficeClose from "@/components/yard/OfficeClose";
 
 // Site requests (21 Oct 2026): what supervisors have asked for from their
 // link, in columns by where each one is up to. Only Ilies (Admin) decides -
@@ -61,7 +62,7 @@ const statusesOf = (key: string) => COLUMNS.find((c) => c.key === key)!.statuses
 const EVENT_TEXT: Record<string, string> = {
   SENT_TO_YARD: "sent to the yard", PULLED_BACK: "pulled back from the yard", YARD_ON_IT: "yard on it",
   YARD_READY: "ready for collection", COLLECTED: "collected",
-  ALLOCATED: "collection allocated", UNALLOCATED: "collection allocation taken off", DELIVERED: "delivered", // 30 Nov 2026
+  ALLOCATED: "collection allocated", UNALLOCATED: "collection allocation taken off", DELIVERED: "delivered", DELIVERED_OFFICE: "closed from the office as delivered", // 30 Nov 2026
 };
 
 const input =
@@ -456,6 +457,8 @@ function Detail({
             <div className="mb-4 rounded-lg border border-edge bg-panel2 px-3 py-2 text-sm text-gray-400">
               On the way to site - {r.collectorName ?? "the collector"} marks it delivered with a photo.{" "}
               <Link href={`/yard?open=${r.id}`} className="text-gray-300 underline">Open on the yard list</Link>
+              {/* YC-001: the owner only - one stuck on the way, closed with a reason. */}
+              {owner && <div className="mt-2"><OfficeClose requestId={r.id} onSaved={() => void send({ action: "SEEN" })} /></div>}
             </div>
           ) : !action && isQuery ? (
             <div className="mb-4 grid grid-cols-2 gap-2 [&>button]:py-3 sm:[&>button]:py-2">

@@ -11,7 +11,7 @@ import { recordQueryDecision } from "@/lib/findings/queries";
 import { QUERY_TYPE, STATUS_FOR_OFFICE } from "@/lib/requestTypes";
 import { adminBlockedByYard, isWithYard, pullBackError, sendToYardError } from "@/lib/yard/rules";
 import { notifyYard } from "@/lib/yard/alerts";
-import { CHANGED, NO_ALLOCATION, applyYardAction, moveIfStill } from "@/lib/yard/store";
+import { CHANGED, NO_ALLOCATION, applyYardAction, moveIfStill, moveWhere } from "@/lib/yard/store";
 import { allocationEnded } from "@/lib/yard/collectStore";
 
 // PATCH /api/requests/:id - Ilies deciding on a site request. Admin only:
@@ -75,7 +75,7 @@ export const PATCH = withErrorHandling(async (req: NextRequest, { params: params
     case "PULL_BACK": {
       const err = pullBackError(r);
       if (err) return bad(err);
-      data = { status: "SEEN", ...(r.collectorId && !r.collectedAt ? NO_ALLOCATION : {}) };
+      data = { status: "SEEN", ...(r.collectedAt ? {} : NO_ALLOCATION) };
       note = text(body.note) || null;
       break;
     }
@@ -124,7 +124,7 @@ export const PATCH = withErrorHandling(async (req: NextRequest, { params: params
       if (!open) return bad("This one is already closed.");
       const reason = text(body.reason, 300);
       if (reason.length < 2) return bad("Say why - the supervisor will see it.");
-      data = { status: "DECLINED", declineReason: reason, seenAt: r.seenAt ?? new Date(), ...(r.collectorId && !r.collectedAt ? NO_ALLOCATION : {}) };
+      data = { status: "DECLINED", declineReason: reason, seenAt: r.seenAt ?? new Date(), ...(r.collectedAt ? {} : NO_ALLOCATION) };
       note = reason;
       break;
     }
@@ -180,7 +180,13 @@ export const PATCH = withErrorHandling(async (req: NextRequest, { params: params
   // job the yard has (it may be marking it ready right now), only happen if the status is still the one
   // checked above - otherwise 409, nothing written, no alert.
   const conditional = body.action === "SEND_TO_YARD" || body.action === "PULL_BACK" || isWithYard(r.status);
-  const updated = conditional
+  // YC-003 (Ilies approved 30 Nov 2026): pulling back / declining one the yard has takes any uncollected allocation
+  // with it (above) and is conditional on the collector read too - an allocation crossing it gets 409 (reload), so
+  // allocationEnded below always tells the right person.
+  const takesAllocation = (body.action === "PULL_BACK" || body.action === "DECLINE") && isWithYard(r.status);
+  const updated = takesAllocation
+    ? await moveWhere(prisma, { id: r.id, status: r.status, collectorId: r.collectorId ?? null }, data)
+    : conditional
     ? await moveIfStill(prisma, r.id, r.status, data)
     : await prisma.siteRequest.update({ where: { id: r.id }, data });
   if (!updated) return NextResponse.json({ error: CHANGED.error }, { status: CHANGED.status });

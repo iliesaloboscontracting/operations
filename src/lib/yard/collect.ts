@@ -69,6 +69,20 @@ export function cleanNote(x: unknown): { note: string | null } | { error: string
   return { note: t };
 }
 
+// YC-001 (Ilies approved 30 Nov 2026): "Close from the office" - the owner only (mayAllocate), on one that's ON_THE_WAY,
+// with a reason (2+ characters, no "$"); it closes as DONE, outcome "Delivered (closed by office)".
+export const REASON_MAX = 300;
+export function officeCloseError(r: { status: string }): string | null {
+  return r.status === ON_THE_WAY ? null : "Only one that's on the way to site can be closed from the office.";
+}
+export function cleanReason(x: unknown): { reason: string } | { error: string } {
+  const t = typeof x === "string" ? x.replace(/\s+/g, " ").trim() : "";
+  if (t.length < 2) return { error: "Say why it's being closed from the office." };
+  if (t.length > REASON_MAX) return { error: `Keep the reason under ${REASON_MAX} characters.` };
+  if (hasMoney(t)) return { error: "No prices or amounts in the reason, please." };
+  return { reason: t };
+}
+
 // ---------- the collector picker (owner only) ----------
 
 // One row per person and link kind, by name - never a link or its token. A person with both a supervisor's and a

@@ -14,9 +14,9 @@ import { LINK_WHERE, addEvent, collectionView, linkVisible } from "../siteReques
 import { notifyRequestUpdate } from "../requestAlerts";
 import { removePhoto, savePhoto } from "../toolPhotos";
 import { notifyYard } from "./alerts";
-import { DELIVERED, ON_THE_WAY } from "./rules";
+import { DELIVERED, DELIVERED_BY_OFFICE, DELIVERED_OUTCOMES, ON_THE_WAY } from "./rules";
 import {
-  COLLECTOR_KINDS, KIND_WORD, alertAllowed, allocateError, cleanNote, collectAlertsOn, collectionRemovedAlert, collectorActionError,
+  COLLECTOR_KINDS, KIND_WORD, alertAllowed, allocateError, cleanNote, cleanReason, officeCloseError, collectAlertsOn, collectionRemovedAlert, collectorActionError,
   collectorChoices, deliveredAlert, isCollectorKind, newCollectionAlert, ownerDeliveredAlert, unallocateError,
   type CollectAction, type CollectAlert,
 } from "./collect";
@@ -59,8 +59,9 @@ type Deps = {
   photosToday: (personId: string) => Promise<number>;
   afterCollected: (r: SiteRequest, by: string) => Promise<void>;
   afterDelivered: (r: SiteRequest, by: string) => Promise<void>;
+  afterOfficeClose: (r: SiteRequest) => Promise<void>;
 };
-const deps = (d: Partial<Deps> = {}): Deps => ({ linksOf: liveLinksOf, record: addEvent, alert: alertCollector, photosToday, afterCollected, afterDelivered: alertDelivered, ...d });
+const deps = (d: Partial<Deps> = {}): Deps => ({ linksOf: liveLinksOf, record: addEvent, alert: alertCollector, photosToday, afterCollected, afterDelivered: alertDelivered, afterOfficeClose: alertRequesterDelivered, ...d });
 
 // Allocate (or change who): READY only, never once collected. `by` is the owner's name.
 export async function allocate(r: SiteRequest, input: { collectorId?: unknown; kind?: unknown }, by: string, db: Db = prisma, d: Partial<Deps> = {}): Promise<Result> {
@@ -72,7 +73,9 @@ export async function allocate(r: SiteRequest, input: { collectorId?: unknown; k
   const name = links[0]?.resource?.name;
   if (!name) return { error: `That person has no live ${KIND_WORD[input.kind]} link - pick someone else.`, status: 400 };
   if (r.collectorId === input.collectorId && r.collectorKind === input.kind) return { request: r }; // no change, no event
-  const updated = await moveWhere(db, { id: r.id, status: "READY", collectedAt: null }, {
+  // YC-004 (Ilies approved 30 Nov 2026): conditional on the collector read too - two quick allocations can't record the
+  // wrong "was" person; the later one gets 409 (reload).
+  const updated = await moveWhere(db, { id: r.id, status: "READY", collectedAt: null, collectorId: r.collectorId ?? null }, {
     collectorKind: input.kind, collectorId: input.collectorId, collectorName: name, allocatedAt: new Date(), allocatedBy: by,
   });
   if (!updated) return CHANGED;
@@ -118,7 +121,7 @@ export async function collectionsFor(personId: string, now = new Date()) {
       ...LINK_WHERE,
       kind: { notIn: OFFICE_KINDS },
       collectorId: personId,
-      OR: [{ status: { in: ["READY", ON_THE_WAY] } }, { status: "DONE", outcome: DELIVERED, deliveredAt: { gte: new Date(now.getTime() - DELIVERED_SHOWN_DAYS * 86_400_000) } }],
+      OR: [{ status: { in: ["READY", ON_THE_WAY] } }, { status: "DONE", outcome: { in: DELIVERED_OUTCOMES }, doneAt: { gte: new Date(now.getTime() - DELIVERED_SHOWN_DAYS * 86_400_000) } }],
     },
     orderBy: { neededBy: "asc" },
     take: 100,
@@ -176,6 +179,22 @@ async function afterCollected(r: SiteRequest, by: string) {
   await notifyYard(r, `Collected - ${by}, on the way to site`);
 }
 
+// YC-001 (Ilies approved 30 Nov 2026): "Close from the office" - the owner (the route checks) closes one stuck on the way,
+// with a reason. Conditional on ON_THE_WAY; DONE, outcome "Delivered (closed by office)", event DELIVERED_OFFICE; the
+// supervisor who asked is told as for Delivered. The collector's columns stay as they were.
+export async function officeClose(r: SiteRequest, by: string, reasonIn: unknown, db: Db = prisma, d: Partial<Deps> = {}): Promise<Result> {
+  const x = deps(d);
+  const err = officeCloseError(r);
+  if (err) return { error: err, status: 409 };
+  const reason = cleanReason(reasonIn);
+  if ("error" in reason) return { error: reason.error, status: 400 };
+  const updated = await moveWhere(db, { id: r.id, status: ON_THE_WAY }, { status: "DONE", outcome: DELIVERED_BY_OFFICE, doneAt: new Date() });
+  if (!updated) return CHANGED;
+  await x.record(r.id, "DELIVERED_OFFICE", by, reason.reason);
+  await x.afterOfficeClose(updated);
+  return { request: updated };
+}
+
 export const rereadWithEvents = (id: string) => prisma.siteRequest.findUnique({ where: { id }, include: withEvents });
 
 // ---------- phone alerts (Web Push, lib/push.ts) ----------
@@ -190,6 +209,16 @@ async function alertCollector(r: SiteRequest, personId: string, msg: CollectAler
     await pushToSiteLinks(links.map((l) => l.id), { ...msg, url: "?go=collections", tag: `collect-${r.number}`, silent: what === "removed" }, what === "new" ? "high" : "normal");
   } catch (e) {
     console.error("yard collection alert", e);
+  }
+}
+
+// Closed from the office (YC-001): the supervisor who asked, as for Delivered (the owner closed it himself).
+async function alertRequesterDelivered(r: SiteRequest) {
+  if (!collectAlertsOn() || !r.siteLinkId || !alertAllowed(memo, `delivered:${r.id}`)) return;
+  try {
+    await pushToSiteLinks([r.siteLinkId], { ...deliveredAlert(r), url: "?go=requests", tag: `req-${r.number}` }, "high");
+  } catch (e) {
+    console.error("yard office-close alert", e);
   }
 }
 

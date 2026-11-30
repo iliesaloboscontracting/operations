@@ -199,6 +199,53 @@ export default {
       t.ok(!(await c.json(c.site(L.drv, "/collections"), null)).body?.collections?.some((x) => x.id === id5), "gone from the driver's collections");
     }
 
+    // (12) Security fixes (Ilies approved YC-001..YC-005, 30 Nov 2026).
+    // YC-001: "Close from the office" - owner only, ON_THE_WAY only, reason without $, conditional.
+    const id6 = await readyJob("RC stuck");
+    if (t.ok(!!id6, "YC-001: a job to get stuck on the way")) {
+      await put(id6, "OWNER", { collectorId: D.id, kind: "DRIVER" });
+      t.status(await c.post(`/api/yard/${id6}/office-close`, "OWNER", { reason: "Sam rang" }), 409, "YC-001: closing one that isn't on the way yet -> 409");
+      t.status(await c.patch(c.site(L.drv, `/collections/${id6}`), null, { action: "COLLECTED" }), 200, "YC-001: the driver collects it (then never taps Delivered)");
+      for (const [who, want] of [["ADMIN", 403], ["ADMIN_PLAIN", 403], ["MANAGER", 403], ["MANAGER_DIRECTOR", 403], ["OPS_AI", 403], ["DIRECTOR", 403], ["COORDINATOR", 403], ["YARD", 403], ["VIEWER", 403], [null, 401]].filter(([w]) => !w || c.users[w]))
+        t.status(await c.post(`/api/yard/${id6}/office-close`, who, { reason: "Sam rang - on site" }), want, `YC-001: office close as ${who ?? "no login"}`);
+      t.status(await c.post(`/api/yard/${id6}/office-close`, "OWNER", { reason: "x" }), 400, "YC-001: no real reason -> 400");
+      t.status(await c.post(`/api/yard/${id6}/office-close`, "OWNER", { reason: "cost us $40" }), 400, "YC-001: a reason with an amount -> 400");
+      t.ok((await row(id6))?.status === "ON_THE_WAY", "YC-001: still on the way after the refusals");
+      const oc = await call("POST", `/api/yard/${id6}/office-close`, "OWNER", { reason: "Sam rang - it is on site, phone flat" });
+      const r6 = await row(id6);
+      t.ok(oc.status === 200 && r6?.status === "DONE" && r6?.outcome === "Delivered (closed by office)" && !!r6?.doneAt, "YC-001: the owner closes it -> DONE, 'Delivered (closed by office)'", oc.status);
+      t.ok((await events(id6)).includes("DELIVERED_OFFICE"), "YC-001: event DELIVERED_OFFICE recorded");
+      t.status(await c.post(`/api/yard/${id6}/office-close`, "OWNER", { reason: "again" }), 409, "YC-001: a second close -> 409");
+      t.ok((await events(id6)).filter((e) => e === "DELIVERED_OFFICE").length === 1, "YC-001: one DELIVERED_OFFICE event");
+      t.ok((await c.json(c.site(L.sup, "/requests"), null)).body?.requests?.find((r) => r.id === id6)?.yard?.closedByOffice === true, "YC-001: the supervisor sees it closed by the office");
+    }
+    // YC-003: an allocation crossing a cancel never leaves a collector on the CANCELLED row (tried 3 times).
+    for (let i = 0; i < 3; i++) {
+      const idc = await readyJob(`RC cancel race ${i}`);
+      if (!idc) { t.block("YC-003: couldn't make a ready job"); break; }
+      const [pa, ca] = await Promise.all([put(idc, "OWNER", { collectorId: D.id, kind: "DRIVER" }), c.patch(c.site(L.sup, `/requests/${idc}`), null, { action: "CANCEL" })]);
+      const rc = await row(idc);
+      t.ok(rc?.status === "CANCELLED" ? !rc.collectorId && [200, 409].includes(pa.status) : rc?.status === "READY" && rc.collectorId === D.id && ca.status === 409,
+        `YC-003 (${i + 1}): allocation vs cancel - a CANCELLED row has no collector; otherwise the cancel was refused`, `${pa.status},${ca.status},${rc?.status}`);
+    }
+    // YC-004: two allocations at once - whoever wins is the one stored, one ALLOCATED event per success.
+    const id7 = await readyJob("RC double allocate");
+    if (t.ok(!!id7, "YC-004: a ready job")) {
+      const [p1, p2] = await Promise.all([put(id7, "OWNER", { collectorId: D.id, kind: "DRIVER" }), put(id7, "OWNER", { collectorId: S2.id, kind: "SUPERVISOR" })]);
+      const ok = [[p1, D.id], [p2, S2.id]].filter(([x]) => x.status === 200);
+      const r7 = await row(id7);
+      t.ok([p1.status, p2.status].every((st) => st === 200 || st === 409) && ok.length >= 1 && ok.some(([, pid]) => pid === r7?.collectorId), "YC-004: each answer is 200 or 409, and the stored collector is one that got 200", `${p1.status},${p2.status}`);
+      t.ok((await events(id7)).filter((e) => e === "ALLOCATED").length === ok.length, "YC-004: one ALLOCATED event per success");
+    }
+    // YC-002 (an assignee's DRIVER link gets no office to-do push) is proved with a fake push sink: src/lib/requestAlerts.test.ts.
+    // YC-005: the push test reaches a DRIVER link (503 here - no push keys on the test copy - never 404); OFFICE / POSTER still 404.
+    const poster = await makeLink(db, "POSTER", null, { projectId: P.id });
+    const dt = await c.post(c.site(L.drv, "/push/test"), null, {});
+    t.ok(dt.status !== 404 && [200, 502, 503].includes(dt.status), "YC-005: a DRIVER link reaches the push test (503 'not set up' without push keys)", dt.status);
+    t.status(await c.post(c.site(L.office, "/push/test"), null, {}), 404, "YC-005: a personal OFFICE link still 404");
+    t.status(await c.post(c.site(poster, "/push/test"), null, {}), 404, "YC-005: a POSTER link still 404");
+    t.status(await c.post(c.site(L.drvOff, "/push/test"), null, {}), 404, "YC-005: a switched-off DRIVER link 404");
+
     // (11) Pages and phone alerts; and no dollar figure anywhere a link or the yard reads.
     t.status(await c.get(c.site(L.drv, "/push"), null), 200, "a driver's link can turn on collection alerts");
     t.status(await c.get(c.site(L.office, "/push"), null), 404, "a personal OFFICE link still can't");

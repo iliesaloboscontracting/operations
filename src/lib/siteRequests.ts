@@ -8,7 +8,7 @@ import { OFFICE_KINDS, PRIORITIES, SYSTEM_TYPES, typeOf, type Priority } from ".
 import { todaySydney } from "./today";
 import { assertNoMoney } from "./moneyGuard";
 import type { ReminderSuggestion } from "./requestReminders";
-import { DELIVERED, ON_THE_WAY, isWithYard, leftTheYard, sendsToYard } from "./yard/rules";
+import { DELIVERED_BY_OFFICE, ON_THE_WAY, isDelivered, isWithYard, leftTheYard, sendsToYard } from "./yard/rules";
 import { KIND_WORD, isCollectorKind } from "./yard/collect";
 
 const parseSuggestion = (json: string | null): ReminderSuggestion | null => {
@@ -235,7 +235,8 @@ function yardProgress(r: Req) {
     collectedBy: linkText(collected?.by ?? null),
     // Yard collections (30 Nov 2026): allocated to someone, on the way, delivered.
     collection: collectionProgress(r),
-    delivered: r.status === "DONE" && r.outcome === DELIVERED,
+    delivered: isDelivered(r),
+    closedByOffice: r.status === "DONE" && r.outcome === DELIVERED_BY_OFFICE, // YC-001
   };
 }
 
@@ -263,7 +264,7 @@ export const yardView = (r: Req) => {
     createdAt: b.createdAt,
     yardAt: iso(r.yardAt),
     yardBy: linkText(r.yardBy),
-    ...(yardProgress(r) ?? { readyAt: null, readyBy: null, readyNote: null, hasReadyPhoto: false, onItBy: null, collectedAt: null, collectedBy: null, collection: null, delivered: false }),
+    ...(yardProgress(r) ?? { readyAt: null, readyBy: null, readyNote: null, hasReadyPhoto: false, onItBy: null, collectedAt: null, collectedBy: null, collection: null, delivered: false, closedByOffice: false }),
     deliveredAt: iso(r.deliveredAt),
   };
 };
@@ -287,7 +288,8 @@ export const collectionView = (r: Req) => {
     note: linkText(r.note),
     requestedBy: linkText(r.requestedBy) ?? "",
     status: r.status,
-    delivered: r.status === "DONE" && r.outcome === DELIVERED,
+    delivered: isDelivered(r),
+    closedByOffice: r.status === "DONE" && r.outcome === DELIVERED_BY_OFFICE, // YC-001
     readyAt: iso(r.readyAt),
     readyBy: linkText(r.readyBy),
     readyNote: linkText(r.readyNote),

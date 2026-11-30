@@ -147,6 +147,13 @@ business, without becoming unnecessarily complicated.
   `YARD_COLLECT_ALERTS=off`): "New collection: <what> for <site>" to the allocated person's links (DRIVER links can
   now turn alerts on - only this is sent to them), "Your <what> for <site> has been delivered" to the requester,
   the owner quietly. Every link reply through `linkSafe`. Release check `118-yard-collect`.
+  Security fixes (Ilies approved YC-001..YC-005, 30 Nov 2026): YC-001 one stuck ON_THE_WAY can be closed by the owner
+  only - "Close from the office" on /yard and the Requests panel (`POST /api/yard/:id/office-close`, reason 2+
+  characters, no "$", conditional on ON_THE_WAY) -> DONE, outcome "Delivered (closed by office)", event
+  DELIVERED_OFFICE, the requester told as for Delivered; YC-002 office to-do alerts (`ASSIGNEE_LINKS`) never go to a
+  DRIVER link (`assigneeLinkWhere`); YC-003 cancel / decline / pull back always clear an uncollected allocation and
+  are conditional on the collector read (409 if it changed); YC-004 allocate is conditional on the collector read;
+  YC-005 a DRIVER link's push test works ("This is how new collections will look").
   **Owner** (2026-10-23, `src/lib/owner.ts`): Iliesa's account. The directors
   (Yoel, Nick) are full Admins, but only the owner can change the owner's
   account (role, password, name, active). Code, builds and deploys are done
