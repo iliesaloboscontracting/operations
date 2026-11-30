@@ -2,7 +2,7 @@
 // changes (Web Push - lib/push.ts). Urgent and High alert straight away,
 // Low arrives silently; an Urgent one still unopened after 15 minutes
 // alerts again (up to 3 times). Alert failures never stop a request saving.
-import type { SiteRequest } from "@prisma/client";
+import type { Prisma, SiteRequest } from "@prisma/client";
 import { prisma } from "./prisma";
 import { pushToAdmins, pushToSiteLinks, pushToUsers, type PushMessage } from "./push";
 import { liveLinks } from "./pushLinks";
@@ -14,15 +14,29 @@ const urlOf = (r: SiteRequest) => requestHref(r);
 
 // Actions and queries (Phase 2): only their assignee, or only the owner -
 // never every Admin (requestTypes.ts alertRouteFor). Nothing to do = no push.
-async function pushRouted(r: SiteRequest, when: "NEW" | "UPDATE", msg: PushMessage, urgency: "high" | "normal") {
+// YC-002 (Ilies approved 30 Nov 2026): an assignee's links never include a DRIVER link - a driver's link only ever gets
+// yard collection alerts (lib/yard/collectStore.ts).
+export const assigneeLinkWhere = (assigneeId: string) => liveLinks({ resourceId: assigneeId, kind: { not: "DRIVER" } });
+type Sink = {
+  findLinks: (where: Prisma.SiteLinkWhereInput) => Promise<{ id: string }[]>;
+  pushLinks: (ids: string[], msg: PushMessage, urgency: "high" | "normal") => Promise<unknown>;
+  pushUsers: (ids: string[], msg: PushMessage, urgency: "high" | "normal") => Promise<unknown>;
+};
+const realSink: Sink = {
+  findLinks: (where) => prisma.siteLink.findMany({ where, select: { id: true } }),
+  pushLinks: pushToSiteLinks,
+  pushUsers: pushToUsers,
+};
+// `sink` is only swapped in tests (requestAlerts.test.ts).
+export async function pushRouted(r: SiteRequest, when: "NEW" | "UPDATE", msg: PushMessage, urgency: "high" | "normal", sink: Sink = realSink) {
   const route = alertRouteFor(r, when);
-  if (route === "ASSIGNEE_USER" && r.assigneeUserId) await pushToUsers([r.assigneeUserId], msg, urgency);
+  if (route === "ASSIGNEE_USER" && r.assigneeUserId) await sink.pushUsers([r.assigneeUserId], msg, urgency);
   else if (route === "ASSIGNEE_LINKS" && r.assigneeId) {
-    const links = await prisma.siteLink.findMany({ where: liveLinks({ resourceId: r.assigneeId }), select: { id: true } }); // PS-023
-    await pushToSiteLinks(links.map((l) => l.id), msg, urgency);
+    const links = await sink.findLinks(assigneeLinkWhere(r.assigneeId)); // PS-023, YC-002
+    await sink.pushLinks(links.map((l) => l.id), msg, urgency);
   } else if (route === "OWNER") {
     const owner = await prisma.user.findUnique({ where: { email: OWNER_EMAIL }, select: { id: true } });
-    if (owner) await pushToUsers([owner.id], msg, urgency);
+    if (owner) await sink.pushUsers([owner.id], msg, urgency);
   }
 }
 

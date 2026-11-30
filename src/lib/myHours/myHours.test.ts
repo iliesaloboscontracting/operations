@@ -313,6 +313,20 @@ test("the rate limit (MH-004): 20 reads a minute per pass - the 21st is refused 
   assert.ok(/WEEK_PER_PASS = 20;/.test(route) && /WEEK_PER_ADDRESS = 120;/.test(route) && /`week-ip:\$\{clientIp\(req\.headers\)\}`/.test(route), "the route uses 20 per pass and 120 per address on WEEK");
 });
 
+test("MH-009: the per-pass read limit is keyed on who the pass is for + the phone, not the raw string", () => {
+  // unsign reads only the first two "."-parts, so "<pass>.x" is the same pass - it must count against the same 20.
+  const p = makeHoursPass("R:res1", DEV, NOW)!.pass;
+  assert.deepEqual(readHoursPass(`${p}.x`, DEV, NOW), readHoursPass(p, DEV, NOW), "'<pass>.x' reads as the same pass");
+  const route = src("../../app/api/site/in/hours/route.ts");
+  assert.ok(/hit\(hits, `pass:\$\{pass\.passKey\}\|\$\{deviceId\}`, WEEK_PER_PASS\)/.test(route), "the limit's key is passKey + device id");
+  assert.ok(!/`pass:\$\{body\.pass\}`/.test(route), "never the raw pass string");
+  // A renewed pass (a new string, same person and phone) shares the count too.
+  const m = new Map<string, { n: number; at: number }>();
+  const key = (pass: string) => { const r = readHoursPass(pass, DEV, NOW)!; return `pass:${r.passKey}|${DEV}`; };
+  for (let i = 0; i < 20; i++) assert.equal(hit(m, key(i % 2 ? `${p}.x` : p), 20, 60_000, NOW), true);
+  assert.equal(hit(m, key(makeHoursPass("R:res1", DEV, NOW - 1000)!.pass), 20, 60_000, NOW), false, "the 21st - with '.x' or a renewed pass - is refused");
+});
+
 test("new device ids (MH-005): crypto.randomUUID when there is one, the old mix otherwise; old ids still valid", () => {
   const device = src("../signinDevice.ts");
   assert.ok(/crypto\.randomUUID\(\)/.test(device) && /if \(!id\) id = store\(DEVICE_KEY, newDeviceId\(\)\)/.test(device), "a stored id is kept; only a missing one is made");

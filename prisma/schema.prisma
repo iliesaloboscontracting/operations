@@ -1211,6 +1211,23 @@ model SiteRequest {
   readyNote       String? // "anything missing / to buy from another supplier?"
   readyPhotoFile  String? // the yard's photo of the gear, inside TOOL_PHOTO_DIR like photoFile
   readySiteLinkId String? // the yard link that marked it ready (its daily photo limit)
+  // Yard collections (Ilies, 30 Nov 2026: "approve the collection plan"; lib/yard/collect.ts): once READY, only the
+  // owner allocates who brings it to site - a person holding a live SUPERVISOR or DRIVER link. They tap Collected
+  // (status ON_THE_WAY, optional photo), then Delivered on site (DONE, outcome "Delivered", photo required). Every
+  // step is also a SiteRequestEvent (ALLOCATED / UNALLOCATED / COLLECTED / DELIVERED). Photos inside TOOL_PHOTO_DIR
+  // like readyPhotoFile. No money, ever.
+  collectorKind      String? // SUPERVISOR | DRIVER - the kind of link they were picked by
+  collectorId        String? // the Personnel resource (any of their live SUPERVISOR / DRIVER links may act)
+  collectorName      String? // name as allocated - survives a rename
+  allocatedAt        DateTime?
+  allocatedBy        String?
+  collectedAt        DateTime? // the allocated person picked it up from the yard
+  collectedBy        String?
+  collectedPhotoFile String? // optional
+  deliveredAt        DateTime?
+  deliveredBy        String?
+  deliveredPhotoFile String? // required for Delivered
+  deliveredNote      String? // "left with Sam at the gate" - 200 characters, no "$"
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
   events        SiteRequestEvent[]
@@ -1222,6 +1239,7 @@ model SiteRequest {
   @@index([findingId])
   @@index([assigneeUserId])
   @@index([origin])
+  @@index([collectorId])
 }
 
 // Off-hire history (OH-002, 5 Nov 2026): every off-hire and every "put back on
@@ -1264,6 +1282,7 @@ model SiteRequestEvent {
   request   SiteRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
   action    String // SENT | SEEN | ASKED | ANSWERED | APPROVED | MINE | DECLINED | DONE | CANT_DO | PRIORITY | NEEDED_BY | CANCELLED | REOPENED
   // yard jobs (4 Nov 2026): SENT_TO_YARD | PULLED_BACK | YARD_ON_IT | YARD_READY | COLLECTED
+  // yard collections (30 Nov 2026): ALLOCATED | UNALLOCATED | COLLECTED (the allocated person's too) | DELIVERED
   by        String
   note      String?
   at        DateTime    @default(now())

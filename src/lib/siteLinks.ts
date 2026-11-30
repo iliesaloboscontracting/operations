@@ -94,6 +94,14 @@ export async function resolveBinLink(secret: unknown): Promise<BinLink | null> {
   return { id: link.id, kind: link.kind, person: { id: link.resource.id, name: link.resource.name } };
 }
 
+// Yard collections (Ilies, 30 Nov 2026): "Collections for you" - the owner allocates a ready yard job to a person
+// holding a live supervisor's or DRIVER link; either kind of their links may then mark it collected / delivered. The
+// same two kinds as receipts and bins (HANDOVER, OFFICE and POSTER links never). resolveLink still never accepts DRIVER.
+export type CollectorLink = { id: string; kind: "SUPERVISOR" | "DRIVER"; person: { id: string; name: string } };
+export async function resolveCollectorLink(secret: unknown): Promise<CollectorLink | null> {
+  return resolveBinLink(secret);
+}
+
 export async function photosSentToday(linkId: string) {
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
   return prisma.toolPhoto.count({ where: { siteLinkId: linkId, createdAt: { gte: since } } });

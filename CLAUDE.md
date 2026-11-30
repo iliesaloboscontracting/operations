@@ -39,8 +39,20 @@ business, without becoming unnecessarily complicated.
   Estimating's folder and failed every night from 25 Oct; each step now
   runs on its own, empty files are never kept, the 14-day prune always
   runs, exit 1 if any step failed) (1:30am: SQLite
-  `.backup` + integrity check + photos tar, 14 days in
-  `/srv/operations/backups`) plus Lightsail's daily snapshot; an off-AWS
+  `.backup` + integrity check + photos tar, 14 days in **`/srv/backups`**
+  (root, 700 - moved from `/srv/operations/backups`, which the app user owns,
+  at the v2 install: Ilies 30 Nov 2026 "approve BK-001 to BK-015, move backups
+  to /srv/backups"; the old folder is copied, never moved, and stays until
+  Ilies OKs removing it); v2 - link-dest snapshots in `/srv/backups/files/`,
+  90 days, sandboxed unit, laptop add-only `files-mirror`, runbook
+  `docs/backups/BACKUPS-V2.md` - built 30 Nov 2026 (BU-001d), running
+  alongside from its install; switch pending Ilies's go. Failure alert
+  (Ilies 30 Nov: "yes, add the backup failure alert"): both scripts write
+  `/srv/backup-status/<old|v2>.json` (root 755 / 644, step names only); from
+  7am Sydney the app (`src/lib/backupWatch.ts`) pushes the owner only, once a
+  day per backup, if one is missing / not ok / over 26 h old;
+  `BACKUP_ALERTS=off`) plus
+  Lightsail's daily snapshot; an off-AWS
   copy is pulled nightly at 2am by the laptop's "Operations DB Backup" task
   (`scripts/backup-cloud.ps1`, into OneDrive `Operations-Backups\cloud-*`,
   30 days, since 2026-10-21; since 2026-10-24 it also retries every 2 hours,
@@ -51,7 +63,9 @@ business, without becoming unnecessarily complicated.
   copy the committed code to the server (`git archive HEAD | ssh … tar -x`),
   then as `operations`: `npm ci` (if deps changed) → `prisma db push` (after
   testing on a copy) → `npm run build` → `sudo systemctl restart
-  operations`; back up the DB first. Schema/data rules below still apply —
+  operations`; back up the DB first (pre-deploy copies go in `/srv/backups`
+  with sudo: `pre-deploy-*.db`, `estimating-predeploy-*.tar.gz` - runbook
+  "Where things live"). Schema/data rules below still apply —
   test on a copy (locally or on the server) before the live DB.
   **Low-interruption deploy (27 Oct 2026, Ilies: limit interruption during a
   build):** build in `/srv/operations/stage` while live keeps running - rsync
@@ -126,6 +140,34 @@ business, without becoming unnecessarily complicated.
   logged (InventoryItemEdit), below-minimum alert to Admins + a prefilled normal purchase request
   (never from the YARD login); the yard computer only sees sites with board jobs ±7 days. Quantities
   only, never prices. Release checks `69-yard-role`, `70-yard-jobs`, `71-stock-take`, `72-inventory`.
+  **Yard collections** (30 Nov 2026, Ilies: "approve the collection plan"; `src/lib/yard/collect.ts` rules,
+  `collectStore.ts`): once the yard marks a job READY, **only the owner** allocates who brings it to site
+  (`mayAllocate` = `isOwner()`, by email; every other login, Admins included, the Building Agent never, sees it but
+  gets 403) - anyone holding a live SUPERVISOR or DRIVER link, picked by name + link kind ("driver" /
+  "supervisor", `GET /api/yard/collectors`, never a token); `PUT` / `DELETE /api/yard/:id/collector` on /yard or the
+  Requests detail, until it's collected. That person's links (`resolveCollectorLink`, either kind) show
+  "Collections for you" (`/api/site/<link>/collections`): what to take, the site, the yard's Ready photo and note;
+  **Collected** (optional photo) -> status `ON_THE_WAY` (open, not with the yard; Admins can only set reminders on
+  it, the supervisor can't cancel it), then on site **Delivered** - photo required, optional note (200 characters,
+  any "$" refused) -> DONE, outcome "Delivered". Every move is conditional on the status AND the person read
+  (YD-003 style; two taps or a change of who -> 409). Allocated = no self-collect / yard / Admin "Collected" (409);
+  nobody allocated = the supervisor self-collects as before (DONE / "Collected", no Delivered step). A pull back, a
+  decline or a cancel takes an uncollected allocation off (UNALLOCATED event, the person told); a fresh READY starts
+  unallocated; one that was collected by an allocated person can't be reopened. New nullable columns on `SiteRequest` (`collectorKind/Id/Name`,
+  `allocatedAt/By`, `collectedAt/By/PhotoFile`, `deliveredAt/By/PhotoFile/Note`) + events ALLOCATED / UNALLOCATED /
+  COLLECTED / DELIVERED - kept forever. Photos stored like the Ready photo (`toolPhotos` savePhoto, TOOL_PHOTO_DIR, 6
+  MB, real image bytes), 60 a person a day; office sees them with `?which=collected|delivered` on the Ready photo's
+  routes (the requester's link: delivered too). Push (amount-free, same alert at most every 2 min, kill switch
+  `YARD_COLLECT_ALERTS=off`): "New collection: <what> for <site>" to the allocated person's links (DRIVER links can
+  now turn alerts on - only this is sent to them), "Your <what> for <site> has been delivered" to the requester,
+  the owner quietly. Every link reply through `linkSafe`. Release check `118-yard-collect`.
+  Security fixes (Ilies approved YC-001..YC-005, 30 Nov 2026): YC-001 one stuck ON_THE_WAY can be closed by the owner
+  only - "Close from the office" on /yard and the Requests panel (`POST /api/yard/:id/office-close`, reason 2+
+  characters, no "$", conditional on ON_THE_WAY) -> DONE, outcome "Delivered (closed by office)", event
+  DELIVERED_OFFICE, the requester told as for Delivered; YC-002 office to-do alerts (`ASSIGNEE_LINKS`) never go to a
+  DRIVER link (`assigneeLinkWhere`); YC-003 cancel / decline / pull back always clear an uncollected allocation and
+  are conditional on the collector read (409 if it changed); YC-004 allocate is conditional on the collector read;
+  YC-005 a DRIVER link's push test works ("This is how new collections will look").
   **Owner** (2026-10-23, `src/lib/owner.ts`): Iliesa's account. The directors
   (Yoel, Nick) are full Admins, but only the owner can change the owner's
   account (role, password, name, active). Code, builds and deploys are done
@@ -297,8 +339,10 @@ business, without becoming unnecessarily complicated.
   (`lib/myHours/rules.ts mayGetPass`, `tooManyPeopleOnPhone`). Never an office / yard / truck point or a site poster - not
   even once the supervisor confirms it - and never MANUAL / OFFICE. Every read re-checks the HMAC, expiry, device and that
   the phone still has an allocated, not removed SUPERVISOR_QR sign-in of the person (any age - the pass's 120 days set its
-  life) - a removed one stops it. MH-004: WEEK 20 reads a minute per pass and 120 per address; claims 10 a minute per
-  phone, 60 per address. MH-005: new phones get a `crypto.randomUUID()` device id (old ids still work). localStorage
+  life) - a removed one stops it. MH-004: WEEK 20 reads a minute per pass (MH-009: counted per person + device, so a
+  reworded pass string counts too) and 120 per address; claims 10 a minute per phone, 60 per address.
+  Accepted risk (Ilies, 30 Nov 2026): a person holding the live supervisor QR can collect My hours passes for that job's
+  allocated crew - each one leaves a visible confirmed sign-in in that worker's name. MH-005: new phones get a `crypto.randomUUID()` device id (old ids still work). localStorage
   `lobos-hours-pass`; "Not you?" clears it with the name and the travel pass (`forgetMe`). "Share my week" = plain text
   built on the phone (`shareText`), navigator.share or copy. Release check `115-my-hours`.
   **Phone binding** (30 Nov 2026, Ilies: "approve the phone sign-in rule" - "The only person that should be able to sign

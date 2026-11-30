@@ -14,7 +14,7 @@
 //       Approved as the week's lock; accounts' QUERY shows its line.
 //   (4) Only this week and the 4 before it (older / later 400); only the person's own lines (no other name); a narrow
 //       reply (no ids, no rate, no pay basis); no $ anywhere; read only; WEEK 20 reads a minute per pass (the 21st 429 -
-//       MH-004); the page opens with no login; no outbound call.
+//       MH-004), "<pass>.x" counting against the same 20 (MH-009); the page opens with no login; no outbound call.
 // WRITES on the test copy: made-up people (a supervisor + ten crew, one an ABN contractor on salary), a project with a
 // job today, a supervisor link, a site poster, a yard point, sign-ins (two seeded last week), a QUERY PayWeekReview for
 // this week, one sign-in removed; at the end everyone is signed out, links revoked and people switched off.
@@ -213,12 +213,14 @@ export default {
     const eWeek = (await week(passE, dev("e"))).body?.week; // read 1 of this pass
     same(eWeek, tsE.body?.people?.find((p) => p.resourceId === E.id), "the ABN contractor on salary, this week");
     t.ok((eWeek?.days ?? []).flatMap((d) => d.lines).every((l) => l.lunchMinutes === 0) && !/ABN|SALARY|engagement/i.test(JSON.stringify(eWeek ?? {})), "...no lunch off, and nothing about how they're employed in the reply");
-    let ok = eWeek ? 1 : 0, limited = null;
+    // MH-009: "<pass>.x" is the same pass to the server - it reads fine and counts against the same 20.
+    let ok = eWeek ? 1 : 0, limited = null, dotX = 0;
     for (let i = 0; i < 30; i++) {
-      const r = await c.post("/api/site/in/hours", null, { action: "WEEK", pass: passE, deviceId: dev("e") });
-      if (r.status === 200) ok++; else { limited = r.status; break; }
+      const r = await c.post("/api/site/in/hours", null, { action: "WEEK", pass: i % 2 ? `${passE}.x` : passE, deviceId: dev("e") });
+      if (r.status === 200) { ok++; if (i % 2) dotX++; } else { limited = r.status; break; }
     }
-    t.ok(ok === 20 && limited === 429, "MH-004: WEEK takes 20 reads a minute per pass - the 21st gets 429", `${ok} then ${limited}`);
+    t.ok(dotX > 0, "MH-009: '<pass>.x' is read as the same pass", `${dotX}`);
+    t.ok(ok === 20 && limited === 429, "MH-004 / MH-009: WEEK takes 20 reads a minute per pass, '<pass>.x' included - the 21st gets 429", `${ok} then ${limited}`);
     t.status(await week(passA, dev("a")), 200, "...another person's pass isn't held up");
 
     // No money anywhere a phone looked; nothing called outside.
