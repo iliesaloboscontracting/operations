@@ -134,19 +134,21 @@ async function signInDevicesOf(personKey: string, exceptDevice: string | null, n
 }
 
 // The phone's current owner: its row (BOUND / PENDING - after settling), nobody (RELEASED), or - no row yet - its sign-ins.
-async function ownerOf(deviceId: string, now: Date): Promise<Owner | null> {
+// whoKey: the person this phone is being used for right now. PL-012 (Ilies approved 1 Dec 2026): only the owner's own
+// use counts as "in use" - someone else tried on the phone (and refused) never cancels the owner's confirmed new phone.
+async function ownerOf(deviceId: string, now: Date, whoKey: string): Promise<Owner | null> {
   let row = await prisma.phoneBinding.findUnique({ where: { deviceId } });
   if (row) {
     row = await settle(row, now);
     // The owner may have moved to another phone since (a PENDING one of theirs confirmed elsewhere). PL-001 rework: this
     // phone, BOUND to them, is being used right now - so a confirmed hold elsewhere doesn't take it away.
-    const inUse = row.status === "BOUND" ? { inUse: deviceId } : {};
+    const inUse = row.status === "BOUND" && row.personKey === whoKey ? { inUse: deviceId } : {};
     if (row.personKey && (await settlePersonPending(row.personKey, deviceId, now, inUse))) row = (await prisma.phoneBinding.findUnique({ where: { deviceId } })) ?? row;
     return row.status === "RELEASED" || !row.personKey ? null : { personKey: row.personKey, name: row.name, pending: row.status === "PENDING", row };
   }
   const o = await ownerFromSignIns(deviceId, now);
   // Theirs by its sign-ins (no row yet) and being used right now: the same.
-  if (o) await settlePersonPending(o.personKey, deviceId, now, { inUse: deviceId });
+  if (o && o.personKey === whoKey) await settlePersonPending(o.personKey, deviceId, now, { inUse: deviceId });
   return o ? { ...o, row: null } : null;
 }
 // Settles the person's other PENDING phones; true when one of them was confirmed (their phones changed).
@@ -178,7 +180,7 @@ export async function checkPhone(deviceId: string | null, who: Who, now = new Da
   const key = phoneKeyOf(who);
   if (!phoneLockOn()) return { decision: { kind: "OFF" }, deviceId, who: key, owner: null };
   if (!validDevice(deviceId)) return { decision: { kind: "NO_DEVICE" }, deviceId: null, who: key, owner: null };
-  const owner = await ownerOf(deviceId, now);
+  const owner = await ownerOf(deviceId, now, key);
   const other = owner ? false : await hasOtherPhone(key, deviceId, now);
   return { decision: decidePhone({ on: true, deviceOk: true, owner, who: key, hasOtherPhone: other }), deviceId, who: key, owner };
 }
@@ -202,6 +204,9 @@ export async function bindPhone(c: PhoneCheck, attendanceId: string, name: strin
     const deviceId = c.deviceId;
     if (on === "OUT") {
       if (d.kind === "OWNER" && c.owner?.row) await prisma.phoneBinding.update({ where: { id: c.owner.row.id }, data: { lastUsedAt: now } });
+      // PL-011 (Ilies approved 1 Dec 2026): the owner of a phone that is theirs only by its sign-ins (no row yet) signing
+      // out on it - written down now (BOUND, HISTORY, used now), as a sign-in does. Ownership doesn't move: it's theirs.
+      if (d.kind === "OWNER" && !c.owner?.row) await recordHistoryOwner(c, deviceId, attendanceId, name, now);
       if (d.kind === "NEW_PHONE" || d.kind === "OWNER_PENDING") {
         // PL-010: its own action - flagged like a held sign-in, but never counted towards settling the pending phone.
         await event({ deviceId, action: "NEW_PHONE_OUT", personKey: c.who, name, attendanceId, reason: "Signed out from a new phone - held for the supervisor / office (a sign-out never sets up a phone)" });
@@ -220,12 +225,7 @@ export async function bindPhone(c: PhoneCheck, attendanceId: string, name: strin
         return false;
       }
       // Theirs by its sign-ins: written down now.
-      try {
-        await prisma.phoneBinding.create({ data: { deviceId, personKey: c.who, name: c.owner?.name ?? name, status: "BOUND", source: "HISTORY", boundAt: now, lastUsedAt: now } });
-        await event({ deviceId, action: "BOUND", personKey: c.who, name: c.owner?.name ?? name, attendanceId, reason: "Its owner from its sign-ins (most confirmed in 60 days)" });
-      } catch (e) {
-        if (!isUnique(e)) throw e;
-      }
+      await recordHistoryOwner(c, deviceId, attendanceId, name, now);
       return false;
     }
     const pending = d.kind === "NEW_PHONE";
@@ -284,6 +284,16 @@ export async function heldWouldEndOtherPhone(c: PhoneCheck, who: Who, here: { jo
   const other = rows.find((r) => !isHere(r) && validDevice(r.deviceId) && r.deviceId !== c.deviceId);
   if (!other) return null;
   return other.job ? `${other.job.project?.name ?? other.job.title}${other.job.shift === "NIGHT" ? " (night)" : ""}` : other.placeLabel ?? "another place";
+}
+
+// A phone that is the person's by its sign-ins (no row yet), written down as theirs: BOUND, HISTORY, used now.
+async function recordHistoryOwner(c: PhoneCheck, deviceId: string, attendanceId: string, name: string, now: Date) {
+  try {
+    await prisma.phoneBinding.create({ data: { deviceId, personKey: c.who, name: c.owner?.name ?? name, status: "BOUND", source: "HISTORY", boundAt: now, lastUsedAt: now } });
+    await event({ deviceId, action: "BOUND", personKey: c.who, name: c.owner?.name ?? name, attendanceId, reason: "Its owner from its sign-ins (most confirmed in 60 days)" });
+  } catch (e) {
+    if (!isUnique(e)) throw e;
+  }
 }
 
 // ---------- the office (Sign-ins -> Phones) ----------

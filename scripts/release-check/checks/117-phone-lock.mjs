@@ -56,7 +56,8 @@ export default {
     const S = await mk("s"), A = await mk("a"), B = await mk("b"), C = await mk("c"), D = await mk("d"), E = await mk("e"), F = await mk("f"), G = await mk("g"), K = await mk("k"), L = await mk("l"), M = await mk("m"), N = await mk("n");
     const Pa = await mk("pa"), Q = await mk("q"), R = await mk("r"), W = await mk("w"); // the security fixes (PL-001..003)
     const V1 = await mk("v1"), V2 = await mk("v2"), V3 = await mk("v3"), V4 = await mk("v4"); // the retest fixes (PL-001/002 reworked, PL-009, PL-010)
-    for (const r of [S, A, B, C, D, E, F, K, L, Pa, Q, R, W, V1, V2, V3, V4]) await db.assignment.create({ data: { jobId: job.id, resourceId: r.id } });
+    const Lg = await mk("lg"), E1v = await mk("e1v"), E1m = await mk("e1m"), E2v = await mk("e2v"), E2m = await mk("e2m"); // PL-011, PL-012
+    for (const r of [S, A, B, C, D, E, F, K, L, Pa, Q, R, W, V1, V2, V3, V4, Lg, E1v, E1m, E2v, E2m]) await db.assignment.create({ data: { jobId: job.id, resourceId: r.id } });
     const sup = await makeLink(db, "SUPERVISOR", S.id); links.push(sup.id);
     const poster = await makeLink(db, "POSTER", null, { projectId: P.id }); links.push(poster.id);
     const yard = await makeLink(db, "POSTER", null, { place: "YARD" }); links.push(yard.id);
@@ -318,6 +319,53 @@ export default {
       t.status(await onQr("OUT", { resourceId: V4.id }, dev("v4")), 200, "(h) V4 signs out on their own phone");
       const outEv = await db.phoneBindingEvent.count({ where: { action: "NEW_PHONE_OUT", deviceId: dev("xf") } });
       t.ok(outEv === 1, "PL-010: a held sign-out has its own NEW_PHONE_OUT event", `${outEv}`);
+
+      // PL-011 (Ilies approved 1 Dec 2026): a LEGACY phone (theirs only by its sign-ins) in the S1 order - the owner signs
+      // out on it before the supervisor confirms the browser's held line: the phone is written down as theirs, used now,
+      // so the confirmed browser is let go.
+      const legacy = async (who, d) => { for (const k of [3, 2]) await db.siteAttendance.create({ data: {
+        place: "YARD", placeLabel: "Yard", date: addDays(c.today, -k), resourceId: who.id, workerName: who.name, deviceId: d, allocated: true,
+        signInAt: new Date(Date.now() - k * 86_400_000), signOutAt: new Date(Date.now() - k * 86_400_000 + 8 * 3_600_000), signInMethod: "POINT", signOutMethod: "POINT", status: "CONFIRMED",
+      } }); };
+      await legacy(Lg, dev("lg"));
+      t.status(await onQr("IN", { resourceId: Lg.id }, dev("xl")), 200, "PL-011: a browser signs Lg in - held (Lg's phone is theirs by its sign-ins)");
+      const rowXl = await lastRow(Lg.id, { deviceId: dev("xl") });
+      t.ok(rowXl?.status === "TO_CONFIRM" && !(await binding(dev("lg"))), "PL-011: ...held, and Lg's legacy phone has no row yet");
+      t.status(await onQr("OUT", { resourceId: Lg.id }, dev("lg")), 200, "PL-011: Lg signs out on their legacy phone (before the confirm)");
+      const bLg = await binding(dev("lg"));
+      t.ok(bLg?.status === "BOUND" && bLg.source === "HISTORY" && bLg.personKey === `R:${Lg.id}`, "PL-011: ...the legacy phone is written down as Lg's (BOUND, HISTORY)", `${bLg?.status} ${bLg?.source}`);
+      t.status(await keep(await c.post(c.site(sup, "/signin"), null, { action: "CONFIRM", attendanceId: rowXl?.id })), 200, "PL-011: the supervisor confirms the browser's line");
+      t.status(await c.get("/api/attendance/phones", "MANAGER"), 200, "PL-011: the office opens Phones (settles waiting phones)");
+      const evXl = await db.phoneBindingEvent.findFirst({ where: { deviceId: dev("xl"), action: "NOT_CONFIRMED" } });
+      t.ok((await binding(dev("lg")))?.status === "BOUND" && (await binding(dev("xl")))?.status === "RELEASED" && evXl?.reason === "their own phone is still in use",
+        "PL-011: Lg's phone stays theirs; the browser NOT_CONFIRMED (their own phone is still in use)", `${(await binding(dev("lg")))?.status} ${(await binding(dev("xl")))?.status} ${evXl?.reason ?? ""}`);
+
+      // PL-012 (Ilies approved 1 Dec 2026): someone ELSE on the old phone never cancels the owner's confirmed new phone.
+      // E1 - a legacy old phone: the mate is refused on it; the owner's new phone becomes theirs.
+      await legacy(E1v, dev("qc"));
+      t.status(await onQr("IN", { resourceId: E1v.id }, dev("nc")), 200, "E1: the owner signs in on a new phone - held");
+      const rowNc = await lastRow(E1v.id, { deviceId: dev("nc") });
+      t.status(await onQr("OUT", { resourceId: E1v.id }, dev("nc")), 200, "E1: ...and out on it");
+      t.status(await keep(await c.post(c.site(sup, "/signin"), null, { action: "CONFIRM", attendanceId: rowNc?.id })), 200, "E1: the supervisor confirms it");
+      const mateE1 = await onQr("STATUS", { resourceId: E1m.id }, dev("qc"));
+      t.ok(mateE1.status === 200 && mateE1.body?.refused === refusal(first(E1v)), "E1: a mate on the owner's legacy old phone is refused", mateE1.text.slice(0, 140));
+      t.ok((await db.phoneBindingEvent.count({ where: { deviceId: dev("nc"), action: "NOT_CONFIRMED" } })) === 0, "E1: ...and that doesn't cancel the owner's new phone");
+      const stE1 = await onQr("STATUS", { resourceId: E1v.id }, dev("nc"));
+      t.ok(stE1.body?.phoneMine === true && !stE1.body?.newPhone && (await binding(dev("nc")))?.status === "BOUND", "E1: the owner's confirmed new phone is BOUND", `${(await binding(dev("nc")))?.status}`);
+      // E2 - a set-up (BOUND) old phone: the mate's try doesn't cancel the new phone; the old phone is let go (replaced).
+      t.status(await atYard("IN", { resourceId: E2v.id }, dev("pd")), 200, "E2: the owner signs in on their phone");
+      t.status(await atYard("OUT", { resourceId: E2v.id }, dev("pd")), 200, "E2: ...and out");
+      t.status(await onQr("IN", { resourceId: E2v.id }, dev("nd")), 200, "E2: the owner signs in on a new phone - held");
+      const rowNd = await lastRow(E2v.id, { deviceId: dev("nd") });
+      t.status(await onQr("OUT", { resourceId: E2v.id }, dev("nd")), 200, "E2: ...and out on it");
+      t.status(await keep(await c.post(c.site(sup, "/signin"), null, { action: "CONFIRM", attendanceId: rowNd?.id })), 200, "E2: the supervisor confirms it");
+      const mateE2 = await onQr("IN", { resourceId: E2m.id }, dev("pd"));
+      const bNd = await binding(dev("nd")), bPd = await binding(dev("pd"));
+      t.ok(bNd?.status === "BOUND" && bNd.personKey === `R:${E2v.id}` && (await db.phoneBindingEvent.count({ where: { deviceId: dev("nd"), action: "NOT_CONFIRMED" } })) === 0,
+        "E2: a mate trying the owner's old phone leaves the owner's confirmed new phone BOUND", `${bNd?.status} mate ${mateE2.status}`);
+      t.ok(bPd?.personKey !== `R:${E2v.id}` && (await db.phoneBindingEvent.count({ where: { deviceId: dev("pd"), action: "REPLACED" } })) === 1,
+        "E2: ...the old phone was let go (REPLACED) - the owner moved", `${bPd?.status}`);
+      if (mateE2.status === 200) t.status(await onQr("OUT", { resourceId: E2m.id }, dev("pd")), 200, "E2: the mate signs out");
 
       // (8) The office Phones list and Release phone.
       const list = await keep(await c.get("/api/attendance/phones", "MANAGER"));

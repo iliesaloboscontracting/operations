@@ -343,7 +343,13 @@ business, without becoming unnecessarily complicated.
   no device id) that would end an open line of theirs made on another phone is refused 409 "You're signed in at
   <place> on another phone - ask your supervisor." (points: "ask the office") - nothing saved, nothing ended
   (`heldWouldEndOtherPhone`). PL-010 a held sign-out's event is NEW_PHONE_OUT - flagged like a held sign-in (Sign-ins,
-  the supervisor's list, history) but never counted when the pending phone is settled.
+  the supervisor's list, history) but never counted when the pending phone is settled. Ilies approved PL-011, PL-012
+  (1 Dec 2026): PL-011 the owner signing OUT on a phone that is theirs only by its sign-ins writes it down (BOUND,
+  HISTORY, used now) - the same as a sign-in - so it counts as their phone in use; PL-012 only the owner's own use of a
+  phone is "in use" (`ownerOf` gets the checking person's key) - someone else tried on the old phone never cancels the
+  owner's confirmed new phone. Accepted (documented, 1 Dec 2026): PL-013 the PL-009 refusal can stop a person whose own
+  phone is held (the supervisor ticks them in / signs them out); S4 a confirmed browser that is looked at before the
+  person's own phone takes the phone - visible on Phones, the office releases it.
 - **Site requests** (added 2026-10-21, `/requests`, `src/lib/siteRequests.ts`,
   `requestTypes.ts`; since 25 Oct 2026 the queries and actions to and from
   the directors and accounts (`OFFICE_KINDS`) have their own board,
