@@ -334,7 +334,7 @@ test("who reads the office's site documents: Managers, Admins and the coordinato
   for (const f of filesUnder(office)) assert.match(readFileSync(f, "utf8"), /await guardSiteDocs\(\)/, path.relative(office, f));
   // The Building Agent: never a signature, an archive or a topic. Uploads allowed since 1 Dec 2026 (Ilies: documents
   // prepared with Claude) - the files route has no agent refusal.
-  assert.doesNotMatch(readFileSync(path.join(office, "files", "route.ts"), "utf8"), /isAgent(/, "the Building Agent may upload");
+  assert.doesNotMatch(readFileSync(path.join(office, "files", "route.ts"), "utf8"), /isAgent\(/, "the Building Agent may upload");
   for (const rel of ["files/[id]/archive/route.ts", "topic/route.ts", "swms/signature/[id]/route.ts", "records/[id]/signature/[sigId]/route.ts"]) {
     assert.match(readFileSync(path.join(office, ...rel.split("/")), "utf8"), /if \(isAgent\(g\.user\)\) return NextResponse\.json\(\{ error: AGENT_NO_(WRITE|FILES) \}, \{ status: 403 \}\)/, rel);
   }
