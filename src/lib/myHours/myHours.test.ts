@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   allowedWeeks, claimable, CLAIM_DAYS, FLAG_TEXT, hit, hoursText, lineTimes, mayGetPass, myWeek, NO_PASS, passKeyFor, passSignIn, pickWeek, QUERY_TEXT,
-  resourceIdOfPass, shareText, statusOf, STATUS_TEXT, ticketAllows, TICKET_LIFE_MS, to24h, tooManyPeopleOnPhone, type MyWeek, type TicketPeople,
+  resourceIdOfPass, shareText, statusOf, STATUS_TEXT, to24h, tooManyPeopleOnPhone, type MyWeek,
 } from "./rules";
 import { makeHoursPass, makeTravelPass, readHoursPass, readTravelPass } from "../signin";
 import { dayHours } from "../dayHours";
@@ -327,21 +327,6 @@ test("MH-009: the per-pass read limit is keyed on who the pass is for + the phon
   assert.equal(hit(m, key(makeHoursPass("R:res1", DEV, NOW - 1000)!.pass), 20, 60_000, NOW), false, "the 21st - with '.x' or a renewed pass - is refused");
 });
 
-test("MH-010: one scan's ticket gives hours passes to at most 2 different people; the map stays bounded", () => {
-  const s: TicketPeople = new Map();
-  assert.equal(ticketAllows(s, "t1", "sam", NOW), true, "first person on the ticket");
-  assert.equal(ticketAllows(s, "t1", "alex", NOW + 1000), true, "second person");
-  assert.equal(ticketAllows(s, "t1", "kim", NOW + 2000), false, "the third different person on one ticket: no pass");
-  assert.equal(ticketAllows(s, "t1", "sam", NOW + 3000), true, "the same person again is fine");
-  assert.equal(ticketAllows(s, "t2", "kim", NOW + 3000), true, "another ticket counts on its own");
-  assert.equal(TICKET_LIFE_MS, 15 * 60_000);
-  ticketAllows(s, "t3", "lee", NOW + TICKET_LIFE_MS + 5000); // t1 / t2 are past the ticket's 15 minutes
-  assert.deepEqual([...s.keys()], ["t3"], "expired tickets are pruned");
-  const store = src("./store.ts");
-  assert.ok(/ticketAllows\(ticketPeople, ticketHash\(ticket\), signIn\.resourceId!\)/.test(store) && /createHash\("sha256"\)\.update\(ticket\)/.test(store), "passForSignIn counts per sha256 of the ticket");
-  assert.ok(!/clientIp|x-forwarded-for|cf-connecting-ip/.test(store), "never per address (site wifi / carrier NAT)");
-});
-
 test("new device ids (MH-005): crypto.randomUUID when there is one, the old mix otherwise; old ids still valid", () => {
   const device = src("../signinDevice.ts");
   assert.ok(/crypto\.randomUUID\(\)/.test(device) && /if \(!id\) id = store\(DEVICE_KEY, newDeviceId\(\)\)/.test(device), "a stored id is kept; only a missing one is made");
@@ -351,14 +336,13 @@ test("new device ids (MH-005): crypto.randomUUID when there is one, the old mix 
 test("read only, pass in the body, the plain refusal words, no money on the reply (source)", () => {
   const route = src("../../app/api/site/in/hours/route.ts");
   const store = src("./store.ts");
-  // No database write (a hash's .update() and a Map's .delete() aren't writes).
-  for (const s of [route, store]) assert.ok(!/\b(?:prisma|tx)\s*\.\s*\w+\s*\.\s*(?:create|createMany|update|updateMany|upsert|delete|deleteMany)\s*\(|\$executeRaw|\$transaction/.test(s), "no database write anywhere");
+  for (const s of [route, store]) assert.ok(!/\.(create|createMany|update|updateMany|upsert|delete|deleteMany|executeRaw)\s*\(/.test(s), "no write anywhere");
   assert.ok(/export const POST/.test(route) && !/export const (GET|PUT|PATCH|DELETE)/.test(route), "POST only - the pass never sits in an address");
   assert.ok(/linkSafe\(x\)/.test(route), "linkSafe on every reply");
   assert.equal(NO_PASS, "Sign in on your supervisor's QR to see your hours here.");
   assert.ok(/timesheetWeek\(weekStart\)/.test(store) && !/labourHire/.test(store), "the hours come from the Timesheets page's own loader; no labour hire path");
   const sign = src("../../app/api/site/in/sign/route.ts");
-  assert.ok(/await passForSignIn\(signedIn, deviceId, ticket\.method, body\.ticket\)/.test(sign), "the sign-in reply asks with the saved sign-in (its allocation), the scan's method (supervisor QR only) and the ticket (MH-010)");
+  assert.ok(/await passForSignIn\(signedIn, deviceId, ticket\.method\)/.test(sign), "the sign-in reply asks with the saved sign-in (its allocation) and the scan's method (supervisor QR only)");
   assert.ok(/signInMethod: PASS_METHOD/.test(store) && !/"(POSTER|POINT)"/.test(store), "the claim and the per-read check count supervisor-QR sign-ins only");
   const page = src("../../app/site/in/[code]/page.tsx");
   assert.ok(/forgetMe\(\)/.test(page), "Not you? forgets the hours pass with the rest");

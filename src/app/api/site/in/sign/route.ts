@@ -183,9 +183,8 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
       ...messageTokenFor(signedIn.id),
       // My hours (30 Nov 2026, Ilies: "supervisor QR only for the hours pass", "approve MH-002"): the "my hours" pass only
       // for a register person's allocated sign-in on a supervisor's live QR, from a phone that hasn't signed in more than
-      // 2 people in 30 days, on a scan's ticket that hasn't given passes to 2 other people (MH-010) - never a point, a
-      // poster or labour hire. The sign-in above is saved either way.
-      ...(await passForSignIn(signedIn, deviceId, ticket.method, body.ticket)),
+      // 2 people in 30 days - never a point, a poster or labour hire. The sign-in above is saved either way.
+      ...(await passForSignIn(signedIn, deviceId, ticket.method)),
     });
   }
 

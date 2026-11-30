@@ -5,7 +5,6 @@
 //     for the hours pass", "approve MH-002"). Typed-name labour hire: never.
 //   - the week: the Timesheets page's own row (lib/timesheets.ts timesheetWeek - the approved snapshot once locked) and
 //     the person's latest PayWeekReview. Never a second calculation.
-import { createHash } from "crypto";
 import { prisma } from "../prisma";
 import { makeHoursPass, validDeviceId } from "../signin";
 import { todaySydney } from "../today";
@@ -13,8 +12,7 @@ import { timesheetWeek, weekDates, weekStartOf } from "../timesheets";
 import { nameWithoutAmounts } from "../dailyLog/money";
 import { personKeyFor } from "../dayHours";
 import {
-  CLAIM_DAYS, DEVICE_PEOPLE_DAYS, PASS_METHOD, claimable, mayGetPass, myWeek, passKeyFor, passSignIn, resourceIdOfPass, ticketAllows, tooManyPeopleOnPhone,
-  type MyWeek, type TicketPeople,
+  CLAIM_DAYS, DEVICE_PEOPLE_DAYS, PASS_METHOD, claimable, mayGetPass, myWeek, passKeyFor, passSignIn, resourceIdOfPass, tooManyPeopleOnPhone, type MyWeek,
 } from "./rules";
 
 const DAY_MS = 86_400_000;
@@ -39,22 +37,14 @@ async function phonePeople(deviceId: string, now = new Date()) {
   return rows.map((r) => personKeyFor(r.resourceId, r.workerName, r.company));
 }
 
-// MH-010: the different people each scan's ticket has given a pass to (lib/myHours/rules.ts ticketAllows), keyed by the
-// ticket's sha256 - the ticket itself is never kept. In memory (a restart forgets it - a ticket lives 15 minutes anyway).
-const g = globalThis as unknown as { __myHoursTicketPeople?: TicketPeople };
-const ticketPeople = (g.__myHoursTicketPeople ??= new Map());
-const ticketHash = (ticket: string) => createHash("sha256").update(ticket).digest("hex");
-
 // A pass for the sign-in just saved (the sign-in reply): a register person's ALLOCATED sign-in on a supervisor's live QR,
-// from a phone that hasn't signed in more than 2 people in 30 days (lib/myHours/rules.ts mayGetPass), on a scan's ticket
-// that hasn't already given passes to 2 other people (MH-010) - never an office / yard / truck point, a site poster
-// (confirmed or not) or a typed-name hire worker. Never throws; the sign-in is saved before this either way.
-export async function passForSignIn(signIn: { resourceId: string | null; allocated: boolean }, deviceId: string | null, method: string, ticket: unknown) {
+// from a phone that hasn't signed in more than 2 people in 30 days (lib/myHours/rules.ts mayGetPass) - never an office /
+// yard / truck point, a site poster (confirmed or not) or a typed-name hire worker. Never throws.
+export async function passForSignIn(signIn: { resourceId: string | null; allocated: boolean }, deviceId: string | null, method: string) {
   try {
     const base = { method, resourceId: signIn.resourceId, deviceIdOk: validDeviceId(deviceId), allocated: signIn.allocated };
-    if (typeof ticket !== "string" || !ticket || !mayGetPass({ ...base, phonePeople: [] })) return {}; // nothing to look up
+    if (!mayGetPass({ ...base, phonePeople: [] })) return {}; // nothing to look up
     if (!mayGetPass({ ...base, phonePeople: await phonePeople(deviceId!) })) return {};
-    if (!ticketAllows(ticketPeople, ticketHash(ticket), signIn.resourceId!)) return {};
     const passKey = passKeyFor({ resourceId: signIn.resourceId });
     const made = passKey ? makeHoursPass(passKey, deviceId!) : null;
     return made ? { hoursPass: made } : {};

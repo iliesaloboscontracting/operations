@@ -48,28 +48,6 @@ export function mayGetPass(s: { method: string; resourceId: string | null; devic
   return s.method === PASS_METHOD && !!s.resourceId && s.deviceIdOk && s.allocated === true && !tooManyPeopleOnPhone(s.phonePeople, s.resourceId);
 }
 
-// MH-010 (Ilies approved 30 Nov 2026: "approve MH-009, MH-010"): a fresh device id per sign-in would get round the
-// per-phone rule, so ONE scan's ticket (lib/signin.ts makeTicket - 15 minutes) gives hours passes to at most 2 different
-// people. Counted per sha256 of the ticket (never per address - site wifi and phone carriers share one), in memory. The
-// sign-in itself is always saved; only the pass is held back. Entries go once the ticket's life is over.
-export const TICKET_PEOPLE_MAX = 2;
-export const TICKET_LIFE_MS = 15 * 60_000;
-export type TicketPeople = Map<string, { people: Set<string>; at: number }>;
-// true = this person may have a pass on this ticket (and is now counted on it); false = the ticket already gave passes to
-// 2 other people. The same person again is always fine.
-export function ticketAllows(store: TicketPeople, ticketHash: string, person: string, now = Date.now()): boolean {
-  for (const [k, v] of store) if (now - v.at > TICKET_LIFE_MS) store.delete(k); // bounded: only live tickets stay
-  const e = store.get(ticketHash);
-  if (!e) {
-    store.set(ticketHash, { people: new Set([person]), at: now });
-    return true;
-  }
-  if (e.people.has(person)) return true;
-  if (e.people.size >= TICKET_PEOPLE_MAX) return false;
-  e.people.add(person);
-  return true;
-}
-
 // ---------- the weeks shown ----------
 // This week (Monday - Sunday, Sydney) and the 4 before it; nothing older, nothing ahead.
 export const WEEKS_BACK = 4;
