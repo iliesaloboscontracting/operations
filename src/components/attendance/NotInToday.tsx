@@ -2,14 +2,15 @@
 
 // "Not in today" on the Sign-ins page (23 Nov 2026, Ilies: "a button that can let the system know that someone is off
 // sick today or not in"; "alex can too"). The people allocated and not signed in, each with:
-//   - "No sign-in anywhere" (orange) until someone explains it, or a grey "Sick" / "Not in" tag once marked
+//   - "No sign-in anywhere" (orange) until someone explains it, or a grey "Sick" / "Annual leave" / "Unpaid absence"
+//     tag once marked ("Not in" on marks saved before 30 Nov 2026)
 //     (amber "Marked Sick but signed in" when they signed in anyway - the sign-in still counts);
 //   - "Add missed sign-in" (Managers / Admins, as before) and "Not in today" (Managers, Admins, the coordinator);
 //   - the tag opens the detail: the note, who marked it and when, earlier marks that were undone, and Undo (a reason).
 // Information only: a mark never adds hours, pay or cost. Names and words only - never a dollar figure.
 import { useState } from "react";
 import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
-import { ABSENCE_LABEL, ABSENCE_LIMITS, markedButSignedIn, markedButSignedInText, markWords, NOTE_HINT, type AbsenceReason, type AbsenceView } from "@/lib/absence/rules";
+import { ABSENCE_LABEL, ABSENCE_LIMITS, MARK_REASONS, markedButSignedIn, markedButSignedInText, markWords, NOTE_HINT, type AbsenceView, type MarkReason } from "@/lib/absence/rules";
 import type { NoShow } from "./types";
 
 const inp = "rounded-md border border-edge bg-panel2 px-2 py-1 text-xs text-gray-200";
@@ -18,7 +19,8 @@ const quiet = "rounded-lg border border-edge px-2.5 py-1 text-xs text-gray-300 h
 const small = "rounded-md border border-edge px-1.5 py-0.5 text-[10px] hover:bg-panel2";
 const when = (iso: string) => new Date(iso).toLocaleString("en-AU", { timeZone: "Australia/Sydney", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
-// The grey "Sick" / "Not in" tag (amber when they signed in anyway). A button: tap or hover for the detail.
+// The grey "Sick" / "Annual leave" / "Unpaid absence" tag (or an old "Not in"; amber when they signed in anyway). A
+// button: tap or hover for the detail.
 export function AbsenceTag({ view, onClick, open }: { view: AbsenceView; onClick?: () => void; open?: boolean }) {
   const a = view.active;
   if (!a) return null;
@@ -110,15 +112,16 @@ export function NoShowList({
   );
 }
 
-function MarkForm({ name, dayWord, onSave, onCancel }: { name: string; dayWord: string; onSave: (reason: AbsenceReason, note: string) => Promise<boolean>; onCancel: () => void }) {
-  const [reason, setReason] = useState<AbsenceReason | "">("");
+function MarkForm({ name, dayWord, onSave, onCancel }: { name: string; dayWord: string; onSave: (reason: MarkReason, note: string) => Promise<boolean>; onCancel: () => void }) {
+  const [reason, setReason] = useState<MarkReason | "">("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   return (
     <div className="mt-2 flex flex-wrap items-end gap-2 rounded-md border border-edge bg-panel2/60 p-2 text-xs" data-testid="not-in-form">
       <div className="w-full text-gray-300">{name} - not in {dayWord}? This is information only: it adds no hours, and a sign-in still counts.</div>
-      <div className="flex gap-1.5" role="radiogroup" aria-label="Why">
-        {(Object.keys(ABSENCE_LABEL) as AbsenceReason[]).map((r) => (
+      <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Why">
+        {/* 30 Nov 2026: Sick, Annual leave, Unpaid absence - "Not in" is no longer offered (old marks still show it) */}
+        {MARK_REASONS.map((r) => (
           <button
             key={r}
             type="button"
@@ -136,7 +139,7 @@ function MarkForm({ name, dayWord, onSave, onCancel }: { name: string; dayWord: 
         {/* NI-001 a: the note is for the office - never medical details */}
         <input className={inp} value={note} maxLength={ABSENCE_LIMITS.noteMax} onChange={(e) => setNote(e.target.value)} placeholder={NOTE_HINT} title={NOTE_HINT} />
       </label>
-      <button className={btn} disabled={!reason || busy} onClick={async () => { setBusy(true); await onSave(reason as AbsenceReason, note); setBusy(false); }}>Save</button>
+      <button className={btn} disabled={!reason || busy} onClick={async () => { setBusy(true); await onSave(reason as MarkReason, note); setBusy(false); }}>Save</button>
       <button className={quiet} onClick={onCancel}>Cancel</button>
     </div>
   );

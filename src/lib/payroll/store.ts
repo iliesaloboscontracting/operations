@@ -358,7 +358,7 @@ export async function payrollFiles(weekStart: string, which: "payrun" | "summary
     // note (it stays on the Payroll screen).
     ...(week.absences.length ? [
       [],
-      ["Sick / Not in - marked by the office, no hours"],
+      ["Absences (Sick / Annual leave / Unpaid absence) - marked by the office, no hours"], // 30 Nov 2026: was "Sick / Not in"
       ["Person", "Date", "Marked", "Marked by", "Check"],
       ...week.absences.map((a) => [a.hireTile ? `${a.name} (labour hire booking)` : a.name, a.date, a.label, a.by, a.signedIn ? `${markedButSignedInText(a.label)} - check` : ""]),
     ] : []),

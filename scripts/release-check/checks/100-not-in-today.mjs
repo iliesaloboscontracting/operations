@@ -1,6 +1,9 @@
 // "Not in today" (Ilies, 23 Nov 2026: "this also needs a button that can let the system know that the someone if off
 // sick today or not in"; "yes build it, alex can too"). On the Sign-ins page each person allocated and not signed in
-// gets "Not in today": Sick or Not in, an optional note, per person per Sydney day (AttendanceAbsence, lib/absence).
+// gets "Not in today": a reason, an optional note, per person per Sydney day (AttendanceAbsence, lib/absence).
+// 30 Nov 2026 (Ilies: "anunual leave, sick and unpaid absence"): the reasons are exactly Sick, Annual leave, Unpaid
+// absence; "Not in" (NOT_IN) is refused for a new mark (400) but a mark already saved as Not in keeps showing as it was
+// (seeded here for O). On the timesheets and the hours-only exports as a label only - no hours.
 // Security fixes NI-001..004 (Ilies approved 23 Nov 2026: "a + b + c", "Approve all three", "Yes, allow tomorrow",
 // "No, summary only").
 //   (1) Who: Managers, Admins and the coordinator mark and undo; VIEWER / TIMESHEETS / ACCOUNTS / DIRECTOR / YARD are
@@ -31,7 +34,7 @@ const fileSafe = (s) => noMoney(s) && !/\b(rate \$|bsb|account number|tfn|tax fi
 const netLines = (c) => { try { return readFileSync(c.p.netLog, "utf8").split("\n").filter(Boolean).length; } catch { return 0; } };
 
 export default {
-  id: "not-in-today", title: "Not in today: Manager / Admin / coordinator mark Sick / Not in on that day's board (14 days back to tomorrow), counts drop, timesheets + exports show the label (never the note), locked week refused, undo kept, no $",
+  id: "not-in-today", title: "Not in today: Manager / Admin / coordinator mark Sick / Annual leave / Unpaid absence (Not in refused, old Not in marks still shown) on that day's board (14 days back to tomorrow), counts drop, timesheets + exports show the label (never the note), locked week refused, undo kept, no $",
   writes: true, timeoutMs: 300_000,
   applies: (c) => c.hasPath("src/lib/absence/rules.ts") || "needs lib/absence/rules.ts",
   async run(t, c) {
@@ -49,11 +52,13 @@ export default {
     const undo = async (who, id, body) => keep(await c.post(`/api/attendance/absence/${encodeURIComponent(id)}/cancel`, who, body));
     const view = async (who = "MANAGER", date = TODAY) => keep(await c.get(`/api/attendance?date=${date}`, who));
 
-    // Seed: A (Sick, with a note), B (Not in, signs in on job K), C (never marked), I (switched off on the register),
-    // H and N labour hire bookings (N's name trips the payroll file check) - all on job J today; T on job JT tomorrow;
-    // U on no job; M a machine; A also on job JL last week.
+    // Seed: A (Sick, with a note), B (Unpaid absence, signs in on job K), C (never marked), I (switched off on the
+    // register), O (an old "Not in" mark saved straight into the copy, as before 30 Nov 2026), H (Annual leave) and N
+    // labour hire bookings (N's name trips the payroll file check) - all on job J today; T on job JT tomorrow; U on no
+    // job; M a machine; A also on job JL last week.
     const mk = (name, extra = {}) => db.resource.create({ data: { name: `RC100 ${name} ${tag}`, type: "PERSONNEL", category: "Labourer", role: "General labour", status: "AVAILABLE", ...extra } });
-    const A = await mk("Sick A"), B = await mk("Notin B"), C = await mk("Absent C"), T = await mk("Tomorrow T"), U = await mk("Unbooked U");
+    const A = await mk("Sick A"), B = await mk("Unpaid B"), C = await mk("Absent C"), T = await mk("Tomorrow T"), U = await mk("Unbooked U");
+    const O = await mk("Oldmark O");
     const I = await mk("Inactive I", { active: false });
     const H = await mk("Hire H", { type: "HIRE", category: "LABOUR", ownership: "HIRED" });
     // N: a labour hire booking whose name trips the payroll file check ("Aba") - on Payroll's list of marks, not the staff
@@ -64,7 +69,9 @@ export default {
     const P2 = await db.project.create({ data: { name: `RC100 Other site ${tag}`, status: "ACTIVE" } }); // one job per project, day and shift
     const job = (p, date) => db.job.create({ data: { projectId: p.id, title: p.name, date: at(date), shift: "DAY", status: "ACTIVE", startTime: "7am", endTime: "3:30pm" } });
     const J = await job(P, TODAY), K = await job(P2, TODAY), JT = await job(P, TOMORROW), JL = await job(P, LW);
-    for (const r of [A, B, C, N, I, H]) await db.assignment.create({ data: { jobId: J.id, resourceId: r.id } });
+    for (const r of [A, B, C, N, I, H, O]) await db.assignment.create({ data: { jobId: J.id, resourceId: r.id } });
+    // O's old Not in mark (NOT_IN can't be made through the API any more - 30 Nov 2026).
+    const oldMark = await db.attendanceAbsence.create({ data: { resourceId: O.id, date: TODAY, reason: "NOT_IN", createdBy: `RC100 ${tag}` } });
     await db.assignment.create({ data: { jobId: K.id, resourceId: B.id } });
     await db.assignment.create({ data: { jobId: JT.id, resourceId: T.id } });
     await db.assignment.create({ data: { jobId: JL.id, resourceId: A.id } });
@@ -89,7 +96,10 @@ export default {
     t.ok((await count()) === 0, "nothing was written by any of those");
 
     // (2) What and when (NI-002), and bad input.
-    t.status(await mark("MANAGER", { resourceId: A.id, reason: "HOLIDAY" }), 400, "a reason that isn't Sick / Not in");
+    t.status(await mark("MANAGER", { resourceId: A.id, reason: "HOLIDAY" }), 400, "a reason that isn't Sick / Annual leave / Unpaid absence");
+    const ni = await mark("MANAGER", { resourceId: A.id, reason: "NOT_IN" });
+    t.ok(ni.status === 400 && /no longer a choice/.test(ni.body?.error ?? ""), "Not in is refused for a new mark (30 Nov 2026), with the plain words", `${ni.status} ${ni.text.slice(0, 120)}`);
+    t.status(await mark("COORDINATOR", { resourceId: C.id, reason: "NOT_IN" }), 400, "...for the coordinator too");
     t.status(await mark("MANAGER", { resourceId: A.id, reason: "SICK", note: "owes $50" }), 400, "a note with an amount");
     t.status(await mark("MANAGER", { resourceId: A.id, reason: "SICK", note: "TFN 123 456 782" }), 400, "a note with a TFN");
     t.status(await mark("MANAGER", { resourceId: M.id, reason: "SICK" }), 400, "marking a machine");
@@ -100,14 +110,15 @@ export default {
     t.status(await mark("MANAGER", { resourceId: T.id, reason: "SICK" }), 400, "T today - T is only on tomorrow's board");
     t.ok((await count()) === 0, "still nothing written");
 
-    // Mark: a Manager (A, Sick, with a note), the coordinator (B, Not in), an Admin (H, the labour hire booking; N),
-    // and T for tomorrow (a Manager).
+    // Mark: a Manager (A, Sick, with a note), the coordinator (B, Unpaid absence), an Admin (H, the labour hire booking,
+    // Annual leave; N), and T for tomorrow (a Manager).
     const mA = await mark("MANAGER", { resourceId: A.id, reason: "SICK", note: NOTE });
     t.status(mA, 201, "a Manager marks A Sick");
-    t.status(await mark("ADMIN", { resourceId: A.id, reason: "NOT_IN" }), 409, "a second mark for A that day (an Admin) is refused");
-    const mB = await mark("COORDINATOR", { resourceId: B.id, reason: "NOT_IN" });
-    t.status(mB, 201, "the coordinator marks B Not in");
-    t.status(await mark("ADMIN", { resourceId: H.id, reason: "NOT_IN" }), 201, "an Admin marks the labour hire booking Not in");
+    t.status(await mark("ADMIN", { resourceId: A.id, reason: "ANNUAL_LEAVE" }), 409, "a second mark for A that day (an Admin) is refused");
+    t.status(await mark("ADMIN", { resourceId: O.id, reason: "SICK" }), 409, "O's old live Not in mark still blocks a second mark until undone");
+    const mB = await mark("COORDINATOR", { resourceId: B.id, reason: "UNPAID" });
+    t.status(mB, 201, "the coordinator marks B Unpaid absence");
+    t.status(await mark("ADMIN", { resourceId: H.id, reason: "ANNUAL_LEAVE" }), 201, "an Admin marks the labour hire booking Annual leave");
     t.status(await mark("ADMIN", { resourceId: N.id, reason: "SICK" }), 201, "an Admin marks booking N Sick");
     t.status(await mark("MANAGER", { resourceId: T.id, reason: "SICK", date: TOMORROW }), 201, "a Manager marks T Sick for tomorrow (on tomorrow's board)");
     t.ok((await db.attendanceAbsence.count({ where: { resourceId: A.id, date: TODAY, cancelledAt: null } })) === 1, "A has exactly one live mark today");
@@ -121,12 +132,13 @@ export default {
     const v1 = await view();
     t.ok(v1.body?.summary?.noSignIn === noSignIn0 - 1, "the 'no sign-in' count drops by one (A); C still counts", `${noSignIn0} -> ${v1.body?.summary?.noSignIn}`);
     t.ok(ns(v1, A.id)?.absence?.active?.label === "Sick" && ns(v1, A.id)?.absence?.active?.note === NOTE, "A shows as Sick with the note (on the office's own screen)");
-    t.ok(ns(v1, B.id)?.absence?.active?.label === "Not in" && ns(v1, B.id)?.absence?.signedIn === true, "B shows as Not in - and that they signed in");
-    t.ok(ns(v1, H.id)?.absence?.active?.label === "Not in", "the labour hire booking shows as Not in");
+    t.ok(ns(v1, B.id)?.absence?.active?.label === "Unpaid absence" && ns(v1, B.id)?.absence?.signedIn === true, "B shows as Unpaid absence - and that they signed in");
+    t.ok(ns(v1, H.id)?.absence?.active?.label === "Annual leave", "the labour hire booking shows as Annual leave");
+    t.ok(ns(v1, O.id)?.absence?.active?.label === "Not in" && ns(v1, O.id)?.absence?.active?.id === oldMark.id, "O's old Not in mark still shows as Not in");
     const unexplained = (card(v1, J.id)?.noShows ?? []).filter((n) => !n.absence?.active).map((n) => n.id).sort();
     t.ok(JSON.stringify(unexplained) === JSON.stringify([C.id, I.id].sort()), "only C (and I, switched off) are still unexplained on the card", JSON.stringify(unexplained));
     const rB = card(v1, K.id)?.rows?.find((r) => r.id === signIn.id);
-    t.ok(rB?.flags?.includes("MARKED_NOT_IN") && /Marked Not in but signed in/.test(rB?.notes?.MARKED_NOT_IN ?? ""), "B's sign-in line is flagged 'Marked Not in but signed in'", JSON.stringify(rB?.flags));
+    t.ok(rB?.flags?.includes("MARKED_NOT_IN") && /Marked Unpaid absence but signed in/.test(rB?.notes?.MARKED_NOT_IN ?? ""), "B's sign-in line is flagged 'Marked Unpaid absence but signed in'", JSON.stringify(rB?.notes ?? rB?.flags));
     t.ok(rB?.hours === hoursB0, "and its hours stand", `${hoursB0} -> ${rB?.hours}`);
     const vc = await view("COORDINATOR");
     t.ok(vc.status === 200 && card(vc, J.id)?.noShows?.find((n) => n.id === A.id)?.absence?.active?.label === "Sick", "the coordinator sees the marks too");
@@ -135,7 +147,9 @@ export default {
     const ts = await keep(await c.get(`/api/timesheets?week=${TODAY}`, "MANAGER"));
     const pA = ts.body?.people?.find((p) => p.resourceId === A.id), pB = ts.body?.people?.find((p) => p.resourceId === B.id);
     t.ok(pA?.absences?.[TODAY]?.label === "Sick" && pA.total === 0, "the timesheet shows A Sick today with no hours", JSON.stringify(pA ?? null).slice(0, 200));
-    t.ok(pB?.absences?.[TODAY]?.label === "Not in" && pB.total === hoursB0, "B: Not in shown, and the week total is the sign-in's hours", `${pB?.total}`);
+    t.ok(pB?.absences?.[TODAY]?.label === "Unpaid absence" && pB.total === hoursB0, "B: Unpaid absence shown, and the week total is the sign-in's hours", `${pB?.total}`);
+    const pO = ts.body?.people?.find((p) => p.resourceId === O.id);
+    t.ok(pO?.absences?.[TODAY]?.label === "Not in" && pO.total === 0, "O: the old Not in mark shows on the timesheet, no hours");
     t.ok(!ts.body?.people?.some((p) => p.resourceId === H.id), "a labour hire booking isn't on the staff timesheet");
     const tsT = await keep(await c.get(`/api/timesheets?week=${TODAY}`, "TIMESHEETS"));
     const tA = tsT.body?.people?.find((p) => p.resourceId === A.id);
@@ -166,7 +180,7 @@ export default {
       const col = (r, name) => r[head.indexOf(name)];
       if (EMPTY_COLS.some((n) => head.indexOf(n) < 0) || head.indexOf("Notes") < 0) return undefined;
       const row = lines.slice(hi + 1).map(csvCells).find((r) => col(r, "Employee") === who.name && col(r, "Date") === TODAY
-        && /^(Sick|Not in)$/.test(col(r, "Site / place")) && col(r, "Status") === col(r, "Site / place") && EMPTY_COLS.every((n) => col(r, n) === ""));
+        && /^(Sick|Annual leave|Unpaid absence|Not in)$/.test(col(r, "Site / place")) && col(r, "Status") === col(r, "Site / place") && EMPTY_COLS.every((n) => col(r, n) === ""));
       return row ? col(row, "Notes") : undefined;
     };
     for (const [pth, who, what] of [[`/api/timesheets/export?week=${TODAY}`, "MANAGER", "the staff timesheet CSV"], [`/api/accounts/timesheets/export?week=${TODAY}`, "ACCOUNTS", "the accounts timesheet CSV"]]) {
@@ -175,17 +189,19 @@ export default {
       t.status(e, 200, `${what} downloads`);
       t.ok(!!sickRow(e.text, A) && /Sick - no hours; Marked by /.test(sickRow(e.text, A) ?? ""), `${what} has A's Sick line with empty hours and who marked it`, e.text.split(/\r?\n/).find((l) => l.includes(A.name))?.slice(0, 160));
       t.ok(!e.text.includes(NOTE), `${what} has no note text (NI-001 b)`);
-      t.ok(/Marked Not in but signed in - check/.test(sickRow(e.text, B) ?? ""), `${what} flags B's mark for a check`);
+      t.ok(/^Unpaid absence - no hours; Marked by .*; Marked Unpaid absence but signed in - check$/.test(sickRow(e.text, B) ?? ""), `${what} has B's Unpaid absence line and flags it for a check`, sickRow(e.text, B));
+      t.ok(/^Not in - no hours; Marked by /.test(sickRow(e.text, O) ?? ""), `${what} still has O's old Not in line with empty hours`);
       const ourLines = e.text.split(/\r?\n/).filter((l) => l.includes(tag)).join("\n");
       t.ok(fileSafe(ourLines) && (who === "ACCOUNTS" ? fileSafe(e.text) : true), `${what}: our lines pass the payroll file check`);
     }
     const pay = await keep(await c.get(`/api/accounts/payroll?week=${TODAY}`, "ACCOUNTS"));
+    t.ok(pay.body?.absences?.some((a) => a.resourceId === H.id && a.label === "Annual leave"), "accounts' Payroll lists H's Annual leave (a label, no hours)");
     t.ok(pay.body?.absences?.some((a) => a.resourceId === A.id && a.label === "Sick") && pay.body?.people?.find((p) => p.personKey === B.id)?.absences?.[TODAY]?.signedIn === true, "accounts' Payroll lists the marks (B's on B's day, signed in)");
     t.ok(pay.body?.absences?.find((a) => a.resourceId === N.id)?.name?.startsWith("Name to check") && pay.body?.namesToCheck?.some((x) => x.attendanceId === pay.body.absences.find((a) => a.resourceId === N.id).id), "NI-003: N's name is shown as 'Name to check' and listed for the office");
     const sum = await keep(await c.get(`/api/accounts/payroll/export?week=${TODAY}&file=summary`, "ACCOUNTS"));
     if (sum.status !== 200) t.block(`the payroll summary CSV answered ${sum.status} on this copy (${sum.text.slice(0, 120)})`);
     else {
-      t.ok(sum.text.includes("Sick / Not in - marked by the office, no hours") && sum.text.includes("Person,Date,Marked,Marked by,Check") && sum.text.includes(A.name), "the payroll summary CSV lists the marks, with no Note column");
+      t.ok(sum.text.includes("Absences (Sick / Annual leave / Unpaid absence) - marked by the office, no hours") && sum.text.includes(",Annual leave,") &&sum.text.includes("Person,Date,Marked,Marked by,Check") && sum.text.includes(A.name), "the payroll summary CSV lists the marks, with no Note column");
       t.ok(!sum.text.includes(NOTE) && !sum.text.includes(N.name) && /Name to check/.test(sum.text) && fileSafe(sum.text), "no note, N swapped for 'Name to check', and it passes the file check (NI-001 b, NI-003)");
     }
 
@@ -195,14 +211,14 @@ export default {
     const lockRow = already ? null : await db.timesheetWeek.create({ data: { weekStart: lwStart, approvedBy: `RC100 ${tag}`, snapshot: JSON.stringify({ weekStart: lwStart, lines: [] }), totalHours: 0, people: 0 } });
     const lwMark = await db.attendanceAbsence.create({ data: { resourceId: A.id, date: LW, reason: "SICK", createdBy: `RC100 ${tag}` } });
     try {
-      t.status(await mark("MANAGER", { resourceId: A.id, reason: "NOT_IN", date: LW }), 409, "a mark in an approved week (last week)");
+      t.status(await mark("MANAGER", { resourceId: A.id, reason: "ANNUAL_LEAVE", date: LW }), 409, "a mark in an approved week (last week)");
       t.status(await undo("ADMIN", lwMark.id, { reason: "RC100 locked undo" }), 409, "an undo in an approved week (even an Admin)");
       t.ok((await db.attendanceAbsence.findUnique({ where: { id: lwMark.id } }))?.cancelledAt == null, "that mark is unchanged");
     } finally {
       if (lockRow) await db.timesheetWeek.update({ where: { id: lockRow.id }, data: { reopenedAt: new Date(), reopenedBy: `RC100 ${tag}`, reopenReason: "RC100 put back" } });
     }
     // The snapshot: a mark seeded on 7 Jul 2020, then that week approved through the API.
-    await db.attendanceAbsence.create({ data: { resourceId: A.id, date: OLD, reason: "SICK", note: NOTE, createdBy: `RC100 ${tag}` } });
+    await db.attendanceAbsence.create({ data: { resourceId: A.id, date: OLD, reason: "ANNUAL_LEAVE", note: NOTE, createdBy: `RC100 ${tag}` } });
     let locked = false;
     try {
       const ap = await keep(await c.post("/api/timesheets", "MANAGER", { week: OLD, action: "approve" }));
@@ -210,9 +226,9 @@ export default {
       if (!locked) t.block(`the week of ${OLD_WEEK} couldn't be approved on this copy (${ap.status} ${ap.text.slice(0, 120)})`);
       else {
         const wk = await db.timesheetWeek.findFirst({ where: { weekStart: OLD_WEEK, reopenedAt: null }, orderBy: { approvedAt: "desc" } });
-        t.ok((JSON.parse(wk?.snapshot ?? "{}").absences ?? []).some((a) => a.resourceId === A.id && a.label === "Sick"), "the approved week's snapshot holds A's Sick mark");
+        t.ok((JSON.parse(wk?.snapshot ?? "{}").absences ?? []).some((a) => a.resourceId === A.id && a.label === "Annual leave"), "the approved week's snapshot holds A's Annual leave mark");
         const lv = await keep(await c.get(`/api/timesheets?week=${OLD}`, "MANAGER"));
-        t.ok(lv.body?.people?.find((p) => p.resourceId === A.id)?.absences?.[OLD]?.label === "Sick", "the locked week shows the marks it was approved with");
+        t.ok(lv.body?.people?.find((p) => p.resourceId === A.id)?.absences?.[OLD]?.label === "Annual leave" && lv.body?.people?.find((p) => p.resourceId === A.id)?.total === 0, "the locked week shows the marks it was approved with - no hours");
         const lcsv = await keep(await c.get(`/api/timesheets/export?week=${OLD}`, "MANAGER"));
         t.ok(lcsv.status === 200 && !!sickRow(lcsv.text.replaceAll(OLD, TODAY), A) && !lcsv.text.includes(NOTE), "the approved week's CSV has the label and no note");
       }
@@ -231,7 +247,7 @@ export default {
     const v2 = await view();
     t.ok(v2.body?.summary?.noSignIn === noSignIn0, "A counts as 'no sign-in' again", `${v2.body?.summary?.noSignIn}`);
     t.ok(!ns(v2, A.id)?.absence?.active && ns(v2, A.id)?.absence?.cancelled?.[0]?.cancelReason === "RC100 marked the wrong person", "the card shows A's undone mark as history");
-    t.status(await mark("COORDINATOR", { resourceId: A.id, reason: "NOT_IN" }), 201, "A can be marked again after the undo (the coordinator)");
+    t.status(await mark("COORDINATOR", { resourceId: A.id, reason: "ANNUAL_LEAVE" }), 201, "A can be marked again after the undo (the coordinator)");
     t.status(await undo("COORDINATOR", mB.body?.id, { reason: "RC100 coordinator undo" }), 200, "the coordinator undoes B's mark");
     t.ok((await count()) === 8, "every mark is still there (5 via the API today and tomorrow, 1 more after the undo, 2 seeded) - nothing deleted", String(await count()));
     t.ok((await db.attendanceAbsence.count({ where: { resourceId: A.id, date: TODAY } })) === 2 && (await db.attendanceAbsence.count({ where: { resourceId: A.id, date: TODAY, cancelledAt: null } })) === 1, "A today: two marks kept, one live");

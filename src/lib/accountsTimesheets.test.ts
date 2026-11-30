@@ -92,7 +92,7 @@ test("an export that still looks like bank / tax details is refused, not sent", 
 
 test("the explainer says the rules the code uses, and no money", () => {
   const text = JSON.stringify(TIMESHEETS_EXPLAINER);
-  assert.equal(TIMESHEETS_NOTICE, "ACCOUNTS_TIMESHEETS_V7", "bumped with travel pay (24 Nov 2026)");
+  assert.equal(TIMESHEETS_NOTICE, "ACCOUNTS_TIMESHEETS_V8", "bumped with the absence choices (30 Nov 2026)");
   // Travel pay (Ilies, 23-24 Nov 2026): the rule, in the phone's own button words.
   assert.ok(text.includes(MODE_BUTTON.PASSENGER) && text.includes(MODE_BUTTON.DRIVER_OWN_VEHICLE), "the phone's two buttons, word for word");
   assert.match(text, /paid 1 hour less than the leg takes, once each way/);
@@ -139,6 +139,7 @@ test("every note on the timesheet grid is explained, word for word", () => {
     "Tip run", "on the go", "over 6h - not counted",
     "Draft", "Locked", "Need sorting", "differ from what was approved",
     "Sick", "Not in", "no hours", "but signed in", // AbsenceChip (23 Nov 2026)
+    "Annual leave", "Unpaid absence", // + the 30 Nov 2026 choices (lib/absence/rules.ts ABSENCE_LABEL)
     "paid 1h (passenger)", "mode not recorded"]) { // TravelChip's paid line (travel pay, 24 Nov 2026)
     assert.ok(text.includes(note), note);
   }
