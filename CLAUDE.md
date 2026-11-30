@@ -39,8 +39,20 @@ business, without becoming unnecessarily complicated.
   Estimating's folder and failed every night from 25 Oct; each step now
   runs on its own, empty files are never kept, the 14-day prune always
   runs, exit 1 if any step failed) (1:30am: SQLite
-  `.backup` + integrity check + photos tar, 14 days in
-  `/srv/operations/backups`) plus Lightsail's daily snapshot; an off-AWS
+  `.backup` + integrity check + photos tar, 14 days in **`/srv/backups`**
+  (root, 700 - moved from `/srv/operations/backups`, which the app user owns,
+  at the v2 install: Ilies 30 Nov 2026 "approve BK-001 to BK-015, move backups
+  to /srv/backups"; the old folder is copied, never moved, and stays until
+  Ilies OKs removing it); v2 - link-dest snapshots in `/srv/backups/files/`,
+  90 days, sandboxed unit, laptop add-only `files-mirror`, runbook
+  `docs/backups/BACKUPS-V2.md` - built 30 Nov 2026 (BU-001d), running
+  alongside from its install; switch pending Ilies's go. Failure alert
+  (Ilies 30 Nov: "yes, add the backup failure alert"): both scripts write
+  `/srv/backup-status/<old|v2>.json` (root 755 / 644, step names only); from
+  7am Sydney the app (`src/lib/backupWatch.ts`) pushes the owner only, once a
+  day per backup, if one is missing / not ok / over 26 h old;
+  `BACKUP_ALERTS=off`) plus
+  Lightsail's daily snapshot; an off-AWS
   copy is pulled nightly at 2am by the laptop's "Operations DB Backup" task
   (`scripts/backup-cloud.ps1`, into OneDrive `Operations-Backups\cloud-*`,
   30 days, since 2026-10-21; since 2026-10-24 it also retries every 2 hours,
@@ -51,7 +63,9 @@ business, without becoming unnecessarily complicated.
   copy the committed code to the server (`git archive HEAD | ssh … tar -x`),
   then as `operations`: `npm ci` (if deps changed) → `prisma db push` (after
   testing on a copy) → `npm run build` → `sudo systemctl restart
-  operations`; back up the DB first. Schema/data rules below still apply —
+  operations`; back up the DB first (pre-deploy copies go in `/srv/backups`
+  with sudo: `pre-deploy-*.db`, `estimating-predeploy-*.tar.gz` - runbook
+  "Where things live"). Schema/data rules below still apply —
   test on a copy (locally or on the server) before the live DB.
   **Low-interruption deploy (27 Oct 2026, Ilies: limit interruption during a
   build):** build in `/srv/operations/stage` while live keeps running - rsync
