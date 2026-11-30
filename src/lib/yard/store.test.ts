@@ -45,7 +45,8 @@ test("CANT_DO and COLLECTED on a request that moved on: 409, each conditional on
   assert.deepEqual(a.calls[0].where, { id: "r1", status: "YARD" });
   const b = movedOn();
   assert.equal((await applyYardAction(stale("READY"), "COLLECTED", { by: "Tom" }, b.db) as { status: number }).status, 409);
-  assert.deepEqual(b.calls[0].where, { id: "r1", status: "READY" });
+  // Yard collections (30 Nov 2026): self-collect is also conditional on nobody being allocated.
+  assert.deepEqual(b.calls[0].where, { id: "r1", status: "READY", collectorId: null });
 });
 
 test("a status the rules already refuse never reaches the database", async () => {

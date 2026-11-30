@@ -321,7 +321,7 @@ export function RequestForm({ api, who, onDone }: { api: string; who: string; on
 
 // The status chip, naming who's handling it once it's been handed over.
 const statusText = (r: SiteRequestView) =>
-  r.status === "TODO" && r.handler ? `Approved - with ${r.handler}` : r.status === "ACTIONING" && r.handler ? `${r.handler} is on it` : STATUS_FOR_SITE[r.status] ?? r.status;
+  r.yard?.delivered ? "Delivered" : r.status === "TODO" && r.handler ? `Approved - with ${r.handler}` : r.status === "ACTIONING" && r.handler ? `${r.handler} is on it` : STATUS_FOR_SITE[r.status] ?? r.status;
 
 const STATUS_TONE: Record<string, string> = {
   SENT: "bg-gray-700/60 text-gray-300",
@@ -336,6 +336,7 @@ const STATUS_TONE: Record<string, string> = {
   CANCELLED: "bg-gray-700/40 text-gray-500",
   YARD: "bg-sky-500/15 text-sky-300",
   READY: "bg-emerald-500/25 text-emerald-200",
+  ON_THE_WAY: "bg-brand-600/25 text-brand-200", // yard collections (30 Nov 2026)
 };
 
 export function MyRequests({ api }: { api: string }) {
@@ -378,8 +379,10 @@ function MyRequest({ api, r, onChange }: { api: string; r: SiteRequestView; onCh
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showPhoto, setShowPhoto] = useState(false);
-  const [showReady, setShowReady] = useState(false);
+  const [showReady, setShowReady] = useState<"ready" | "delivered" | null>(null);
   const closed = ["DONE", "DECLINED", "CANCELLED"].includes(r.status);
+  // Yard collections (30 Nov 2026): the owner allocated someone to bring it - they collect it, not you.
+  const col = r.yard?.collection ?? null;
 
   async function act(body: Record<string, unknown>) {
     setBusy(true);
@@ -431,23 +434,24 @@ function MyRequest({ api, r, onChange }: { api: string; r: SiteRequestView; onCh
             {r.status === "READY" ? "Ready for collection at the yard" : "Was ready at the yard"} · {whenText(r.yard.readyAt)}{r.yard.readyBy ? ` · ${r.yard.readyBy}` : ""}
           </div>
           {r.yard.readyNote && <div className="mt-1 text-sm text-amber-300">Missing / to buy elsewhere: {r.yard.readyNote}</div>}
-          {r.yard.hasReadyPhoto && (
-            <>
-              <button onClick={() => setShowReady((s) => !s)} className="mt-1 text-sm text-gray-300 underline">{showReady ? "Hide the yard's photo" : "The yard's photo"}</button>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              {showReady && <img src={`${api}/requests/${r.id}/photo?which=ready`} alt="" className="mt-2 max-h-64 w-full rounded-lg object-cover" />}
-            </>
-          )}
-          {r.status === "READY" && (
+          {col && r.status === "READY" && <div className="mt-1 text-sm text-sky-300">{col.collector} will bring it to site.</div>}
+          {r.yard.collectedAt && <div className="mt-1 text-sm text-emerald-300">✓ Collected {whenText(r.yard.collectedAt)}{r.yard.collectedBy ? ` · ${r.yard.collectedBy}` : ""}{r.status === "ON_THE_WAY" ? " - on the way to you" : ""}</div>}
+          {r.yard.delivered && col?.deliveredAt && <div className="mt-1 text-sm text-emerald-300">✓ Delivered {whenText(col.deliveredAt)}{col.deliveredNote ? ` - “${col.deliveredNote}”` : ""}</div>}
+          <div className="flex flex-wrap gap-3">
+            {r.yard.hasReadyPhoto && <button onClick={() => setShowReady((s) => (s === "ready" ? null : "ready"))} className="mt-1 text-sm text-gray-300 underline">{showReady === "ready" ? "Hide the yard's photo" : "The yard's photo"}</button>}
+            {col?.hasDeliveredPhoto && <button onClick={() => setShowReady((s) => (s === "delivered" ? null : "delivered"))} className="mt-1 text-sm text-gray-300 underline">{showReady === "delivered" ? "Hide photo" : "Delivered photo"}</button>}
+          </div>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {showReady && <img src={`${api}/requests/${r.id}/photo?which=${showReady}`} alt="" className="mt-2 max-h-64 w-full rounded-lg object-cover" />}
+          {r.status === "READY" && !col && (
             <button className={`${primary} mt-3`} disabled={busy} onClick={() => act({ action: "COLLECTED" })}>Collected</button>
           )}
-          {r.yard.collectedAt && <div className="mt-1 text-sm text-emerald-300">✓ Collected {whenText(r.yard.collectedAt)}{r.yard.collectedBy ? ` · ${r.yard.collectedBy}` : ""}</div>}
         </div>
       )}
       {r.status === "DONE" && r.outcome && !r.yard?.collectedAt && <div className="mt-2 text-sm text-emerald-300">✓ {r.outcome}</div>}
       {r.status === "DECLINED" && r.declineReason && <div className="mt-2 text-sm text-red-300">Declined: {r.declineReason}</div>}
       {error && <p className="mt-2 text-sm text-red-400">{error}</p>}
-      {!closed && (
+      {!closed && r.status !== "ON_THE_WAY" && (
         <button
           className="mt-3 text-sm text-gray-500 underline"
           disabled={busy}

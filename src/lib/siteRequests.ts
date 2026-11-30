@@ -8,7 +8,8 @@ import { OFFICE_KINDS, PRIORITIES, SYSTEM_TYPES, typeOf, type Priority } from ".
 import { todaySydney } from "./today";
 import { assertNoMoney } from "./moneyGuard";
 import type { ReminderSuggestion } from "./requestReminders";
-import { COLLECTED, isWithYard, sendsToYard } from "./yard/rules";
+import { DELIVERED, ON_THE_WAY, isWithYard, leftTheYard, sendsToYard } from "./yard/rules";
+import { KIND_WORD, isCollectorKind } from "./yard/collect";
 
 const parseSuggestion = (json: string | null): ReminderSuggestion | null => {
   if (!json) return null;
@@ -198,12 +199,30 @@ export const siteView = (r: Req) => ({
   yard: yardProgress(r),
 });
 
+// Yard collections (30 Nov 2026): who the owner allocated, and where it's up to - as a link may see it (names and
+// times; the Delivered note through the link money rule). null = nobody allocated.
+function collectionProgress(r: Req) {
+  if (!r.collectorId) return null;
+  return {
+    collector: linkText(r.collectorName) ?? "",
+    collectorKind: isCollectorKind(r.collectorKind) ? KIND_WORD[r.collectorKind] : null,
+    allocatedAt: iso(r.allocatedAt),
+    onTheWay: r.status === ON_THE_WAY,
+    collectedAt: iso(r.collectedAt),
+    hasCollectedPhoto: !!r.collectedPhotoFile,
+    deliveredAt: iso(r.deliveredAt),
+    deliveredNote: linkText(r.deliveredNote),
+    hasDeliveredPhoto: !!r.deliveredPhotoFile,
+  };
+}
+export type CollectionProgress = NonNullable<ReturnType<typeof collectionProgress>>;
+
 // What the yard has done on a request, as a link may see it (no dollar figure).
 function yardProgress(r: Req) {
-  const shown = isWithYard(r.status) || (r.status === "DONE" && r.outcome === COLLECTED && !!r.readyAt);
+  const shown = isWithYard(r.status) || (leftTheYard(r) && !!r.readyAt);
   if (!r.yardAt || !shown) return null;
   const ready = r.status !== "YARD" && !!r.readyAt;
-  const collected = r.status === "DONE" ? last(r, "COLLECTED") : null;
+  const collected = r.status === "DONE" || r.status === ON_THE_WAY ? last(r, "COLLECTED") : null;
   // YD-004 (Ilies approved 4 Nov 2026): names typed on a phone go through the money rule too
   // (sharedWho already refuses one with a dollar figure - this covers anything stored before).
   return {
@@ -214,6 +233,9 @@ function yardProgress(r: Req) {
     onItBy: r.status === "YARD" ? linkText(last(r, "YARD_ON_IT")?.by ?? null) : null,
     collectedAt: collected ? collected.at.toISOString() : null,
     collectedBy: linkText(collected?.by ?? null),
+    // Yard collections (30 Nov 2026): allocated to someone, on the way, delivered.
+    collection: collectionProgress(r),
+    delivered: r.status === "DONE" && r.outcome === DELIVERED,
   };
 }
 
@@ -241,10 +263,43 @@ export const yardView = (r: Req) => {
     createdAt: b.createdAt,
     yardAt: iso(r.yardAt),
     yardBy: linkText(r.yardBy),
-    ...(yardProgress(r) ?? { readyAt: null, readyBy: null, readyNote: null, hasReadyPhoto: false, onItBy: null, collectedAt: null, collectedBy: null }),
+    ...(yardProgress(r) ?? { readyAt: null, readyBy: null, readyNote: null, hasReadyPhoto: false, onItBy: null, collectedAt: null, collectedBy: null, collection: null, delivered: false }),
+    deliveredAt: iso(r.deliveredAt),
   };
 };
 export type YardJobView = ReturnType<typeof yardView>;
+
+// "Collections for you" (30 Nov 2026) - on the allocated person's own SUPERVISOR / DRIVER link, which rides the public
+// photos tunnel: what to take, where, the yard's photo and note, and where it's up to. Every word through the link money
+// rule; no price, no office note, nothing about anyone else's jobs.
+export const collectionView = (r: Req) => {
+  const b = base(r);
+  return {
+    id: r.id,
+    number: r.number,
+    kind: r.kind,
+    label: b.label,
+    priority: b.priority,
+    neededBy: b.neededBy,
+    site: linkText(r.siteLabel) ?? "",
+    summary: linkText(r.summary) ?? "",
+    details: Object.fromEntries(Object.entries(b.details).map(([k, v]) => [k, linkText(String(v)) ?? ""])),
+    note: linkText(r.note),
+    requestedBy: linkText(r.requestedBy) ?? "",
+    status: r.status,
+    delivered: r.status === "DONE" && r.outcome === DELIVERED,
+    readyAt: iso(r.readyAt),
+    readyBy: linkText(r.readyBy),
+    readyNote: linkText(r.readyNote),
+    hasReadyPhoto: !!r.readyPhotoFile,
+    collectedAt: iso(r.collectedAt),
+    hasCollectedPhoto: !!r.collectedPhotoFile,
+    deliveredAt: iso(r.deliveredAt),
+    deliveredNote: linkText(r.deliveredNote),
+    hasDeliveredPhoto: !!r.deliveredPhotoFile,
+  };
+};
+export type CollectionView = ReturnType<typeof collectionView>;
 
 // Whoever it's assigned to (Alex): the task, with Ilies's note.
 export const todoView = (r: Req) => ({
@@ -285,6 +340,19 @@ export const officeView = (r: Req) => ({
   readyBy: r.readyBy,
   readyNote: r.readyNote,
   hasReadyPhoto: !!r.readyPhotoFile,
+  // Yard collections (30 Nov 2026): the whole trail, for the office.
+  collectorKind: r.collectorKind,
+  collectorId: r.collectorId,
+  collectorName: r.collectorName,
+  allocatedAt: iso(r.allocatedAt),
+  allocatedBy: r.allocatedBy,
+  collectedAt: iso(r.collectedAt),
+  collectedBy: r.collectedBy,
+  hasCollectedPhoto: !!r.collectedPhotoFile,
+  deliveredAt: iso(r.deliveredAt),
+  deliveredBy: r.deliveredBy,
+  deliveredNote: r.deliveredNote,
+  hasDeliveredPhoto: !!r.deliveredPhotoFile,
   // An off-hire's item, for the board's Off-hired button (5 Nov 2026).
   ...(r.kind === "OFF_HIRE" ? { hireResourceId: r.hireResourceId } : {}),
   // Actions and queries only (Phase 2) - site requests carry exactly the fields they always had.

@@ -17,6 +17,8 @@ const req = (r: Partial<SiteRequest> & { events?: SiteRequestEvent[] } = {}): Si
   outcome: null, doneAt: null, hireResourceId: null, remindAt: null, remindNote: null, remindedAt: null, aiSuggestion: null, aiSuggestedAt: null,
   origin: "SITE", findingId: null, audience: "OPERATIONAL", assigneeUserId: null, answerFile: null,
   yardAt: new Date("2026-11-04T01:00:00Z"), yardBy: "Tom", readyAt: null, readyBy: null, readyNote: null, readyPhotoFile: null, readySiteLinkId: null,
+  collectorKind: null, collectorId: null, collectorName: null, allocatedAt: null, allocatedBy: null, collectedAt: null, collectedBy: null, collectedPhotoFile: null,
+  deliveredAt: null, deliveredBy: null, deliveredPhotoFile: null, deliveredNote: null, // yard collections (30 Nov 2026)
   createdAt: new Date("2026-11-04T01:00:00Z"), updatedAt: new Date("2026-11-04T01:00:00Z"), events: [], ...r,
 });
 const ev = (action: string, by: string, at = "2026-11-04T03:00:00Z"): SiteRequestEvent => ({ id: action, requestId: "r1", action, by, note: null, at: new Date(at) });

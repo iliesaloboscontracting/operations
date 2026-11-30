@@ -208,6 +208,7 @@ export const STATUS_FOR_SITE: Record<string, string> = {
   // Yard jobs (Ilies, 4 Nov 2026).
   YARD: "With the yard",
   READY: "Ready for collection",
+  ON_THE_WAY: "On the way to site", // yard collections (30 Nov 2026)
 };
 // And to the office.
 export const STATUS_FOR_OFFICE: Record<string, string> = {
@@ -224,11 +225,13 @@ export const STATUS_FOR_OFFICE: Record<string, string> = {
   ANSWERED: "Answered - to close",
   YARD: "With the yard",
   READY: "Ready at the yard",
+  ON_THE_WAY: "On the way to site", // yard collections (30 Nov 2026)
 };
 // ACTIONING (22 Oct 2026): the person it was handed to has started on it.
 // ANSWERED (24 Oct 2026): a query's answer is in - waiting on Ilies to close it.
 // YARD / READY (4 Nov 2026, lib/yard/rules.ts): with the yard, then ready for the supervisor to collect.
-export const OPEN_STATUSES = ["SENT", "SEEN", "NEEDS_INFO", "TODO", "ACTIONING", "MINE", "CANT_DO", "ANSWERED", "YARD", "READY"];
+// ON_THE_WAY (30 Nov 2026, lib/yard/collect.ts): the person the owner allocated picked it up - still open until Delivered.
+export const OPEN_STATUSES = ["SENT", "SEEN", "NEEDS_INFO", "TODO", "ACTIONING", "MINE", "CANT_DO", "ANSWERED", "YARD", "READY", "ON_THE_WAY"];
 // On the assignee's to-do list (Alex): handed over, started, or waiting on his question.
 export const ON_TODO = ["TODO", "ACTIONING", "NEEDS_INFO"];
 // Waiting on Ilies to act (the menu badge). A yard job isn't - the yard is on it; one the yard

@@ -20,6 +20,15 @@ export const sendsToYard = (kind: string, sendTo: unknown) => mayChooseYard(kind
 export const YARD_STATUSES = ["YARD", "READY"];
 export const COLLECTED = "Collected";
 export const isWithYard = (status: string) => YARD_STATUSES.includes(status);
+// Yard collections (Ilies, 30 Nov 2026: "approve the collection plan"; lib/yard/collect.ts): the owner allocates a
+// READY job to someone holding a live SUPERVISOR / DRIVER link; their "Collected" moves it ON_THE_WAY (off the yard's
+// shelf, not yet on site), their "Delivered" closes it - DONE with outcome "Delivered". Not with the yard any more
+// (isWithYard is false), but still open (requestTypes OPEN_STATUSES).
+export const ON_THE_WAY = "ON_THE_WAY";
+export const DELIVERED = "Delivered";
+// Picked up from the yard: on the way, or closed as collected / delivered.
+export const leftTheYard = (r: { status: string; outcome: string | null }) =>
+  r.status === ON_THE_WAY || (r.status === "DONE" && (r.outcome === COLLECTED || r.outcome === DELIVERED));
 
 // An Admin may send a site request to the yard while it's open with the office: new, seen,
 // waiting on the supervisor, with Alex, being done by Ilies, or sent back. Never an office
@@ -37,7 +46,11 @@ export function pullBackError(r: { status: string }): string | null {
 // While the yard has it, the Admin's other decisions wait until it's pulled back
 // (declining, reminders and "Collected" still work).
 export const BLOCKED_WHILE_WITH_YARD = ["APPROVE", "MINE", "ASK", "DONE"];
+// On the way (30 Nov 2026): it's in someone's ute - only reminders (and opening it) still work; the person
+// carrying it closes it with Delivered.
+export const ALLOWED_ON_THE_WAY = ["SEEN", "REMIND", "CLEAR_REMINDER", "ACCEPT_SUGGESTION", "DISMISS_SUGGESTION", "SUGGEST"];
 export function adminBlockedByYard(action: string, status: string): string | null {
+  if (status === ON_THE_WAY && !ALLOWED_ON_THE_WAY.includes(action)) return "It's on the way to site - the person carrying it marks it delivered.";
   return isWithYard(status) && BLOCKED_WHILE_WITH_YARD.includes(action) ? "It's with the yard - pull it back first." : null;
 }
 
@@ -76,13 +89,13 @@ export function mayActOnYard(a: YardActor): boolean {
 
 // ---------- the list ----------
 
-// The default view: open yard jobs, ready ones not yet collected, and those collected in
-// the last 7 days.
+// The default view: open yard jobs, ready ones not yet collected, those on the way to site (30 Nov 2026), and those
+// collected or delivered in the last 7 days.
 export const COLLECTED_DAYS = 7;
 export function onYardList(r: { status: string; outcome: string | null; doneAt: string | Date | null; yardAt: string | Date | null }, now = new Date()) {
   if (!r.yardAt) return false;
-  if (isWithYard(r.status)) return true;
-  return r.status === "DONE" && r.outcome === COLLECTED && !!r.doneAt && new Date(r.doneAt).getTime() >= now.getTime() - COLLECTED_DAYS * 86_400_000;
+  if (isWithYard(r.status) || r.status === ON_THE_WAY) return true;
+  return leftTheYard(r) && !!r.doneAt && new Date(r.doneAt).getTime() >= now.getTime() - COLLECTED_DAYS * 86_400_000;
 }
 
 // The Sydney calendar day of a time, "YYYY-MM-DD".
@@ -103,8 +116,8 @@ export function dayLabel(day: string, today: string) {
 type Listable = { status: string; neededBy: string; site: string; priority: string };
 const RANK: Record<string, number> = { URGENT: 0, HIGH: 1, LOW: 2 };
 // Open jobs grouped by needed-by day (Sydney), then site; most urgent and soonest first.
-// Collected ones go in their own list, newest first.
-export function groupYardJobs<T extends Listable & { collectedAt?: string | null }>(rows: T[], now = new Date()) {
+// On the way (30 Nov 2026) in their own list, then collected / delivered ones, newest first.
+export function groupYardJobs<T extends Listable & { collectedAt?: string | null; deliveredAt?: string | null }>(rows: T[], now = new Date()) {
   const today = sydneyDay(now);
   const open = rows.filter((r) => isWithYard(r.status));
   const days = new Map<string, Map<string, T[]>>();
@@ -127,10 +140,10 @@ export function groupYardJobs<T extends Listable & { collectedAt?: string | null
           jobs: [...jobs].sort((a, b) => (RANK[a.priority] ?? 3) - (RANK[b.priority] ?? 3) || new Date(a.neededBy).getTime() - new Date(b.neededBy).getTime()),
         })),
     }));
-  const collected = rows
-    .filter((r) => r.status === "DONE")
-    .sort((a, b) => new Date(b.collectedAt ?? 0).getTime() - new Date(a.collectedAt ?? 0).getTime());
-  return { groups, collected, open: open.length, ready: open.filter((r) => r.status === "READY").length };
+  const newest = (a: T, b: T) => new Date(b.deliveredAt ?? b.collectedAt ?? 0).getTime() - new Date(a.deliveredAt ?? a.collectedAt ?? 0).getTime();
+  const onTheWay = rows.filter((r) => r.status === ON_THE_WAY).sort(newest);
+  const collected = rows.filter((r) => r.status === "DONE").sort(newest);
+  return { groups, onTheWay, collected, open: open.length, ready: open.filter((r) => r.status === "READY").length };
 }
 
 // Name typed on the shared yard phone, as every shared-link action stores it: "Yard - Sam".

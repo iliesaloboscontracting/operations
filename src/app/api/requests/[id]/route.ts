@@ -11,7 +11,8 @@ import { recordQueryDecision } from "@/lib/findings/queries";
 import { QUERY_TYPE, STATUS_FOR_OFFICE } from "@/lib/requestTypes";
 import { adminBlockedByYard, isWithYard, pullBackError, sendToYardError } from "@/lib/yard/rules";
 import { notifyYard } from "@/lib/yard/alerts";
-import { CHANGED, applyYardAction, moveIfStill } from "@/lib/yard/store";
+import { CHANGED, NO_ALLOCATION, applyYardAction, moveIfStill } from "@/lib/yard/store";
+import { allocationEnded } from "@/lib/yard/collectStore";
 
 // PATCH /api/requests/:id - Ilies deciding on a site request. Admin only:
 // Alex (and any other Manager) can see requests but never decides on them.
@@ -35,7 +36,11 @@ import { CHANGED, applyYardAction, moveIfStill } from "@/lib/yard/store";
 //   COLLECTED                                   - picked up (only once the yard has it ready)
 // While the yard has it, approve / mine / ask / done wait until it's pulled back
 // (lib/yard/rules.ts); declining and reminders still work.
-const DECIDABLE = ["SENT", "SEEN", "NEEDS_INFO", "CANT_DO", "MINE", "TODO", "ACTIONING", "ANSWERED", "YARD", "READY"];
+// Yard collections (30 Nov 2026): ON_THE_WAY (the owner's allocated collector picked it up) is open, but only reminders
+// work on it - the collector closes it with Delivered (rules.ts adminBlockedByYard). Pulling back or declining a READY
+// one that was allocated takes the allocation off too (recorded, and the person is told). One that was collected by an
+// allocated person can't be reopened - its trail and photos stay as they are; a new request starts a new one.
+const DECIDABLE = ["SENT", "SEEN", "NEEDS_INFO", "CANT_DO", "MINE", "TODO", "ACTIONING", "ANSWERED", "YARD", "READY", "ON_THE_WAY"];
 
 export const PATCH = withErrorHandling(async (req: NextRequest, { params: paramsP }: { params: Promise<{ id: string }> }) => {
   const params = await paramsP;
@@ -70,7 +75,7 @@ export const PATCH = withErrorHandling(async (req: NextRequest, { params: params
     case "PULL_BACK": {
       const err = pullBackError(r);
       if (err) return bad(err);
-      data = { status: "SEEN" };
+      data = { status: "SEEN", ...(r.collectorId && !r.collectedAt ? NO_ALLOCATION : {}) };
       note = text(body.note) || null;
       break;
     }
@@ -119,7 +124,7 @@ export const PATCH = withErrorHandling(async (req: NextRequest, { params: params
       if (!open) return bad("This one is already closed.");
       const reason = text(body.reason, 300);
       if (reason.length < 2) return bad("Say why - the supervisor will see it.");
-      data = { status: "DECLINED", declineReason: reason, seenAt: r.seenAt ?? new Date() };
+      data = { status: "DECLINED", declineReason: reason, seenAt: r.seenAt ?? new Date(), ...(r.collectorId && !r.collectedAt ? NO_ALLOCATION : {}) };
       note = reason;
       break;
     }
@@ -165,6 +170,7 @@ export const PATCH = withErrorHandling(async (req: NextRequest, { params: params
     }
     case "REOPEN":
       if (open) return bad("This one is still open.");
+      if (r.collectedAt) return bad("This one was collected and delivered - its record stays as it is. Make a new request if more is needed.");
       data = { status: "SEEN", doneAt: null };
       break;
     default:
@@ -180,6 +186,8 @@ export const PATCH = withErrorHandling(async (req: NextRequest, { params: params
   if (!updated) return NextResponse.json({ error: CHANGED.error }, { status: CHANGED.status });
   if (body.action !== "DISMISS_SUGGESTION") await addEvent(r.id, EVENT_NAME[body.action] ?? body.action, user.name, note);
   // The yard hears about a new job, and about one taken off its list (pulled back, declined).
+  // Yard collections (30 Nov 2026): an allocation the office just took away with it - recorded, and the person told.
+  if (r.collectorId && !updated.collectorId) await allocationEnded(r, updated, user.name, body.action === "PULL_BACK" ? "pulled back by the office" : "declined");
   if (body.action === "SEND_TO_YARD") await notifyYard(updated, "NEW");
   else if (isWithYard(r.status) && !isWithYard(updated.status))
     await notifyYard(updated, body.action === "PULL_BACK" ? `Taken back by the office (${user.name})` : `Taken off the yard list - ${STATUS_FOR_OFFICE[updated.status] ?? updated.status}`);

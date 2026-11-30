@@ -29,6 +29,8 @@ import type { OfficeRequestView } from "@/lib/siteRequests";
 import ProposeChange from "@/components/changes/ProposeChange";
 import OffHireDialog from "@/components/hire/OffHireDialog";
 import { isWithYard, sendToYardError } from "@/lib/yard/rules";
+import { mayAllocate } from "@/lib/yard/collect";
+import CollectorAllocate from "@/components/yard/CollectorAllocate";
 
 // Site requests (21 Oct 2026): what supervisors have asked for from their
 // link, in columns by where each one is up to. Only Ilies (Admin) decides -
@@ -49,8 +51,9 @@ const COLUMNS: { key: string; title: string; hint: string; statuses: string[] }[
   { key: "decide", title: "To decide", hint: "New, seen, sent back, or a query answered", statuses: ["SENT", "SEEN", "CANT_DO", "ANSWERED"] },
   { key: "waiting", title: "Waiting on site", hint: "You asked the supervisor", statuses: ["NEEDS_INFO"] },
   { key: "doing", title: "Being actioned", hint: "With Alex, or you", statuses: ["TODO", "ACTIONING", "MINE"] },
-  // Yard jobs (Ilies, 4 Nov 2026): the yard is getting it ready, or it's ready to collect.
-  { key: "yard", title: "With the yard", hint: "Getting it ready, or ready to collect", statuses: ["YARD", "READY"] },
+  // Yard jobs (Ilies, 4 Nov 2026): the yard is getting it ready, or it's ready to collect - or (yard collections,
+  // 30 Nov 2026) the person the owner allocated has picked it up and it's on the way to site.
+  { key: "yard", title: "With the yard", hint: "Getting it ready, ready to collect, or on the way", statuses: ["YARD", "READY", "ON_THE_WAY"] },
   { key: "closed", title: "Closed - last 14 days", hint: "Done, declined, cancelled", statuses: ["DONE", "DECLINED", "CANCELLED"] },
 ];
 const statusesOf = (key: string) => COLUMNS.find((c) => c.key === key)!.statuses;
@@ -58,6 +61,7 @@ const statusesOf = (key: string) => COLUMNS.find((c) => c.key === key)!.statuses
 const EVENT_TEXT: Record<string, string> = {
   SENT_TO_YARD: "sent to the yard", PULLED_BACK: "pulled back from the yard", YARD_ON_IT: "yard on it",
   YARD_READY: "ready for collection", COLLECTED: "collected",
+  ALLOCATED: "collection allocated", UNALLOCATED: "collection allocation taken off", DELIVERED: "delivered", // 30 Nov 2026
 };
 
 const input =
@@ -239,6 +243,7 @@ function Card({ r, onOpen }: { r: OfficeRequestView; onOpen: () => void }) {
       {r.status === "NEEDS_INFO" && r.askedBy && r.askedBy !== "You" && <div className="mt-1 truncate text-xs text-amber-300">{r.askedBy} asked the supervisor</div>}
       {r.status === "SEEN" && r.answer && <div className="mt-1 text-xs text-sky-300">Answered: {r.answer}</div>}
       {r.status === "READY" && <div className="mt-1 text-xs text-emerald-300">Ready{r.readyBy ? ` - ${r.readyBy}` : ""}{r.hasReadyPhoto ? " · 📷" : ""}</div>}
+      {(r.status === "READY" || r.status === "ON_THE_WAY") && r.collectorName && <div className="mt-1 truncate text-xs text-sky-300">{r.status === "ON_THE_WAY" ? "On the way" : "Allocated to"} {r.collectorName}</div>}
       {r.status === "READY" && r.readyNote && <div className="mt-1 truncate text-xs font-semibold text-amber-300">Missing: {r.readyNote}</div>}
       <ReminderLine r={r} />
     </button>
@@ -314,8 +319,13 @@ function Detail({
   // can be pulled back, declined, or marked collected once it's ready.
   const withYard = isWithYard(r.status);
   const canSendToYard = !sendToYardError(r);
-  const [showReady, setShowReady] = useState(false);
-  useEffect(() => setShowReady(false), [r.id]);
+  const [showReady, setShowReady] = useState<"ready" | "collected" | "delivered" | null>(null);
+  useEffect(() => setShowReady(null), [r.id]);
+  // Yard collections (30 Nov 2026): only the owner allocates who brings a ready one to site (the server checks too).
+  const { user } = useAuth();
+  const owner = mayAllocate(user);
+  const onTheWay = r.status === "ON_THE_WAY";
+  const kindWord = r.collectorKind === "DRIVER" ? "driver" : r.collectorKind === "SUPERVISOR" ? "supervisor" : null;
 
   const PROMPT: Record<Action, { label: string; placeholder: string; button: string }> = isQuery ? {
     APPROVE: { label: "", placeholder: "", button: "" },
@@ -408,9 +418,23 @@ function Detail({
             <div className="text-sky-300">Sent to the yard {whenText(r.yardAt)}{r.yardBy ? ` by ${r.yardBy}` : ""}{withYard ? "" : " (earlier)"}</div>
             {r.readyAt && <div className="text-emerald-300">Ready {whenText(r.readyAt)}{r.readyBy ? ` - ${r.readyBy}` : ""}</div>}
             {r.readyNote && <div className="font-semibold text-amber-300">Missing / to buy elsewhere: {r.readyNote}</div>}
-            {r.hasReadyPhoto && <button onClick={() => setShowReady((s) => !s)} className="text-gray-300 underline">{showReady ? "Hide the yard's photo" : "The yard's photo"}</button>}
+            {/* Yard collections (30 Nov 2026): who the owner allocated, collected, delivered - and their photos. */}
+            {r.collectorName && <div className="text-sky-300">Allocated to {r.collectorName}{kindWord ? ` (${kindWord})` : ""}{r.allocatedAt ? ` · ${whenText(r.allocatedAt)}` : ""}{r.allocatedBy ? ` by ${r.allocatedBy}` : ""}</div>}
+            {r.collectedAt && <div className="text-gray-300">Collected {whenText(r.collectedAt)}{r.collectedBy ? ` - ${r.collectedBy}` : ""}{onTheWay ? " · on the way to site" : ""}</div>}
+            {r.deliveredAt && <div className="text-emerald-300">Delivered {whenText(r.deliveredAt)}{r.deliveredBy ? ` - ${r.deliveredBy}` : ""}</div>}
+            {r.deliveredNote && <div className="text-gray-300">“{r.deliveredNote}”</div>}
+            <div className="flex flex-wrap gap-3">
+              {r.hasReadyPhoto && <button onClick={() => setShowReady((s) => (s === "ready" ? null : "ready"))} className="text-gray-300 underline">{showReady === "ready" ? "Hide the yard's photo" : "The yard's photo"}</button>}
+              {r.hasCollectedPhoto && <button onClick={() => setShowReady((s) => (s === "collected" ? null : "collected"))} className="text-gray-300 underline">{showReady === "collected" ? "Hide photo" : "Collected photo"}</button>}
+              {r.hasDeliveredPhoto && <button onClick={() => setShowReady((s) => (s === "delivered" ? null : "delivered"))} className="text-gray-300 underline">{showReady === "delivered" ? "Hide photo" : "Delivered photo"}</button>}
+            </div>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            {showReady && <img src={`/api/requests/${r.id}/photo?which=ready`} alt="" className="mt-2 max-h-80 w-full rounded-lg object-contain" />}
+            {showReady && <img src={`/api/requests/${r.id}/photo?which=${showReady}`} alt="" className="mt-2 max-h-80 w-full rounded-lg object-contain" />}
+            {owner && r.status === "READY" && (
+              <div className="mt-2">
+                <CollectorAllocate requestId={r.id} allocatedTo={r.collectorName} onSaved={() => void send({ action: "SEEN" })} />
+              </div>
+            )}
           </div>
         )}
 
@@ -425,7 +449,14 @@ function Detail({
 
         {isAdmin ? (
           closed ? (
-            <button disabled={busy} onClick={() => send({ action: "REOPEN" })} className="mb-4 rounded-lg border border-edge px-3 py-2 text-sm text-gray-300 hover:bg-panel2">Reopen</button>
+            r.collectedAt ? null : (
+              <button disabled={busy} onClick={() => send({ action: "REOPEN" })} className="mb-4 rounded-lg border border-edge px-3 py-2 text-sm text-gray-300 hover:bg-panel2">Reopen</button>
+            )
+          ) : onTheWay ? (
+            <div className="mb-4 rounded-lg border border-edge bg-panel2 px-3 py-2 text-sm text-gray-400">
+              On the way to site - {r.collectorName ?? "the collector"} marks it delivered with a photo.{" "}
+              <Link href={`/yard?open=${r.id}`} className="text-gray-300 underline">Open on the yard list</Link>
+            </div>
           ) : !action && isQuery ? (
             <div className="mb-4 grid grid-cols-2 gap-2 [&>button]:py-3 sm:[&>button]:py-2">
               <button onClick={() => setAction("DONE")} className="col-span-2 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white">Close query</button>
@@ -434,7 +465,7 @@ function Detail({
             </div>
           ) : !action && withYard ? (
             <div className="mb-4 grid grid-cols-2 gap-2 [&>button]:py-3 sm:[&>button]:py-2">
-              {r.status === "READY" && (
+              {r.status === "READY" && !r.collectorName && (
                 <button disabled={busy} onClick={() => send({ action: "COLLECTED" })} className="col-span-2 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white">Collected</button>
               )}
               <button onClick={() => setAction("PULL_BACK")} className="rounded-lg border border-edge px-3 py-2 text-sm text-gray-200 hover:bg-panel2">Pull back from the yard</button>
