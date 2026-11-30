@@ -44,10 +44,15 @@ export const validDevice = (d: unknown): d is string => typeof d === "string" &&
 // PH-002 (Ilies approved 1 Dec 2026): a name the tidy can't read (Arabic, Chinese, only symbols - workerKey says
 // "(no name)") is kept as typed instead - lower case, spaces collapsed, "|" taken out - under "H:~", so two such names
 // are never one person.
+// PH-006 (Ilies approved 1 Dec 2026): the same for a name that mixes in any non-English letter ("محمد Ali") - the tidy
+// would keep only "ali". Accented English letters ("José", "Zoë") are plain letters once the accent is off: tidied as before.
+const hasOtherScript = (name: string) => /[^\x00-\x7F]/u.test(
+  [...name.normalize("NFKD").replace(/[̀-ͯ]/g, "")].filter((ch) => /\p{L}/u.test(ch)).join(""),
+);
 export function phoneKeyOf(p: { resourceId: string | null; workerName: string; company: string | null }): string {
   if (p.resourceId) return `R:${p.resourceId}`;
   const k = workerKey(p.workerName);
-  if (k !== "(no name)") return `H:${k}`.slice(0, 200);
+  if (k !== "(no name)" && !hasOtherScript(p.workerName ?? "")) return `H:${k}`.slice(0, 200);
   return `H:~${(p.workerName ?? "").normalize("NFKC").toLowerCase().replace(/\|/g, "").replace(/\s+/g, " ").trim()}`.slice(0, 200);
 }
 // Keys written before 1 Dec 2026 carried the company ("H:<name>|<company>"): the same person as "H:<name>".

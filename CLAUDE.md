@@ -359,8 +359,8 @@ business, without becoming unnecessarily complicated.
   `[A-Za-z0-9_-]{6,64}`). The person = `R:<resourceId>`, or labour hire `H:<name>` - the typed name only, tidied, lower case
   (1 Dec 2026, Ilies "yes build it": not the company - hire workers typed "Lobos", "advanced", "Advance group" before the
   company list, so their own phone must not refuse them for picking Advanced Labour Hire; older `H:<name>|<company>`
-  keys are tidied when read; PH-002: a name the tidy can't read - Arabic, Chinese, only symbols - is kept as typed,
-  `H:~<name>`; PH-001 accepted by Ilies: two hire workers typing the very same name are one person to the phone rule -
+  keys are tidied when read; PH-002 / PH-006: a name the tidy can't read - Arabic, Chinese, only symbols - or that
+  mixes in any non-English letter ("محمد Ali") is kept as typed, `H:~<name>` (accented English letters tidied as before); PH-001 accepted by Ilies: two hire workers typing the very same name are one person to the phone rule -
   extra new-phone holds, nobody locked out). Anyone
   else on a bound phone: 409 "This phone is set up for <first name>. Ask your supervisor to tick you in." (first name only,
   nothing saved; STATUS says `refused`). The owner's own sign-out always works; the supervisor signs others out. **Owner**:

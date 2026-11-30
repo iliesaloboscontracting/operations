@@ -37,6 +37,16 @@ test("the person: a register person by id, labour hire by the typed name only (t
   assert.notEqual(phoneKeyOf({ resourceId: null, workerName: "--", company: null }), phoneKeyOf({ resourceId: null, workerName: "##", company: null }), "symbol-only names aren't one person");
   assert.ok(!phoneKeyOf({ resourceId: null, workerName: "a|b ☺", company: null }).includes("|") || phoneKeyOf({ resourceId: null, workerName: "a|b ☺", company: null }) === "H:a b", "a key never holds '|'");
   assert.ok(!phoneKeyOf({ resourceId: null, workerName: "☺|☺", company: null }).includes("|"), "...not even a kept-as-typed one");
+  // PH-006: a name mixing in non-English letters is kept as typed too - never just its English part.
+  const mixed1 = phoneKeyOf({ resourceId: null, workerName: "محمد Ali", company: null });
+  const mixed2 = phoneKeyOf({ resourceId: null, workerName: "عبد Ali", company: null });
+  const plainAli = phoneKeyOf({ resourceId: null, workerName: "Ali", company: null });
+  assert.ok(mixed1.startsWith("H:~") && mixed2.startsWith("H:~"), mixed1);
+  assert.notEqual(mixed1, mixed2, "two mixed-script names are two people");
+  assert.notEqual(mixed1, plainAli, "...and neither is plain 'Ali'");
+  assert.equal(plainAli, "H:ali");
+  assert.equal(phoneKeyOf({ resourceId: null, workerName: "José Zoë", company: null }), "H:jose zoe", "accented English letters: tidied as before");
+  assert.equal(phoneKeyOf({ resourceId: null, workerName: "Sam O'Brien", company: null }), "H:sam obrien", "an apostrophe doesn't count as another script");
   assert.equal(canonPhoneKey(ar1), ar1, "a kept-as-typed key is left alone");
   assert.equal(decidePhone({ ...on, owner: { personKey: ar1, name: "محمد علي" }, who: ar2, hasOtherPhone: false }).kind, "REFUSE", "another non-Latin name on a bound phone: refused");
   assert.equal(decidePhone({ ...on, owner: { personKey: ar1, name: "محمد علي" }, who: ar1, hasOtherPhone: false }).kind, "OWNER");
