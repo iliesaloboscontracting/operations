@@ -181,14 +181,14 @@ export default {
       t.ok(otherHire.status === 409 && otherHire.body?.error === refusal("Kim", "Ask your supervisor or the office to add you."), "another hire worker on that phone: refused with 'Kim' - 'your supervisor or the office to add you' (PL-005)", `${otherHire.status} ${otherHire.body?.error ?? ""}`);
       const sameHire = await onQr("STATUS", { hire: { name: hire.name.toUpperCase(), company: "advanced  labour hire" } }, dev("h"));
       t.ok(sameHire.status === 200 && sameHire.body?.phoneMine === true && !sameHire.body?.refused, "...the same worker typed in other case / spacing is still the owner", sameHire.text.slice(0, 120));
-      const otherCo = await onQr("STATUS", { hire: { name: hire.name, company: "Lobos" } }, dev("h"));
+      const otherCo = await onQr("STATUS", { hire: { name: hire.name, company: "Advance group" } }, dev("h"));
       t.ok(otherCo.status === 200 && otherCo.body?.phoneMine === true && !otherCo.body?.refused, "...the same worker with ANOTHER company typed is still the owner (1 Dec 2026)", otherCo.text.slice(0, 120));
       t.status(await onQr("OUT", { hire }, dev("h")), 200, "the hire worker signs out on their phone");
       // An old-format binding (written before 1 Dec 2026, with the company) is read as today's name-only key.
       await db.phoneBinding.create({ data: { deviceId: dev("ho"), personKey: `H:old rc${tag.toLowerCase()} hire|lobos`, name: `Old Rc${tag} Hire`, status: "BOUND", source: "FIRST_SIGN_IN", boundAt: new Date(), lastUsedAt: new Date() } });
       const oldSt = await onQr("STATUS", { hire: { name: `Old Rc${tag} Hire`, company: "Advanced Labour Hire" } }, dev("ho"));
       t.ok(oldSt.status === 200 && oldSt.body?.phoneMine === true && !oldSt.body?.refused, "...an old binding with the company in its key: the same name picking Advanced is the owner", oldSt.text.slice(0, 120));
-      const oldOther = await onQr("STATUS", { hire: { name: `Ola Rc${tag} Hire`, company: "Lobos" } }, dev("ho"));
+      const oldOther = await onQr("STATUS", { hire: { name: `Ola Rc${tag} Hire`, company: "Advance group" } }, dev("ho"));
       t.ok(oldOther.body?.refused === true || oldOther.status === 409, "...and another name on it is still refused", oldOther.text.slice(0, 120));
 
       // (5) An existing phone with no binding: its owner from its sign-ins.
