@@ -200,15 +200,36 @@ test("calendarSpans output feeds buildBars directly (TBC, past finish, tentative
       { id: "tbc", name: "tbc", jobNo: null, status: "ACTIVE", startDate: "2026-11-20", startDateConfidence: null, expectedCompletion: "TBC" },
       { id: "over", name: "over", jobNo: null, status: "ACTIVE", startDate: "2026-10-01", startDateConfidence: "CONFIRMED", expectedCompletion: "2026-11-06" },
       { id: "tent", name: "tent", jobNo: null, status: "ACTIVE", startDate: "2026-11-23", startDateConfidence: "TENTATIVE", expectedCompletion: "2026-12-04" },
+      { id: "booked", name: "booked", jobNo: null, status: "ACTIVE", startDate: "2026-11-02", startDateConfidence: null, expectedCompletion: "TBC" },
+      { id: "longer", name: "longer", jobNo: null, status: "ACTIVE", startDate: "2026-11-02", startDateConfidence: null, expectedCompletion: "TBC" },
     ],
-    new Map(),
+    new Map([
+      ["booked", { firstJobDate: "2026-11-02", lastJobDate: "2026-11-18", lastBookedDate: "2026-11-18" }],
+      ["longer", { firstJobDate: "2026-11-02", lastJobDate: "2026-12-18", lastBookedDate: "2026-12-18" }],
+    ]),
     FROM,
     TO,
     "2026-11-12"
   );
   const s = (id: string) => res.spans.find((x) => x.projectId === id)!;
+  // Finish TBC, nothing booked yet (30 Nov 2026): a one-day stub on the start, with the dashed "finish TBC" end.
   const [tbc] = buildBars("tbc", s("tbc"), [], FROM, TO);
-  assert.equal(tbc.fadeEnd, true);
+  assert.equal(tbc.from, "2026-11-20");
+  assert.equal(tbc.to, "2026-11-20");
+  assert.equal(tbc.tbcStop, true);
+  assert.equal(tbc.fadeEnd, false);
+  assert.equal(tbc.contEnd, false);
+  // Finish TBC, booked to the 18th: stops there.
+  const [booked] = buildBars("booked", s("booked"), [], FROM, TO);
+  assert.equal(booked.to, "2026-11-18");
+  assert.equal(booked.tbcStop, true);
+  assert.equal(booked.fadeEnd, false);
+  // Finish TBC, booked past the view: runs to the edge and fades (it does carry on).
+  const [longer] = buildBars("longer", s("longer"), [], FROM, TO);
+  assert.equal(longer.to, TO);
+  assert.equal(longer.contEnd, true);
+  assert.equal(longer.fadeEnd, true);
+  assert.equal(longer.tbcStop, false);
   const [over] = buildBars("over", s("over"), [], FROM, TO);
   assert.equal(over.contStart, true);
   assert.equal(over.to, "2026-11-12");

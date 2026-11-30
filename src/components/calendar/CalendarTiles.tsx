@@ -126,10 +126,14 @@ function TileLabel({ row, seg, arrowLeft }: { row: TileRow; seg: Segment; arrowL
       {arrowLeft && <span aria-label="continues from earlier">‹ </span>}
       {row.name}
       {row.jobNo && <span className="font-normal" style={{ color: row.colour.sub }}> · {row.jobNo}</span>}
-      {last && row.span?.finishTbc && seg.bar.contEnd && <span className="font-normal" style={{ color: row.colour.sub }}> · finish TBC</span>}
+      {last && row.span?.finishTbc && (seg.bar.contEnd || seg.bar.tbcStop) && <span className="font-normal" style={{ color: row.colour.sub }}> · finish TBC</span>}
     </span>
   );
 }
+
+// Finish TBC and the bar stops at the board's last booked day (30 Nov 2026): a dashed right edge - an end, but not a
+// planned finish.
+const TBC_STOP_EDGE: CSSProperties = { borderRightStyle: "dashed", borderRightWidth: 2 };
 
 // One bar's piece inside a row: the project's background, a button per day (marks and the click), the label on top.
 function TileSegment({
@@ -155,6 +159,7 @@ function TileSegment({
   const arrowLeft = seg.startsHere && bar.contStart;
   const arrowRight = seg.to === bar.to && bar.contEnd;
   const fade = arrowRight && bar.fadeEnd;
+  const tbcStop = seg.to === bar.to && bar.tbcStop;
   return (
     <div
       className={`relative grid overflow-hidden ${seg.contLeft ? "-ml-px rounded-l-none border-l-0" : "ml-[3px] rounded-l-[4px]"} ${
@@ -165,6 +170,7 @@ function TileSegment({
         ...tileBorder(row.colour, bar.tentative),
         ...(seg.contLeft ? { borderLeftWidth: 0 } : {}),
         ...(seg.contRight ? { borderRightWidth: 0 } : {}),
+        ...(tbcStop ? TBC_STOP_EDGE : {}),
         background: tileBackground(row.colour),
         gridTemplateColumns: `repeat(${seg.span}, minmax(0, 1fr))`,
         ...(fade ? { maskImage: "linear-gradient(to right, black calc(100% - 56px), transparent)" } : {}),
@@ -391,6 +397,7 @@ function TimelineTile({ row, seg, onOpen }: { row: TileRow; seg: Segment; onOpen
         background: tileBackground(row.colour),
         gridTemplateColumns: `repeat(${seg.span}, minmax(0, 1fr))`,
         ...(fade ? { maskImage: "linear-gradient(to right, black calc(100% - 56px), transparent)" } : {}),
+        ...(bar.tbcStop ? TBC_STOP_EDGE : {}),
       }}
     >
       <span className="pointer-events-none absolute inset-x-0 top-0 z-10 truncate px-1 text-[11px] font-semibold leading-[16px]" style={{ color: row.colour.text }}>
@@ -481,7 +488,10 @@ export function TileAgenda({
               const m = row.marks.get(date);
               const notes: string[] = [];
               if (e.continuing) notes.push("continuing");
-              if (e.lastDay && e.kind !== "BOOKED") notes.push("last planned day");
+              // Finish TBC, stopped at the last booked day (30 Nov 2026): not a planned last day - say so.
+              if (e.lastDay && e.bar.tbcStop)
+                notes.push(row.span?.tbcEnd?.reason === "NOT_BOOKED" ? "finish TBC - nothing booked yet" : "finish TBC - nothing booked after this");
+              else if (e.lastDay && e.kind !== "BOOKED") notes.push("last planned day");
               if (e.kind === "PLAN" && e.bar.tentative && !e.continuing) notes.push("start tentative");
               if (e.lastDay === false && e.bar.contEnd && row.span?.finishTbc) notes.push("finish TBC");
               return (
@@ -550,7 +560,10 @@ export function TileLegend({ rows }: { rows: TileRow[] }) {
           {chip({ background: `linear-gradient(rgb(24 27 32 / 0.3), rgb(24 27 32 / 0.3)), ${tileBackground(demo)}`, ...tileBorder(demo, true) })} start tentative
         </span>
         <span className="flex items-center gap-1.5">
-          {chip({ background: tileBackground(demo), ...tileBorder(demo, false), maskImage: "linear-gradient(to right, black 30%, transparent)" })} finish TBC
+          {chip({ background: tileBackground(demo), ...tileBorder(demo, false), ...TBC_STOP_EDGE })} finish TBC - ends at the last booked day
+        </span>
+        <span className="flex items-center gap-1.5">
+          {chip({ background: tileBackground(demo), ...tileBorder(demo, false), maskImage: "linear-gradient(to right, black 30%, transparent)" })} finish TBC, booked on past the view
         </span>
         <span className="flex items-center gap-1.5">
           {chip({ background: tileBackground(demo), borderWidth: 2, borderStyle: "solid", borderColor: AMBER })}

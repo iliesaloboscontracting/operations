@@ -115,6 +115,9 @@ export const LCI_RULES = {
   restartWindowDays: 7,
   // DATA_UNCOSTED: only allocations from the last 30 days, or on a day not yet closed.
   uncostedRecentDays: 30,
+  // PROJECT_FINISHED_CHECK (Ilies, 30 Nov 2026: "Board auto + Outlook proposals"): an ACTIVE project whose last
+  // staffed day is this many working days (Mon-Fri) ago or more, with nothing booked ahead, asks "Finished?".
+  finishedCheckIdleWorkingDays: 5,
 } as const;
 
 // The one-off cleanup of stale findings (Decision 2, default yes): the engine's

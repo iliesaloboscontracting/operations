@@ -7,7 +7,7 @@ import { COMPLETION_TBC } from "./projectFile";
 
 const TODAY = "2026-10-24";
 const board = (b: Partial<ProjectBoardDates>): ProjectBoardDates =>
-  ({ firstJobDate: null, lastJobDate: null, nextJobDate: null, upcomingNoTimes: 0, predatesBoard: false, ...b });
+  ({ firstJobDate: null, lastJobDate: null, nextJobDate: null, lastBookedDate: null, upcomingNoTimes: 0, predatesBoard: false, ...b });
 
 const cases: { name: string; p: Parameters<typeof dateExceptions>[0]; b: ProjectBoardDates; codes: string[] }[] = [
   { name: "inactive with jobs", p: { status: "ON_HOLD", startDate: null, expectedCompletion: null }, b: board({ nextJobDate: "2026-10-27" }), codes: ["DATE_INACTIVE_HAS_JOBS"] },

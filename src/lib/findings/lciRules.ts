@@ -13,11 +13,13 @@
 //     past 7 days on a recent project, DATE_NO_START not for the Yard / TEST.
 //   - DATA_UNCOSTED grouped by cause: one per resource with no rate, plus one
 //     per project for allocations with no hours.
+//   - PROJECT_FINISHED_CHECK (30 Nov 2026): an ACTIVE project with nothing
+//     booked for 5+ working days asks "Finished?" - a person decides.
 import type { StartAlertDTO, ShiftType } from "../types";
 import type { DateException } from "../dateExceptions";
 import type { UpcomingJob } from "../insights/kpis";
 import { THRESHOLDS } from "../insights/dictionary";
-import { addDays, daysBetween } from "../dates";
+import { addDays, daysBetween, isWeekend } from "../dates";
 import { LCI_RULES, RETIRED_RULES, isNotASite } from "./config";
 
 // ---------- NO_SUPERVISOR ----------
@@ -170,3 +172,44 @@ export function groupUncosted(lines: UncostedLine[]): UncostedInput {
 // Which allocations count: after the history cut-off, and from the last 30 days or on a day not yet closed.
 export const uncostedDayCounts = (date: string, today: string, closed: boolean, cutoff: string) =>
   date > cutoff && date <= today && (!closed || date >= addDays(today, -LCI_RULES.uncostedRecentDays));
+
+// ---------- PROJECT_FINISHED_CHECK ----------
+
+// Ilies, 30 Nov 2026 ("Board auto + Outlook proposals"): the calendar follows the board by itself, and an ACTIVE project
+// with nothing booked for a while is asked about rather than left running. It fires when the project:
+//   - is ACTIVE (inactive = "doesn't need attention right now" is never asked; completed never);
+//   - had staffed days - a running job with our crew (staff or labour hire) on it (the board's lastJobDate);
+//   - had its last staffed day finishedCheckIdleWorkingDays (5) or more working days (Mon-Fri) ago;
+//   - has nothing booked ahead - no running job today or later, with or without people (the board's nextJobDate);
+//   - is a site (never the Yard or a TEST project).
+// Never changes the project: Completed / Inactive is a person's call on the project page. Closes the normal way once
+// the project is Completed / Inactive or gets a new booking.
+export type FinishedCheckRow = {
+  projectId: string; projectName: string; status: string;
+  lastStaffedDate: string | null; // last running job with our crew on it
+  nextBookedDate: string | null; // first running job today or later, crew or not
+};
+export type FinishedCheck = { projectId: string; projectName: string; lastStaffedDate: string; workingDaysIdle: number };
+
+// Working days (Mon-Fri) after `from`, up to and including `to`: Fri -> next Fri = 5, Fri -> Thu = 4.
+export function workingDaysAfter(from: string, to: string): number {
+  let n = 0;
+  for (let d = addDays(from, 1); d <= to; d = addDays(d, 1)) if (!isWeekend(d)) n++;
+  return n;
+}
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+export function finishedChecks(rows: FinishedCheckRow[], today: string): FinishedCheck[] {
+  const out: FinishedCheck[] = [];
+  for (const r of rows) {
+    if (r.status !== "ACTIVE" || isNotASite(r.projectName)) continue;
+    const last = r.lastStaffedDate;
+    if (!last || !ISO_DAY.test(last) || last >= today) continue; // never staffed, or staffed today / ahead
+    if (r.nextBookedDate) continue; // something booked today or later
+    const idle = workingDaysAfter(last, today);
+    if (idle < LCI_RULES.finishedCheckIdleWorkingDays) continue;
+    out.push({ projectId: r.projectId, projectName: r.projectName, lastStaffedDate: last, workingDaysIdle: idle });
+  }
+  return out.sort((a, b) => a.lastStaffedDate.localeCompare(b.lastStaffedDate) || a.projectName.localeCompare(b.projectName));
+}
