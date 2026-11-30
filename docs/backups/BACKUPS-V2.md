@@ -48,6 +48,8 @@ In `/srv/backups` (`$D`):
   - Every snapshot folder is still a complete copy.
   - A second run on the same day makes `<date>_<HHMMSS>`. A snapshot is never replaced.
   - A source folder that is a symlink, or whose real path isn't the configured one, is refused (BK-001).
+  - BK-019: the copy runs from inside the folder (`cd -P`), and only while that folder's physical path is still the
+    configured one. A folder swapped between the check and the copy fails with "moved or became a link while copying".
 - `files/<snapshot>/MANIFEST.tsv`: `path size sha256 mtime inode`, tab-separated, a `#` header line, sorted.
   - The path is relative to the snapshot folder, e.g. `tool-photos/1764400000000-ab12cd34ef56ab78.jpg`.
   - A file name with a tab or a line break can't go in the list. Such a file is still copied, and the log notes it.
@@ -196,10 +198,15 @@ In order, stopping at the first problem, it:
 2. refuses while a backup runs. On a first install it also refuses unless the old script is there and its timer is
    enabled (BK-007);
 3. checks `/srv` (root's, not group / world writable) and makes `/srv/backups` (700) and `/srv/backup-status` (755);
-4. **copies** `/srv/operations/backups` into `/srv/backups` with `rsync -aH --ignore-existing`:
+4. **copies** `/srv/operations/backups` into `/srv/backups` with
+   `rsync -aH --no-links --no-devices --no-specials --ignore-existing`:
    - nothing is moved, replaced or deleted, in either place;
-   - it refuses links or special files;
-   - then it checks every file arrived with its size, and says how many;
+   - it refuses first, copying nothing (BK-016, BK-018), if the old folder has:
+     - a `files/` folder;
+     - a file dated in the future (one would look "newest" for ever to the laptop's pull);
+     - links or special files;
+     - more data than the free space leaves room for, keeping 20 GB spare;
+   - then it checks every file arrived with its size, and that nothing but files and folders landed in `/srv/backups`;
 5. **makes four changes to the old script** (see below);
 6. installs both scripts and checks their sha256 again;
 7. runs `operations-backup-v2 --self-test` (a temp folder only, with the real rsync, sqlite3 and flock), which must
@@ -219,6 +226,10 @@ It doesn't start a run.
 
 - **BK-002:** `D` must be set by exactly one line with one of those two values, and by nothing else (`read`, `for`,
   `export`, ...).
+- **BK-017:** the result must not name `/srv/operations/backups` anywhere (a `cd` to it, an extra copy line, even a
+  comment) and must not `chown` / `chmod` `$D`.
+  - If the live script has such a line, the installer stops and changes nothing.
+  - Take it out by hand (keep a copy), then run the installer again.
 - **Proof:** undoing the four changes must give the file exactly as it was. If anything else differs, or a line isn't
   found exactly once, the file is left untouched and the installer stops.
 - **BK-003:** it's written as a new file next to it (`cp -p`, write, `cmp`, `/bin/sh -n` - its shebang's shell), then

@@ -14,11 +14,13 @@
 #      with DB=off, so the old script must still be making the database copy);
 #   3. /srv must be root's and not group / world writable; makes /srv/backups (root, 700) and /srv/backup-status
 #      (root, 755 - the app reads its status files there, never writes);
-#   4. COPIES everything in /srv/operations/backups into /srv/backups (rsync -aH --ignore-existing: nothing in either
-#      place is moved, replaced or deleted), refusing links / special files, then checks every file arrived with its
-#      size. /srv/operations/backups is left exactly as it was - removing it later needs Ilies's OK;
+#   4. COPIES everything in /srv/operations/backups into /srv/backups (rsync -aH --ignore-existing --no-links
+#      --no-devices --no-specials: nothing in either place is moved, replaced or deleted). Refuses first (BK-016,
+#      BK-018) a files/ folder there, a file dated in the future, links / special files, or less free space than its
+#      size + 20 GB; then checks every file arrived with its size and nothing but files and folders landed.
+#      /srv/operations/backups is left exactly as it was - removing it later needs Ilies's OK;
 #   5. keeps a copy of the old script (/usr/local/bin/operations-backup.bak-pre-v2, once) and makes FOUR changes to it,
-#      nothing else:
+#      nothing else (BK-017: the result must not name /srv/operations/backups anywhere, or chown / chmod $D):
 #        a. its `D=/srv/operations/backups` line becomes `D=/srv/backups` (it must be the only line that sets D -
 #           BK-002);
 #        b. c. its two cleanup lines skip $D/files/ and use -execdir rm (as they were they'd delete old-dated and
@@ -41,7 +43,7 @@
 #
 # Testing only (no root needed, never touches /srv or /usr):
 #   OLD_SCRIPT=<copy> sh install-backup-v2.sh --patch-old-only
-#   MIGRATE_FROM=<folder> MIGRATE_TO=<folder> sh install-backup-v2.sh --migrate-only
+#   MIGRATE_FROM=<folder> MIGRATE_TO=<folder> [MIGRATE_RESERVE_GB=<n>] sh install-backup-v2.sh --migrate-only
 set -eu
 umask 022
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -56,7 +58,7 @@ TIMER=/etc/systemd/system/operations-backup-v2.timer
 DROPIN_DIR=/etc/systemd/system/operations-backup-v2.service.d
 DROPIN="$DROPIN_DIR/side-by-side.conf"
 if [ "$MODE" = --patch-old-only ]; then OLD=${OLD_SCRIPT:?set OLD_SCRIPT to a copy}; fi
-if [ "$MODE" = --migrate-only ]; then OLD_BACKUPS=${MIGRATE_FROM:?}; NEW_BACKUPS=${MIGRATE_TO:?}; fi
+if [ "$MODE" = --migrate-only ]; then OLD_BACKUPS=${MIGRATE_FROM:?}; NEW_BACKUPS=${MIGRATE_TO:?}; else MIGRATE_RESERVE_GB=20; fi
 OLD_BAK="$OLD.bak-pre-v2"
 die() { echo "install-backup-v2: $*" >&2; exit 1; }
 
@@ -131,6 +133,10 @@ EOF
      || [ "$(cnt "$NEW_D" "$W/cur")" != 1 ] || [ "$(grep -Ec '(^|[^A-Za-z0-9_$])D=' "$W/cur" || true)" != 1 ]; then
     bad "the change didn't come out exactly as expected"; return 1
   fi
+  # BK-017: the result must not still name the old folder anywhere (a cd to it, a second copy line, ...), and must not
+  # chown / chmod $D - /srv/backups stays root's, 700.
+  if grep -Fq '/srv/operations/backups' "$W/cur"; then bad "it still names /srv/operations/backups somewhere: $(grep -Fn '/srv/operations/backups' "$W/cur" | head -n 3 | tr '\n' ' ')"; return 1; fi
+  if grep -Eq '(^|[^A-Za-z0-9_])(chown|chmod)([[:space:]][^#]*)?[$][{]?D([^A-Za-z0-9_]|$)' "$W/cur"; then bad "it changes the owner or mode of \$D: $(grep -En '(chown|chmod)' "$W/cur" | head -n 3 | tr '\n' ' ')"; return 1; fi
   # BK-003: its own shell checks it (the shebang must be a plain absolute path, e.g. #!/bin/sh).
   shebang=$(head -n 1 "$W/cur")
   shell=${shebang#\#!}
@@ -161,10 +167,25 @@ migrate() {
   if [ ! -e "$from" ]; then echo "note: $from isn't there - nothing to copy."; return 0; fi
   [ -d "$from" ] && [ ! -L "$from" ] || die "$from isn't a plain folder - not copied."
   [ -d "$to" ] && [ ! -L "$to" ] || die "$to isn't a plain folder."
+  # BK-016: the old folder belongs to the app user, so nothing in it is trusted: no files/ tree (v2 never wrote there),
+  # no file dated in the future (it would sort as "newest" for ever, e.g. a dev-*.db.gz the laptop would keep pulling),
+  # no links or special files - checked before, refused by rsync during, and checked again in $to after.
+  if [ -e "$from/files" ] || [ -L "$from/files" ]; then die "$from/files exists - not copied, nothing changed (v2 never wrote there: ask before going on)."; fi
+  future=$(find "$from" -newermt "$(date -d '+1 hour' '+%F %T')" -print | head -n 5)
+  [ -z "$future" ] || die "$from holds files dated in the future - not copied, nothing changed: $future"
   odd=$(find "$from" ! -type f ! -type d -print | head -n 5)
   [ -z "$odd" ] || die "$from holds links or special files - not copied, nothing changed: $odd"
-  # Only adds: a file already in $to is never replaced; nothing is removed from either folder.
-  rsync -aH --ignore-existing "$from/" "$to/" || die "copying $from to $to failed - the old script wasn't changed."
+  # BK-018: room for all of it plus 20 GB to spare (the app stops if the disk fills).
+  need_kb=$(du -sk "$from" | awk '{ print $1 }')
+  free_kb=$(df -Pk "$to" | awk 'NR == 2 { print $4 }')
+  reserve_kb=$((${MIGRATE_RESERVE_GB:-20} * 1048576))
+  [ -n "$need_kb" ] && [ -n "$free_kb" ] && [ "$free_kb" -ge $((need_kb + reserve_kb)) ] \
+    || die "not enough room: $from needs ${need_kb:-?} KB and ${MIGRATE_RESERVE_GB:-20} GB must stay free, but $to has ${free_kb:-?} KB free - not copied, nothing changed."
+  # Only adds: a file already in $to is never replaced; nothing is removed from either folder; never a link, device or
+  # special file.
+  rsync -aH --no-links --no-devices --no-specials --ignore-existing "$from/" "$to/" || die "copying $from to $to failed - the old script wasn't changed."
+  left=$(find "$to" -mindepth 1 ! -type f ! -type d -print | head -n 5)
+  [ -z "$left" ] || die "$to holds links or special files after the copy - the old script wasn't changed: $left"
   W2=$(mktemp -d)
   ( cd "$from" && find . -type f -printf '%P\t%s\n' ) | LC_ALL=C sort > "$W2/from"
   ( cd "$to" && find . -type f -printf '%P\t%s\n' ) | LC_ALL=C sort > "$W2/to"

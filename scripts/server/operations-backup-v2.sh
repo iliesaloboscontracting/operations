@@ -283,6 +283,22 @@ self_test() {
   check "BK-008: the only snapshot holding an area is kept past 90 days; an old one without it is removed" '[ -f "$FS/2025-08-01/purchase-files/q-old.pdf" ] && [ ! -e "$FS/2025-08-02" ]'
   mv "$T/purchase-files.away" "$O/purchase-files"
 
+  # 11b. BK-019: the copy itself refuses a source that isn't (any longer) the real folder - with the earlier check
+  # skipped, as if the folder changed between that check and the copy.
+  mv "$O/compliance-files" "$T/compliance-files.away"
+  run r11b.log 2026-01-11 DB=off OBV2_SKIP_PRECHECK=1; rc=$?
+  check "BK-019: a source gone by copy time is refused by the copy step itself" '[ $rc -eq 1 ] && grep -q "FAILED compliance-files(source .* moved or became a link while copying)" "$T/r11b.log" && [ ! -e "$FS/$(cat "$FS/LATEST")/compliance-files" ]'
+  mv "$T/compliance-files.away" "$O/compliance-files"
+  mkdir -p "$T/real-compliance"; cp -p "$O/compliance-files"/* "$T/real-compliance/"
+  if ln -s "$T/real-compliance" "$T/link-test" 2>/dev/null && [ -L "$T/link-test" ]; then
+    rm -f "$T/link-test"; mv "$O/compliance-files" "$T/compliance-files.away"; ln -s "$T/real-compliance" "$O/compliance-files"
+    run r11c.log 2026-01-11 DB=off OBV2_SKIP_PRECHECK=1; rc=$?
+    check "BK-019: a source that became a symlink is refused by the copy step itself" '[ $rc -eq 1 ] && grep -q "FAILED compliance-files(source .* moved or became a link while copying)" "$T/r11c.log"'
+    rm -f "$O/compliance-files"; mv "$T/compliance-files.away" "$O/compliance-files"
+  else
+    echo "self-test: skip the BK-019 symlink case (no symlinks here)"
+  fi
+
   # 12. The restore drill, if it's installed next to this script.
   DRILL=""
   for c in "$(dirname "$SELF")/backup-restore-drill.sh" "$(dirname "$SELF")/operations-backup-drill"; do
@@ -454,20 +470,28 @@ prev_of() { # newest snapshot that has a complete copy of area $1
 
 snap_area() { # snap_area <name> <source folder> [extra rsync options]
   name=$1; src=$2; shift 2
-  if [ -L "$src" ] || { [ -e "$src" ] && [ "$(realpath -e -- "$src" 2>/dev/null)" != "$src" ]; }; then
-    fail "$name(source $src is a symlink or not its real path)"; return
+  # (OBV2_SKIP_PRECHECK=1, self-test only, skips these two checks so the BK-019 one below is tested on its own.)
+  if [ "${OBV2_TEST:-}" != 1 ] || [ "${OBV2_SKIP_PRECHECK:-}" != 1 ]; then
+    if [ -L "$src" ] || { [ -e "$src" ] && [ "$(realpath -e -- "$src" 2>/dev/null)" != "$src" ]; }; then
+      fail "$name(source $src is a symlink or not its real path)"; return
+    fi
+    if [ ! -d "$src" ]; then fail "$name(no source folder $src)"; return; fi
   fi
-  if [ ! -d "$src" ]; then fail "$name(no source folder $src)"; return; fi
   prev=$(prev_of "$name")
   tmp="$PART/$name.tmp"
   log="$W/rsync-$name.log"
   rm -rf -- "$tmp"
+  # BK-019: no gap between the check above and the copy - rsync runs from INSIDE the folder (cd -P), and only if that
+  # folder's physical path is still the configured one; it copies "./". 97 = the folder moved or became a link.
   if [ -n "$prev" ]; then
-    rsync -a --numeric-ids --stats "--link-dest=$prev" "$@" "$src/" "$tmp/" > "$log" 2>&1; rc=$?
+    ( cd -P -- "$src" 2>/dev/null || exit 97; [ "$(pwd -P)" = "$src" ] || exit 97
+      exec rsync -a --numeric-ids --stats "--link-dest=$prev" "$@" ./ "$tmp/" ) > "$log" 2>&1; rc=$?
     printf '%s\n' "$(dirname "$prev")" >> "$W/prevdirs"
   else
-    rsync -a --numeric-ids --stats "$@" "$src/" "$tmp/" > "$log" 2>&1; rc=$?
+    ( cd -P -- "$src" 2>/dev/null || exit 97; [ "$(pwd -P)" = "$src" ] || exit 97
+      exec rsync -a --numeric-ids --stats "$@" ./ "$tmp/" ) > "$log" 2>&1; rc=$?
   fi
+  if [ $rc -eq 97 ]; then rm -rf -- "$tmp"; fail "$name(source $src moved or became a link while copying)"; return; fi
   # 24 = a source file vanished while copying (e.g. a temporary file): the rest is a good copy.
   if [ $rc -ne 0 ] && [ $rc -ne 24 ]; then
     tail -n 5 "$log" >&2
