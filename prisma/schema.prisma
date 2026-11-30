@@ -1070,7 +1070,7 @@ model AttendanceAbsence {
   id            String    @id @default(cuid())
   resourceId    String
   date          String // YYYY-MM-DD, the Sydney day (the Sign-ins page's date)
-  reason        String // SICK | NOT_IN
+  reason        String // SICK | ANNUAL_LEAVE | UNPAID (30 Nov 2026); NOT_IN on older marks only (no longer accepted)
   note          String? // optional, short - never an amount, bank or tax detail (refused at entry)
   createdBy     String
   createdById   String?

@@ -252,6 +252,13 @@ business, without becoming unnecessarily complicated.
   matched to the board's labour hire tiles on read (`lib/labourHireMatch.ts`).
   Weekly staff timesheets (`/timesheets`, `TimesheetWeek`) use sign-in times
   directly; a Manager approves and locks a week, an Admin reopens.
+  **Absences ("Not in today", `src/lib/absence/`, 23 Nov 2026):** Managers, Admins and the coordinator mark someone on
+  that day's board (14 days back to tomorrow, NI-002) on the Sign-ins page. The choices are exactly **Sick, Annual leave,
+  Unpaid absence** (30 Nov 2026, Ilies: "anunual leave, sick and unpaid absence"; `MARK_REASONS`). `NOT_IN` ("Not in")
+  is refused for a new mark, but marks already saved as Not in keep showing as they were. A **label only** - no hours or
+  pay are ever worked out from any of them. Shown on `/timesheets`, `/accounts/timesheets` (locked weeks: the label
+  locked in the snapshot), Payroll, My hours, and the hours-only CSVs (its own no-hours line); "Marked <label> but signed
+  in" flags a sign-in that day. Release check `100-not-in-today`.
   Fixed **sign-in points** (added 2026-10-20): Office, Yard and one QR per
   Lobos-owned truck (POSTER link with `place`; SiteAttendance with `place`
   and no job). Office lists Personnel category "Office" — no board

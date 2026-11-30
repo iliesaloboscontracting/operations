@@ -321,7 +321,7 @@ export function SiteView({ data, search, emptyText = "No staff sign-ins this wee
 function AbsenceList({ people, days }: { people: TimesheetPerson[]; days: string[] }) {
   return (
     <section className="overflow-hidden rounded-xl border border-edge shadow-soft" data-testid="absence-list">
-      <header className="border-b border-edge bg-panel px-4 py-2.5 text-sm font-semibold text-gray-100">Sick / Not in <span className="text-xs font-normal text-gray-400">· marked by the office · no hours</span></header>
+      <header className="border-b border-edge bg-panel px-4 py-2.5 text-sm font-semibold text-gray-100">Absences <span className="text-xs font-normal text-gray-400">· Sick, annual leave, unpaid · marked by the office · no hours</span></header>
       <ul className="divide-y divide-edge/60 bg-panel/60 text-sm">
         {people.map((p) => (
           <li key={p.resourceId} className="flex flex-wrap items-start gap-2 px-4 py-2">

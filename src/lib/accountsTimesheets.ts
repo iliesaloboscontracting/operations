@@ -30,7 +30,9 @@ const dayBefore = (d: string) => new Date(new Date(d + "T12:00:00Z").getTime() -
 // V6 (23 Nov 2026, "Not in today"): the Sick / Not in marks on the timesheet and in the export - she sees it again.
 // V7 (24 Nov 2026, Ilies: travel pay - truck driver / passenger / own car or ute, "yes show it"): how travel is paid and
 // the "Travel paid" figures - she sees it again.
-export const TIMESHEETS_NOTICE = "ACCOUNTS_TIMESHEETS_V7";
+// V8 (30 Nov 2026, Ilies: "anunual leave, sick and unpaid absence"): the absence choices are Sick, Annual leave and
+// Unpaid absence (labels only, no hours) - she sees it again.
+export const TIMESHEETS_NOTICE = "ACCOUNTS_TIMESHEETS_V8";
 
 // New projects start with a 30-minute unpaid break (prisma/schema.prisma Project.unpaidBreakMinutes @default(30);
 // the project form's placeholder, lib/projectFormFields.ts). Not importable from the schema, so it is stated here.
@@ -156,13 +158,14 @@ export const TIMESHEETS_EXPLAINER: Explainer = {
     {
       // lib/absence/rules.ts (timesheetDayCell, markedButSignedInText, absenceCsvNotes); lib/absence/store.ts (markAbsence,
       // cancelAbsence - locked weeks refuse); app/api/attendance/absence (guardOrCoordinator); TimesheetGrid.tsx AbsenceChip
-      heading: "Sick / Not in",
+      // 30 Nov 2026 (Ilies): the choices are Sick, Annual leave, Unpaid absence; "Not in" only on marks saved before.
+      heading: "Sick, annual leave and unpaid absence",
       bullets: [
-        "The office (a Manager, an Admin or the project coordinator) can mark someone on the board that day as \"Sick\" or \"Not in\" - up to 14 days back, or for tomorrow.",
+        "The office (a Manager, an Admin or the project coordinator) can mark someone on the board that day as \"Sick\", \"Annual leave\" or \"Unpaid absence\" - up to 14 days back, or for tomorrow. Marks made before 30 November 2026 may say \"Not in\".",
         // NI-001 a / b (Ilies approved 23 Nov 2026)
         "A mark can have a short note for the office (e.g. rang in at 6am - no medical details). The note shows on screen only - never in an export.",
-        "A grey \"Sick\" or \"Not in\" box on a day means just that - \"no hours\". It never adds hours or pay. The export has it as its own line with no hours.",
-        "\"Marked Sick but signed in\" (amber) - marked off, but they signed in that day too. The sign-in's hours count; the office checks which is right.",
+        "A grey \"Sick\", \"Annual leave\" or \"Unpaid absence\" box on a day is a label only - \"no hours\". It never adds hours or pay (annual leave included). The export has it as its own line with no hours.",
+        "\"Marked Sick but signed in\" (amber; or Annual leave / Unpaid absence) - marked off, but they signed in that day too. The sign-in's hours count; the office checks which is right.",
         "Marks can't be added or undone in a locked week. An undone mark is kept, with who undid it and why.",
       ],
     },

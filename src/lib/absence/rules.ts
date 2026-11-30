@@ -2,19 +2,29 @@
 // sick today or not in"; "yes build it, alex can too"). The plain rules - no database, no server imports, so the
 // Sign-ins page, the timesheet grids and `npm test` (rules.test.ts) all read the same words.
 //
-// A mark is per person per Sydney day (every job they were on that day): SICK or NOT_IN, an optional short note, who
-// marked it and when. Information only - it never adds hours, pay or cost. It takes the person out of the unexplained
+// A mark is per person per Sydney day (every job they were on that day): SICK, ANNUAL_LEAVE or UNPAID (NOT_IN on marks
+// saved before 30 Nov 2026), an optional short note, who marked it and when. Information only - it never adds hours, pay or cost. It takes the person out of the unexplained
 // no-show counts. If they did sign in that day the sign-in still counts (sign-ins are the record) and the mark is
 // flagged "Marked Sick but signed in" so someone checks it. Undo = cancel with a reason; the cancelled mark is kept.
 import { assertNoMoney } from "../moneyGuard";
 import { looksLikeTfnOrBank } from "../compliance/rules";
 import { fileIsSafe } from "../payroll/rules";
 
-export const ABSENCE_REASONS = ["SICK", "NOT_IN"] as const;
+// Every reason a saved mark may hold. 30 Nov 2026 (Ilies: "add to the absense options for the guys anunual leave, sick
+// and unpaid absence"): the choices are exactly Sick, Annual leave, Unpaid absence. NOT_IN ("Not in", 23 Nov 2026) is
+// no longer offered or accepted for a new mark, but marks already saved as Not in keep showing as they were. A label
+// only - no hours or pay are worked out from any of them.
+export const ABSENCE_REASONS = ["SICK", "ANNUAL_LEAVE", "UNPAID", "NOT_IN"] as const;
 export type AbsenceReason = (typeof ABSENCE_REASONS)[number];
-export const ABSENCE_LABEL: Record<AbsenceReason, string> = { SICK: "Sick", NOT_IN: "Not in" };
+// The choices when marking, in this order (the Sign-ins page's picker); parseMark accepts only these.
+export const MARK_REASONS = ["SICK", "ANNUAL_LEAVE", "UNPAID"] as const;
+export type MarkReason = (typeof MARK_REASONS)[number];
+export const ABSENCE_LABEL: Record<AbsenceReason, string> = { SICK: "Sick", ANNUAL_LEAVE: "Annual leave", UNPAID: "Unpaid absence", NOT_IN: "Not in" };
 export const absenceLabel = (reason: string) => ABSENCE_LABEL[reason as AbsenceReason] ?? "Not in";
 export const isAbsenceReason = (v: unknown): v is AbsenceReason => typeof v === "string" && (ABSENCE_REASONS as readonly string[]).includes(v);
+export const isMarkReason = (v: unknown): v is MarkReason => typeof v === "string" && (MARK_REASONS as readonly string[]).includes(v);
+export const PICK_REASON_REFUSAL = "Pick Sick, Annual leave or Unpaid absence.";
+export const NOT_IN_RETIRED_REFUSAL = "\"Not in\" is no longer a choice - pick Sick, Annual leave or Unpaid absence.";
 
 export const ABSENCE_LIMITS = {
   /** The optional note on a mark. */
@@ -83,7 +93,7 @@ export const onOfficeList = (r: { type: string; category: string | null; active:
   r.type === "PERSONNEL" && r.active && r.category === "Office" && isWeekday(date);
 export const NOT_ALLOCATED_REFUSAL = "They aren't on the board that day - only someone allocated (or on the Office list) can be marked.";
 
-export type MarkInput = { resourceId: string; date: string; reason: AbsenceReason; note: string | null };
+export type MarkInput = { resourceId: string; date: string; reason: MarkReason; note: string | null };
 export function parseMark(body: unknown, today: string): { ok: true; value: MarkInput } | { ok: false; error: string } {
   const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const resourceId = typeof b.resourceId === "string" ? b.resourceId.trim() : "";
@@ -94,7 +104,9 @@ export function parseMark(body: unknown, today: string): { ok: true; value: Mark
   // (an old week is the office's to fix through the timesheet), nothing further ahead.
   const r = markDateRefusal(date, today);
   if (r) return { ok: false, error: r };
-  if (!isAbsenceReason(b.reason)) return { ok: false, error: "Pick Sick or Not in." };
+  // 30 Nov 2026: only the three choices - "Not in" stays readable on old marks but can't be picked again.
+  if (b.reason === "NOT_IN") return { ok: false, error: NOT_IN_RETIRED_REFUSAL };
+  if (!isMarkReason(b.reason)) return { ok: false, error: PICK_REASON_REFUSAL };
   const note = typeof b.note === "string" ? b.note.replace(/\s+/g, " ").trim() : "";
   if (note.length > ABSENCE_LIMITS.noteMax) return { ok: false, error: `Keep the note under ${ABSENCE_LIMITS.noteMax} characters.` };
   const bad = note ? textRefusal(note) : null;

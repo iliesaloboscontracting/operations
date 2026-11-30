@@ -176,7 +176,7 @@ export default function PayrollPage() {
           {/* Sick / Not in (23 Nov 2026): everyone the office marked this week, someone off all week included - no hours. */}
           {(data.absences ?? []).length > 0 && (
             <section className="mb-4 rounded-xl border border-edge bg-panel p-3 text-xs" data-testid="pay-absences">
-              <div className="mb-1 text-sm font-semibold text-gray-100">Sick / Not in <span className="font-normal text-gray-500">· marked by the office · no hours · {data.absences!.length}</span></div>
+              <div className="mb-1 text-sm font-semibold text-gray-100">Absences <span className="font-normal text-gray-500">· marked by the office · no hours · {data.absences!.length}</span></div>
               <ul className="space-y-0.5 text-gray-300">
                 {data.absences!.map((a) => (
                   <li key={a.id}>
