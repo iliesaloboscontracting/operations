@@ -4,7 +4,7 @@
 //   (1) Links: GET answers a SUPERVISOR link and a HANDOVER link on its own job only (DRIVER, POSTER, OFFICE, switched-off,
 //       expired and made-up links 404, nothing saved); the link home says `siteDocs` on those two only.
 //   (2) Office uploads by their bytes: a PDF plan, a JPEG plan, a PDF SWMS (v1); HTML called a PDF, a JPEG SWMS 400; the
-//       Building Agent, a VIEWER and a DIRECTOR 403. Files: the link opens its own project's plan (application/pdf,
+//       a VIEWER and a DIRECTOR 403 (the Building Agent uploads since 1 Dec 2026). Files: the link opens its own project's plan (application/pdf,
 //       nosniff, inline, a CSP), never another project's or an archived one (404).
 //   (3) The crew picker: today's sign-ins on that job, people only - not another job's, a removed or rejected sign-in, a
 //       truck sign-in or the supervisor; a person not signed in can't sign anything (400).
@@ -159,6 +159,9 @@ export default {
       const photoPId = (await photoP.json().catch(() => ({})))?.file?.id ?? "-";
       const planQ = await up("ADMIN", { projectId: Q.id, kind: "PLAN", title: "Other job plan", fileName: "q.pdf", dataUrl: dataUrl("application/pdf", PDF("q")) });
       const planQId = (await planQ.json().catch(() => ({})))?.file?.id ?? "-";
+      // 1 Dec 2026 (Ilies: "this rule doesnt apply to documents created using claude"): the Building Agent uploads the documents
+      // it prepares - on the other job, so this project's plan list below is unchanged.
+      t.status(await up("OPS_AI", { projectId: Q.id, kind: "PLAN", title: "Agent plan", fileName: "a.pdf", dataUrl: dataUrl("application/pdf", PDF("a")) }), 201, "the Building Agent can upload a document it prepared (1 Dec 2026)");
       const v1r = await up("MANAGER", { projectId: P.id, kind: "SWMS", title: "Demolition SWMS", fileName: "swms.pdf", dataUrl: dataUrl("application/pdf", PDF("swms v1")) });
       const v1 = (await v1r.json().catch(() => ({})))?.file;
       t.ok(v1r.status === 201 && v1?.version === 1, "a SWMS upload is version 1", JSON.stringify(v1));
@@ -167,7 +170,6 @@ export default {
       t.status(await up("MANAGER", { projectId: P.id, kind: "PLAN", title: "Disguised", fileName: "x.png", dataUrl: dataUrl("image/png", PDF("x")) }), 400, "a PDF labelled PNG");
       t.status(await up("MANAGER", { projectId: P.id, kind: "SWMS", title: "Photo SWMS", fileName: "swms.jpg", dataUrl: dataUrl("image/jpeg", JPEG) }), 400, "a JPEG as a SWMS");
       t.status(await up("MANAGER", { projectId: P.id, kind: "PLAN", title: "Plan $500", fileName: "p.pdf", dataUrl: dataUrl("application/pdf", PDF("p")) }), 400, "a $ in the title");
-      t.status(await up("OPS_AI", { projectId: P.id, kind: "PLAN", title: "Agent plan", fileName: "a.pdf", dataUrl: dataUrl("application/pdf", PDF("a")) }), 403, "the Building Agent can't upload");
       for (const who of ["VIEWER", "DIRECTOR", "ACCOUNTS", "YARD", "TIMESHEETS"]) t.status(await up(who, { projectId: P.id, kind: "PLAN", title: "x", fileName: "a.pdf", dataUrl: dataUrl("application/pdf", PDF("a")) }), 403, `${who} can't upload`);
       t.status(await c.req("POST", "/api/site-documents/files", "MANAGER", { projectId: P.id, kind: "PLAN", title: "x", fileName: "a.pdf", dataUrl: dataUrl("application/pdf", PDF("a")) }, { Origin: "https://evil.example" }), 403, "an upload from another site");
       t.ok((await db.siteDocFile.count()) === files0, "nothing saved by any refused upload");
