@@ -18,6 +18,7 @@ import { overLimitNotes } from "./dayLimit/store";
 import { absenceViews, dayKey, markedButSignedIn, markedButSignedInText, tomorrowOf, type AbsenceView } from "./absence/rules";
 import { absencesForDates } from "./absence/store";
 import { preNotDoneIds } from "./prestart/today";
+import { phoneHolds } from "./phoneLock/store";
 
 export type AttendanceFlag =
   | "NO_SIGN_IN" // allocated, never signed in
@@ -46,7 +47,9 @@ export type AttendanceFlag =
   | "MARKED_NOT_IN" // "Marked Sick but signed in" - the sign-in and its hours stand; someone checks the mark
   // 23 Nov 2026 (Ilies: the truck pre-start can't be skipped) - information only: a truck QR sign-in whose truck had no
   // pre-start by its end (or by now). Hours unchanged, never blocks anything (lib/prestart/today.ts).
-  | "PRESTART_NOT_DONE";
+  | "PRESTART_NOT_DONE"
+  // 30 Nov 2026 (phone binding, lib/phoneLock) - a sign-in held TO_CONFIRM for its phone (a new phone / no device id).
+  | "NEW_PHONE";
 
 type AttendanceWithEdits = Prisma.SiteAttendanceGetPayload<{ include: { edits: true } }>;
 
@@ -306,6 +309,17 @@ export async function attendanceForDate(date: string) {
   // Truck QR sign-ins with the pre-start not done (23 Nov 2026) - red on the Sign-ins page. Never fails the page.
   const notDone = await preNotDoneIds(pointRows).catch(() => new Set<string>());
   if (notDone.size) for (const g of points) for (const r of g.rows) if (notDone.has(r.id)) r.flags.push("PRESTART_NOT_DONE");
+  // Phone binding (30 Nov 2026): held for its phone - a known person's new phone, or no device id. While it's TO_CONFIRM:
+  // on a site the supervisor confirms it (their link); an office / yard / truck one the office confirms here (Status ->
+  // Confirmed). Never fails the page.
+  const allRows = [...jobGroups, ...points].flatMap((g) => g.rows);
+  const holds = await phoneHolds(allRows.filter((r) => r.status === "TO_CONFIRM").map((r) => r.id)).catch(() => new Map<string, string>());
+  for (const r of allRows) {
+    const h = holds.get(r.id);
+    if (!h) continue;
+    r.flags.push("NEW_PHONE");
+    r.notes.NEW_PHONE = h === "NO_DEVICE" ? "Phone not recognised (no device id) - check it was them" : "Signed in from a new phone - check it was them";
+  }
   // The Sign-ins page's strip (10 Nov 2026): "N to confirm · N late · N long day · N no sign-in".
   return { jobs: jobGroups, points, summary: flagSummary([...points, ...jobGroups]), otherMarks };
 }

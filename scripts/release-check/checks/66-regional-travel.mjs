@@ -15,7 +15,7 @@
 // third project ("RC regional crew") with a job on Tue 5 Mar 2019, DRIVER / SUPERVISOR links for three people, seeded
 // truck / site / Yard sign-ins and legs, an office-added leg, an approved (reopened, re-approved) week and a payroll review.
 import { noMoney } from "../lib/context.mjs";
-import { makeLink } from "../lib/setup.mjs";
+import { makeLink, ownPhone } from "../lib/setup.mjs";
 
 const HOUR = 3_600_000;
 
@@ -51,6 +51,8 @@ export default {
     // worked-out legs on the night job), so the check would depend on the time of day it runs.
     const supLink = await makeLink(db, "SUPERVISOR", person.id, { createdAt: new Date(jobDate.getTime() - 7 * 86_400_000) });
     const dev = `rc-dev-${tag}`;
+    // Phone binding (30 Nov 2026): snapshot people on made-up phones - each phone set up as theirs first (lib/setup.mjs ownPhone).
+    await ownPhone(db, dev, person); await ownPhone(db, `${dev}-2`, person2); await ownPhone(db, `${dev}-3`, person3);
     const linkSafe = [];
     const travel = async (body) => {
       const r = await c.post("/api/site/in/travel", null, { deviceId: dev, ...body });

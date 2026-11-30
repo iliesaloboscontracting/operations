@@ -13,7 +13,7 @@
 // WRITES on the test copy: two projects with three jobs, allocations, a supervisor link and poster, sign-ins (seeded
 // and real), tip runs, one approved far-past week (2020-08-03) and one locked week (2020-08-10) - weeks no other check uses.
 import { noMoney } from "../lib/context.mjs";
-import { makeLink } from "../lib/setup.mjs";
+import { makeLink, ownPhone } from "../lib/setup.mjs";
 
 const HOUR = 3_600_000;
 const sydneyHour = (d = new Date()) => Number(new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney", hour: "2-digit", hourCycle: "h23" }).format(d));
@@ -57,9 +57,13 @@ export default {
     const supPost = async (body) => keep(await c.post(c.site(supLink, "/signin"), null, body));
     const qr = async (jobId) => (await supGet()).body?.jobs?.find((j) => j.id === jobId)?.qrUrl?.match(/\/in\/([^/?#]+)$/)?.[1] ?? "none";
     const dev = `rc95-${tag}`;
+    // Phone binding (30 Nov 2026): each person signs in on their own (made-up) phone - the tipper's is `dev` (its travel
+    // pass is tied to it); these are snapshot people, so the phones are set up as theirs first (lib/setup.mjs ownPhone).
+    const devOf = (who) => (who === tipper.id ? dev : `${dev}-${String(who).slice(-10)}`);
+    for (const p of [ticked, tipper]) await ownPhone(db, devOf(p.id), p);
     const scanSign = async (code, jobId, action, who, extra = {}) => {
       const scan = await keep(await c.get(`/api/site/in/${encodeURIComponent(code)}`, null));
-      return keep(await c.post("/api/site/in/sign", null, { ticket: scan.body?.ticket, jobId, action, resourceId: who, deviceId: dev, gps: { status: "DENIED" }, ...extra }));
+      return keep(await c.post("/api/site/in/sign", null, { ticket: scan.body?.ticket, jobId, action, resourceId: who, deviceId: devOf(who), gps: { status: "DENIED" }, ...extra }));
     };
     const tip = async (body) => keep(await c.post("/api/site/in/tip", null, { deviceId: dev, ...body }));
     const hour = sydneyHour();

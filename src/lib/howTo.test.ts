@@ -120,7 +120,7 @@ test("the button names in the guides are the screens' real labels", () => {
   }
   assert.ok(link.includes(`: "Check my toolbox"`), "site link tile: Check my toolbox");
   const crew = src("src/components/site/SignInCrew.tsx");
-  for (const label of ["Tick in", "Tick out", "Select all on site", "Hand over", "Wasn&apos;t here", "Confirm all", "Signed in from the poster - confirm"]) assert.ok(crew.includes(label), `Sign in crew: ${label}`);
+  for (const label of ["Tick in", "Tick out", "Select all on site", "Hand over", "Wasn&apos;t here", "Confirm all", "Signed in from the poster or a new phone - confirm"]) assert.ok(crew.includes(label), `Sign in crew: ${label}`);
   assert.ok(src("src/components/site/ApproveHours.tsx").includes("Approve the day") && src("src/components/site/ApproveHours.tsx").includes("Changed since you approved"));
   assert.ok(src("src/components/site/VoiceNote.tsx").includes("Talk through your day") && src("src/components/site/VoiceNote.tsx").includes("Fill my log from this"));
   assert.ok(src("src/components/site/HireCheck.tsx").includes(`STILL_NEEDED: "Still needed", FINISHED: "Finished", NOT_ON_SITE: "Not on site"`));

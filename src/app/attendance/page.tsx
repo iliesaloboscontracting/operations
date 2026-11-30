@@ -9,6 +9,7 @@ import PosterPanel from "@/components/attendance/PosterPanel";
 import TravelLegs from "@/components/attendance/TravelLegs";
 import TipRuns from "@/components/attendance/TipRuns";
 import SigninMessagesPanel from "@/components/attendance/SigninMessagesPanel";
+import PhonesPanel from "@/components/attendance/PhonesPanel";
 import type { AttendanceData, AttendanceJob } from "@/components/attendance/types";
 import { flagSummary, type SigninFlagSummary } from "@/lib/signinFlags";
 import { isMarked, unexplained } from "@/lib/absence/rules";
@@ -34,7 +35,7 @@ function Tile({ label, value, tone = "" }: { label: string; value: number; tone?
 type FilterKey = keyof SigninFlagSummary;
 const ROW_FILTER: Record<Exclude<FilterKey, "noSignIn">, string[]> = { toConfirm: ["TO_CONFIRM"], late: ["LATE_IN"], longDay: ["LONG_SHIFT", "LONG_DAY"], location: ["NO_LOCATION", "FAR_FROM_SITE"] };
 const STRIP: { key: FilterKey; label: string; showing: string }[] = [
-  { key: "toConfirm", label: "to confirm", showing: "poster sign-ins waiting for the supervisor" },
+  { key: "toConfirm", label: "to confirm", showing: "poster and new-phone sign-ins waiting to be confirmed" },
   { key: "late", label: "late", showing: "signed in over an hour after the start" },
   { key: "longDay", label: "long day", showing: "signed out over 2h after the finish, or over 12h" },
   { key: "noSignIn", label: "no sign-in", showing: "on the board with no sign-in anywhere that day" },
@@ -142,7 +143,7 @@ export default function AttendancePage() {
           <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-5">
             <Tile label={date === data.today ? "On site now" : "Didn't sign out"} value={has(date === data.today ? "STILL_ON" : "NO_SIGN_OUT")} tone={date === data.today ? "text-emerald-400" : "text-amber-500"} />
             <Tile label="Signed in" value={rows.filter((r) => r.status !== "REJECTED").length} />
-            <Tile label="Poster - to confirm" value={has("TO_CONFIRM")} tone="text-amber-500" />
+            <Tile label="To confirm" value={has("TO_CONFIRM")} tone="text-amber-500" />
             {/* Not counting anyone marked Sick / Not in for the day (23 Nov 2026) */}
             <Tile label="Expected, not signed in" value={groups.reduce((n, j) => n + unexplained(j.noShows).length, 0)} tone="text-amber-500" />
             <Tile label="Other flags" value={has("NOT_ALLOCATED") + has("SHARED_PHONE") + has("MOVED") + has("ODD_HOURS") + has("LONG_DAY") + has("MARKED_NOT_IN")} tone="text-amber-500" />
@@ -207,6 +208,8 @@ export default function AttendancePage() {
               {/* Message at sign-in (23 Nov 2026): Managers, Admins and the coordinator, as "Not in today". */}
               {canMark && <SigninMessagesPanel />}
               <PosterPanel projects={projects} vehicles={vehicles} posters={data.posters} canEdit={canEdit} onChanged={load} />
+              {/* Phone binding (30 Nov 2026): who each crew phone is set up for; Managers / Admins release one. */}
+              <PhonesPanel canEdit={canEdit} />
             </div>
           </div>
         </>

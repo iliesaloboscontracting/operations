@@ -194,3 +194,16 @@ export async function makeLinks(db) {
   if (office) out.office = { ...(await makeLink(db, "OFFICE", office.resourceId)), resourceId: office.resourceId }; else out.missing.push("no personal OFFICE link in the snapshot");
   return out;
 }
+
+// Phone binding (30 Nov 2026, lib/phoneLock): a check that signs a REAL snapshot person in from a made-up phone gives that
+// phone to them first (on the test copy) - otherwise their real phone makes it "a new phone" and the sign-in is held to
+// confirm. Only when the candidate has phone binding (the PhoneBinding table); a phone already set up is left as it is.
+export async function ownPhone(db, deviceId, person) {
+  if (!db.phoneBinding) return;
+  const now = new Date();
+  await db.phoneBinding.upsert({
+    where: { deviceId },
+    create: { deviceId, personKey: `R:${person.id}`, name: person.name, status: "BOUND", source: "FIRST_SIGN_IN", boundAt: now, lastUsedAt: now },
+    update: {},
+  }).catch(() => {});
+}

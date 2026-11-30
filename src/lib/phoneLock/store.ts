@@ -1,0 +1,328 @@
+// Phone binding - the database side (rules: lib/phoneLock/rules.ts). One PhoneBinding row per phone holds its current
+// owner; PhoneBindingEvent keeps every change (append-only). Nothing here deletes anything.
+//
+// A phone with no row yet (every phone in use before 30 Nov 2026) takes its owner from its sign-ins the first time it is
+// used: the most CONFIRMED phone sign-ins on it in the last 60 days, ties to the most recent (rules.ts deriveOwner) -
+// the row is written then (source HISTORY). Until then the Phones list works it out the same way, without writing.
+//
+// A PENDING phone (a known person's new phone) is settled whenever it, or its person, is looked at: its sign-in
+// confirmed -> the phone is theirs and their other phones are let go (REPLACED); rejected / removed -> the phone is let
+// go (NOT_CONFIRMED). No confirm path (supervisor link, office edit, removal) has to know about phones.
+import { Prisma, type PhoneBinding } from "@prisma/client";
+import { prisma } from "../prisma";
+import {
+  PHONE_DAYS, PHONE_METHODS, decidePhone, deriveOwner, heldForPhone, maskDevice, pendingOutcome, phoneKeyOf, phoneLockOn, refusalText, validDevice,
+  type PhoneDecision,
+} from "./rules";
+
+const DAY_MS = 86_400_000;
+type Who = { resourceId: string | null; workerName: string; company: string | null };
+type Owner = { personKey: string; name: string | null; pending?: boolean; row: PhoneBinding | null };
+const SYSTEM = "Operations (phone binding)";
+const since = (now: Date) => new Date(now.getTime() - PHONE_DAYS * DAY_MS);
+const confirmedPhoneSignIns = (now: Date) => ({
+  status: "CONFIRMED", removedAt: null, signInMethod: { in: [...PHONE_METHODS] }, signInAt: { gte: since(now) },
+});
+const isUnique = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002";
+const event = (data: { deviceId: string; action: string; personKey?: string | null; name?: string | null; attendanceId?: string | null; reason?: string | null; by?: string }) =>
+  prisma.phoneBindingEvent.create({ data: { by: SYSTEM, ...data } });
+
+// ---------- who owns a phone ----------
+
+// The owner from the phone's sign-ins (no row yet). Read-only.
+async function ownerFromSignIns(deviceId: string, now: Date) {
+  const rows = await prisma.siteAttendance.findMany({
+    where: { deviceId, ...confirmedPhoneSignIns(now) },
+    select: { resourceId: true, workerName: true, company: true, signInAt: true },
+    orderBy: { signInAt: "desc" },
+    take: 500,
+  });
+  return deriveOwner(rows.map((r) => ({ personKey: phoneKeyOf(r), name: r.workerName, signInAt: r.signInAt })));
+}
+
+// A PENDING phone as it stands now (see the top). Returns the row after.
+async function settle(row: PhoneBinding, now: Date): Promise<PhoneBinding> {
+  if (row.status !== "PENDING") return row;
+  // Its held sign-ins since it went PENDING (the first, and any it made while still waiting).
+  const held = await prisma.phoneBindingEvent.findMany({
+    where: { deviceId: row.deviceId, action: "NEW_PHONE", attendanceId: { not: null }, ...(row.boundAt ? { at: { gte: new Date(row.boundAt.getTime() - 60_000) } } : {}) },
+    select: { attendanceId: true },
+    take: 50,
+  });
+  const ids = [...new Set([row.pendingAttendanceId, ...held.map((e) => e.attendanceId)].filter((x): x is string => !!x))];
+  const atts = await prisma.siteAttendance.findMany({ where: { id: { in: ids } }, select: { id: true, status: true, removedAt: true } });
+  const outcome = pendingOutcome(ids.map((id) => atts.find((a) => a.id === id) ?? null));
+  if (outcome === "WAITING") return row;
+  const data = outcome === "CONFIRMED"
+    ? { status: "BOUND", pendingAttendanceId: null, lastUsedAt: now }
+    : { status: "RELEASED", personKey: null, name: null, source: "RELEASED", pendingAttendanceId: null };
+  // Only once (another request may be settling it too).
+  const done = await prisma.phoneBinding.updateMany({ where: { id: row.id, status: "PENDING", personKey: row.personKey }, data });
+  if (done.count === 1) {
+    await event({
+      deviceId: row.deviceId, action: outcome === "CONFIRMED" ? "CONFIRMED" : "NOT_CONFIRMED", personKey: row.personKey, name: row.name, attendanceId: row.pendingAttendanceId,
+      reason: outcome === "CONFIRMED" ? "The new-phone sign-in was confirmed - the phone is theirs" : "The new-phone sign-in wasn't confirmed - the phone is free again",
+    });
+    if (outcome === "CONFIRMED" && row.personKey) await letGoOtherPhones(row.personKey, row.deviceId, now);
+  }
+  return (await prisma.phoneBinding.findUnique({ where: { id: row.id } })) ?? row;
+}
+
+// The person moved to a new phone (its sign-in confirmed): every other phone of theirs is let go (REPLACED) - rows, and
+// phones that are theirs only by their sign-ins (a RELEASED row is written for those, so they stop counting as theirs).
+async function letGoOtherPhones(personKey: string, keepDevice: string, now: Date) {
+  const rows = await prisma.phoneBinding.findMany({ where: { personKey, status: { in: ["BOUND", "PENDING"] }, deviceId: { not: keepDevice } }, take: 50 });
+  for (const r of rows) {
+    const done = await prisma.phoneBinding.updateMany({ where: { id: r.id, personKey, status: r.status }, data: { status: "RELEASED", personKey: null, name: null, source: "RELEASED", pendingAttendanceId: null } });
+    if (done.count === 1) await event({ deviceId: r.deviceId, action: "REPLACED", personKey, name: r.name, reason: "They moved to a new phone" });
+  }
+  for (const d of await signInDevicesOf(personKey, keepDevice, now)) {
+    if (await prisma.phoneBinding.findUnique({ where: { deviceId: d }, select: { id: true } })) continue;
+    const o = await ownerFromSignIns(d, now);
+    if (o?.personKey !== personKey) continue;
+    try {
+      await prisma.phoneBinding.create({ data: { deviceId: d, status: "RELEASED", source: "RELEASED" } });
+      await event({ deviceId: d, action: "REPLACED", personKey, name: o.name, reason: "They moved to a new phone" });
+    } catch (e) {
+      if (!isUnique(e)) throw e; // someone else just wrote it - leave theirs
+    }
+  }
+}
+
+// The phones this person signed in on themselves (confirmed, last 60 days), except one. At most 10.
+async function signInDevicesOf(personKey: string, exceptDevice: string | null, now: Date): Promise<string[]> {
+  const isRegister = personKey.startsWith("R:");
+  const firstWord = personKey.slice(2).split("|")[0].split(" ")[0];
+  const rows = await prisma.siteAttendance.findMany({
+    where: {
+      ...confirmedPhoneSignIns(now), deviceId: { not: null },
+      ...(isRegister ? { resourceId: personKey.slice(2) } : { resourceId: null, workerName: { contains: firstWord } }),
+    },
+    select: { deviceId: true, resourceId: true, workerName: true, company: true },
+    orderBy: { signInAt: "desc" },
+    take: 500,
+  });
+  const out: string[] = [];
+  for (const r of rows) {
+    if (!r.deviceId || r.deviceId === exceptDevice || !validDevice(r.deviceId) || out.includes(r.deviceId)) continue;
+    if (phoneKeyOf(r) !== personKey) continue;
+    out.push(r.deviceId);
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
+// The phone's current owner: its row (BOUND / PENDING - after settling), nobody (RELEASED), or - no row yet - its sign-ins.
+async function ownerOf(deviceId: string, now: Date): Promise<Owner | null> {
+  let row = await prisma.phoneBinding.findUnique({ where: { deviceId } });
+  if (row) {
+    row = await settle(row, now);
+    // The owner may have moved to another phone since (a PENDING one of theirs confirmed elsewhere).
+    if (row.personKey && (await settlePersonPending(row.personKey, deviceId, now))) row = (await prisma.phoneBinding.findUnique({ where: { deviceId } })) ?? row;
+    return row.status === "RELEASED" || !row.personKey ? null : { personKey: row.personKey, name: row.name, pending: row.status === "PENDING", row };
+  }
+  const o = await ownerFromSignIns(deviceId, now);
+  return o ? { ...o, row: null } : null;
+}
+// Settles the person's other PENDING phones; true when one of them was confirmed (their phones changed).
+async function settlePersonPending(personKey: string, exceptDevice: string, now: Date): Promise<boolean> {
+  const rows = await prisma.phoneBinding.findMany({ where: { personKey, status: "PENDING", deviceId: { not: exceptDevice } }, take: 10 });
+  let moved = false;
+  for (const r of rows) if ((await settle(r, now)).status === "BOUND") moved = true;
+  return moved;
+}
+
+// Whether the person already has a phone of their own, other than this one: a row bound (or pending) to them, or a phone
+// they signed in on that is theirs by its sign-ins (no row - a row for someone else, or RELEASED, means it isn't theirs).
+async function hasOtherPhone(personKey: string, deviceId: string, now: Date): Promise<boolean> {
+  await settlePersonPending(personKey, deviceId, now);
+  if (await prisma.phoneBinding.count({ where: { personKey, status: { in: ["BOUND", "PENDING"] }, deviceId: { not: deviceId } } })) return true;
+  for (const d of await signInDevicesOf(personKey, deviceId, now)) {
+    if (await prisma.phoneBinding.findUnique({ where: { deviceId: d }, select: { id: true } })) continue;
+    if ((await ownerFromSignIns(d, now))?.personKey === personKey) return true;
+  }
+  return false;
+}
+
+// ---------- the sign-in route ----------
+
+export type PhoneCheck = { decision: PhoneDecision; deviceId: string | null; who: string; owner: Owner | null };
+
+// Before a phone sign-in / sign-out / status: what this phone may do for this person. Writes only to settle a PENDING one.
+export async function checkPhone(deviceId: string | null, who: Who, now = new Date()): Promise<PhoneCheck> {
+  const key = phoneKeyOf(who);
+  if (!phoneLockOn()) return { decision: { kind: "OFF" }, deviceId, who: key, owner: null };
+  if (!validDevice(deviceId)) return { decision: { kind: "NO_DEVICE" }, deviceId: null, who: key, owner: null };
+  const owner = await ownerOf(deviceId, now);
+  const other = owner ? false : await hasOtherPhone(key, deviceId, now);
+  return { decision: decidePhone({ on: true, deviceOk: true, owner, who: key, hasOtherPhone: other }), deviceId, who: key, owner };
+}
+// The refusal's words (owner's first name only), or null.
+export const phoneRefusal = (c: PhoneCheck) => (c.decision.kind === "REFUSE" ? refusalText(c.decision.ownerName) : null);
+export const phoneHeld = (c: PhoneCheck) => heldForPhone(c.decision);
+
+// After the sign-in / sign-out is saved (attendanceId): the phone's binding. Never throws - the sign-in already stands.
+// Returns true when the phone turned out to be someone else's a moment ago (two people on one fresh phone at once):
+// that sign-in has been set TO_CONFIRM for the supervisor / office.
+export async function bindPhone(c: PhoneCheck, attendanceId: string, name: string, now = new Date()): Promise<boolean> {
+  try {
+    const d = c.decision;
+    if (d.kind === "NO_DEVICE") {
+      if (phoneLockOn()) await event({ deviceId: "none", action: "NO_DEVICE", attendanceId, personKey: c.who, name, reason: "No usable device id - held for the supervisor / office" });
+      return false;
+    }
+    if (!c.deviceId || (d.kind !== "OWNER" && d.kind !== "OWNER_PENDING" && d.kind !== "FIRST" && d.kind !== "NEW_PHONE")) return false;
+    const deviceId = c.deviceId;
+    if (d.kind === "OWNER_PENDING") {
+      // Still waiting: this one is held too, and confirming any of them makes the phone theirs.
+      if (c.owner?.row) await prisma.phoneBinding.update({ where: { id: c.owner.row.id }, data: { lastUsedAt: now } });
+      await event({ deviceId, action: "NEW_PHONE", personKey: c.who, name, attendanceId, reason: "Signed in again on the new phone while it waits to be confirmed" });
+      return false;
+    }
+    if (d.kind === "OWNER") {
+      if (c.owner?.row) {
+        await prisma.phoneBinding.update({ where: { id: c.owner.row.id }, data: { lastUsedAt: now } });
+        return false;
+      }
+      // Theirs by its sign-ins: written down now.
+      try {
+        await prisma.phoneBinding.create({ data: { deviceId, personKey: c.who, name: c.owner?.name ?? name, status: "BOUND", source: "HISTORY", boundAt: now, lastUsedAt: now } });
+        await event({ deviceId, action: "BOUND", personKey: c.who, name: c.owner?.name ?? name, attendanceId, reason: "Its owner from its sign-ins (most confirmed in 60 days)" });
+      } catch (e) {
+        if (!isUnique(e)) throw e;
+      }
+      return false;
+    }
+    const pending = d.kind === "NEW_PHONE";
+    const data = {
+      personKey: c.who, name, status: pending ? "PENDING" : "BOUND", source: pending ? "NEW_PHONE" : "FIRST_SIGN_IN",
+      pendingAttendanceId: pending ? attendanceId : null, boundAt: now, lastUsedAt: now,
+    };
+    let won = false;
+    const released = await prisma.phoneBinding.findUnique({ where: { deviceId }, select: { id: true, status: true } });
+    if (released) {
+      won = released.status === "RELEASED" && (await prisma.phoneBinding.updateMany({ where: { id: released.id, status: "RELEASED" }, data })).count === 1;
+    } else {
+      try {
+        await prisma.phoneBinding.create({ data: { deviceId, ...data } });
+        won = true;
+      } catch (e) {
+        if (!isUnique(e)) throw e;
+      }
+    }
+    if (won) {
+      await event({
+        deviceId, action: pending ? "NEW_PHONE" : "BOUND", personKey: c.who, name, attendanceId,
+        reason: pending ? "A new phone for someone who already has one - waiting for the supervisor / office to confirm" : "The first person it signed in",
+      });
+      return false;
+    }
+    // Someone else got this phone a moment ago: unless it's this same person, the sign-in waits to be confirmed.
+    const now2 = await prisma.phoneBinding.findUnique({ where: { deviceId }, select: { personKey: true } });
+    if (now2?.personKey === c.who) return false;
+    await prisma.siteAttendance.update({ where: { id: attendanceId }, data: { status: "TO_CONFIRM" } });
+    await event({ deviceId, action: "AT_ONCE", personKey: c.who, name, attendanceId, reason: "Two people signed in on this fresh phone at the same moment - held to confirm" });
+    return true;
+  } catch (e) {
+    console.error(`phone binding: couldn't record the phone for sign-in ${attendanceId} (${e instanceof Prisma.PrismaClientKnownRequestError ? e.code : "error"})`);
+    return false;
+  }
+}
+
+// ---------- the office (Sign-ins -> Phones) ----------
+
+export type PhoneRow = {
+  ref: string; // B:<binding id> | A:<a sign-in id on the phone> (a phone that is someone's by its sign-ins, no row yet)
+  phone: string; // masked - the last 4 characters
+  owner: string;
+  status: "BOUND" | "PENDING" | "FROM_SIGN_INS";
+  since: string | null;
+  lastUsed: string | null;
+  people: number; // different people signed in on it (phone sign-ins, last 60 days, any status)
+};
+export type PhoneEventRow = { at: string; action: string; phone: string; name: string | null; reason: string | null; by: string };
+
+export async function listPhones(now = new Date()): Promise<{ phones: PhoneRow[]; history: PhoneEventRow[] }> {
+  for (const r of await prisma.phoneBinding.findMany({ where: { status: "PENDING" }, take: 200 })) await settle(r, now);
+  const [rows, signIns] = await Promise.all([
+    prisma.phoneBinding.findMany({ take: 2000, orderBy: { updatedAt: "desc" } }),
+    prisma.siteAttendance.findMany({
+      where: { deviceId: { not: null }, signInMethod: { in: [...PHONE_METHODS] }, signInAt: { gte: since(now) } },
+      select: { id: true, deviceId: true, resourceId: true, workerName: true, company: true, status: true, removedAt: true, signInAt: true, signOutAt: true },
+      orderBy: { signInAt: "desc" },
+      take: 10_000,
+    }),
+  ]);
+  const byDevice = new Map<string, typeof signIns>();
+  for (const s of signIns) if (s.deviceId && validDevice(s.deviceId)) byDevice.set(s.deviceId, [...(byDevice.get(s.deviceId) ?? []), s]);
+  const rowOf = new Map(rows.map((r) => [r.deviceId, r]));
+  const last = (list: typeof signIns | undefined, extra: Date | null) =>
+    [...(list ?? []).flatMap((s) => [s.signInAt, s.signOutAt]), extra].filter((d): d is Date => !!d).reduce<Date | null>((m, d) => (!m || d > m ? d : m), null);
+  const people = (list: typeof signIns | undefined) => new Set((list ?? []).map((s) => phoneKeyOf(s))).size;
+  const phones: PhoneRow[] = [];
+  for (const r of rows) {
+    if (r.status === "RELEASED" || !r.personKey) continue;
+    const list = byDevice.get(r.deviceId);
+    phones.push({ ref: `B:${r.id}`, phone: maskDevice(r.deviceId), owner: r.name ?? "", status: r.status === "PENDING" ? "PENDING" : "BOUND", since: r.boundAt?.toISOString() ?? null, lastUsed: last(list, r.lastUsedAt)?.toISOString() ?? null, people: people(list) });
+  }
+  for (const [deviceId, list] of byDevice) {
+    if (rowOf.has(deviceId)) continue;
+    const confirmed = list.filter((s) => s.status === "CONFIRMED" && !s.removedAt);
+    const o = deriveOwner(confirmed.map((s) => ({ personKey: phoneKeyOf(s), name: s.workerName, signInAt: s.signInAt })));
+    if (!o) continue;
+    phones.push({ ref: `A:${list[0].id}`, phone: maskDevice(deviceId), owner: o.name, status: "FROM_SIGN_INS", since: null, lastUsed: last(list, null)?.toISOString() ?? null, people: people(list) });
+  }
+  phones.sort((a, b) => b.people - a.people || (b.lastUsed ?? "").localeCompare(a.lastUsed ?? ""));
+  const events = await prisma.phoneBindingEvent.findMany({
+    where: { action: { in: ["RELEASED", "REPLACED", "NOT_CONFIRMED", "CONFIRMED", "NEW_PHONE", "AT_ONCE"] } },
+    orderBy: { at: "desc" },
+    take: 30,
+  });
+  return {
+    phones,
+    history: events.map((e) => ({ at: e.at.toISOString(), action: e.action, phone: e.deviceId === "none" ? "-" : maskDevice(e.deviceId), name: e.name, reason: e.reason, by: e.by })),
+  };
+}
+
+// The office lets a phone go (Manager+, with a reason): the next person to sign in on it becomes its owner.
+export async function releasePhone(ref: unknown, reason: string, by: string, now = new Date()): Promise<{ error: string } | { ok: true; owner: string | null }> {
+  if (typeof ref !== "string" || !/^[AB]:[A-Za-z0-9_-]{1,64}$/.test(ref)) return { error: "Pick a phone from the list." };
+  let deviceId: string | null = null;
+  if (ref.startsWith("B:")) deviceId = (await prisma.phoneBinding.findUnique({ where: { id: ref.slice(2) }, select: { deviceId: true } }))?.deviceId ?? null;
+  else deviceId = (await prisma.siteAttendance.findUnique({ where: { id: ref.slice(2) }, select: { deviceId: true } }))?.deviceId ?? null;
+  if (!deviceId || !validDevice(deviceId)) return { error: "That phone isn't on the list any more - refresh." };
+  const row = await prisma.phoneBinding.findUnique({ where: { deviceId } });
+  const data = { status: "RELEASED", personKey: null, name: null, source: "RELEASED", pendingAttendanceId: null };
+  if (row) {
+    if (row.status === "RELEASED") return { error: "That phone has already been released." };
+    const done = await prisma.phoneBinding.updateMany({ where: { id: row.id, status: row.status, personKey: row.personKey }, data });
+    if (done.count !== 1) return { error: "That phone just changed - refresh and try again." };
+    await event({ deviceId, action: "RELEASED", personKey: row.personKey, name: row.name, attendanceId: row.pendingAttendanceId, reason, by });
+    return { ok: true, owner: row.name };
+  }
+  const o = await ownerFromSignIns(deviceId, now);
+  if (!o) return { error: "That phone isn't set up for anyone." };
+  try {
+    await prisma.phoneBinding.create({ data: { deviceId, ...data } });
+  } catch (e) {
+    if (isUnique(e)) return { error: "That phone just changed - refresh and try again." };
+    throw e;
+  }
+  await event({ deviceId, action: "RELEASED", personKey: o.personKey, name: o.name, reason, by });
+  return { ok: true, owner: o.name };
+}
+
+// ---------- the flags ----------
+
+// Sign-ins held because of the phone: NEW_PHONE (a known person's new phone, or two at once on a fresh one) or
+// NO_DEVICE (no usable device id). For the Sign-ins page and the supervisor's "to confirm" list.
+export async function phoneHolds(attendanceIds: readonly string[]): Promise<Map<string, "NEW_PHONE" | "NO_DEVICE">> {
+  const out = new Map<string, "NEW_PHONE" | "NO_DEVICE">();
+  if (!attendanceIds.length) return out;
+  const events = await prisma.phoneBindingEvent.findMany({
+    where: { attendanceId: { in: [...attendanceIds] }, action: { in: ["NEW_PHONE", "AT_ONCE", "NO_DEVICE"] } },
+    select: { attendanceId: true, action: true },
+  });
+  for (const e of events) if (e.attendanceId) out.set(e.attendanceId, e.action === "NO_DEVICE" ? "NO_DEVICE" : "NEW_PHONE");
+  return out;
+}

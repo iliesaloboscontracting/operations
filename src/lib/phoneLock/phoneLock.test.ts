@@ -1,0 +1,140 @@
+// Phone binding (30 Nov 2026, Ilies: "approve the phone sign-in rule") - the plain rules. The database side (binding,
+// settling, release, the sign-in route) is checked end to end by scripts/release-check/checks/117-phone-lock.mjs.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  NEW_PHONE_POINT, NEW_PHONE_SITE, NOT_YOU_TEXT, PHONE_DAYS, PHONE_METHODS, decidePhone, deriveOwner, firstNameOf, heldForPhone, heldText, maskDevice,
+  pendingOutcome, phoneKeyOf, phoneLockOn, refusalText, releaseReason, validDevice,
+} from "./rules";
+
+const at = (h: number, day = 1) => new Date(Date.UTC(2026, 10, day, h));
+const on = { on: true, deviceOk: true };
+
+test("the person: a register person by id, labour hire by the typed name + company (tidied)", () => {
+  assert.equal(phoneKeyOf({ resourceId: "res1", workerName: "Sam Smith", company: null }), "R:res1");
+  assert.equal(phoneKeyOf({ resourceId: null, workerName: "  Joe   Bloggs ", company: "Advanced Labour Hire" }), "H:joe bloggs|advanced labour hire");
+  assert.equal(
+    phoneKeyOf({ resourceId: null, workerName: "JOE BLOGGS", company: "advanced  labour hire" }),
+    phoneKeyOf({ resourceId: null, workerName: "joe bloggs", company: "Advanced Labour Hire" }),
+    "case and spacing don't make a different person",
+  );
+  assert.notEqual(phoneKeyOf({ resourceId: null, workerName: "Joe Bloggs", company: "Advanced" }), phoneKeyOf({ resourceId: null, workerName: "Joe Bloggs", company: "Other Co" }), "same name, other company = another person");
+});
+
+test("the owner from a phone's sign-ins: the most confirmed in 60 days, ties to the most recent", () => {
+  assert.equal(deriveOwner([]), null, "no confirmed sign-ins: nobody");
+  const rows = [
+    { personKey: "R:a", name: "Alex A", signInAt: at(7, 1) },
+    { personKey: "R:a", name: "Alex A", signInAt: at(7, 2) },
+    { personKey: "R:b", name: "Ben B", signInAt: at(7, 3) },
+  ];
+  assert.deepEqual(deriveOwner(rows), { personKey: "R:a", name: "Alex A" }, "two beats one, even if the one is later");
+  const tie = [...rows, { personKey: "R:b", name: "Ben B", signInAt: at(7, 4) }];
+  assert.deepEqual(deriveOwner(tie), { personKey: "R:b", name: "Ben B" }, "a tie goes to the most recent");
+  const tie2 = [{ personKey: "R:b", name: "Ben B", signInAt: at(6, 1) }, { personKey: "R:a", name: "Alex A", signInAt: at(9, 1) }];
+  assert.equal(deriveOwner(tie2)?.personKey, "R:a", "1-1: the later one");
+  assert.equal(PHONE_DAYS, 60);
+  assert.deepEqual([...PHONE_METHODS], ["SUPERVISOR_QR", "POSTER", "POINT"], "phone paths only - never MANUAL tick-ins or the office");
+});
+
+test("a bound phone refuses anyone else; the owner goes through as before", () => {
+  const owner = { personKey: "R:a", name: "Alex Andrews" };
+  assert.deepEqual(decidePhone({ ...on, owner, who: "R:a", hasOtherPhone: false }), { kind: "OWNER" });
+  assert.deepEqual(decidePhone({ ...on, owner, who: "R:b", hasOtherPhone: false }), { kind: "REFUSE", ownerName: "Alex Andrews" });
+  assert.equal(decidePhone({ ...on, owner, who: "R:b", hasOtherPhone: true }).kind, "REFUSE", "...whether or not they have a phone of their own");
+  // Labour hire on a phone bound to a register person, and the other way round.
+  assert.equal(decidePhone({ ...on, owner, who: "H:joe bloggs|advanced", hasOtherPhone: false }).kind, "REFUSE");
+  const hireOwner = { personKey: "H:joe bloggs|advanced", name: "Joe Bloggs" };
+  assert.equal(decidePhone({ ...on, owner: hireOwner, who: "H:joe bloggs|advanced", hasOtherPhone: false }).kind, "OWNER", "hire: the same name + company is the owner");
+  assert.equal(decidePhone({ ...on, owner: hireOwner, who: "H:jo bloggs|advanced", hasOtherPhone: false }).kind, "REFUSE", "hire: another name is someone else");
+  assert.equal(decidePhone({ ...on, owner: hireOwner, who: "R:a", hasOtherPhone: false }).kind, "REFUSE");
+  assert.equal(heldForPhone({ kind: "OWNER" }), false, "the owner is never held");
+  assert.equal(heldForPhone({ kind: "REFUSE", ownerName: "x" }), false);
+});
+
+test("an unbound phone: the first-ever person binds straight away; a known person's new phone is held to confirm", () => {
+  const first = decidePhone({ ...on, owner: null, who: "R:a", hasOtherPhone: false });
+  assert.deepEqual(first, { kind: "FIRST" });
+  assert.equal(heldForPhone(first), false, "first person on a fresh phone: counts straight away");
+  const fresh = decidePhone({ ...on, owner: null, who: "R:a", hasOtherPhone: true });
+  assert.deepEqual(fresh, { kind: "NEW_PHONE" });
+  assert.equal(heldForPhone(fresh), true, "a new phone for someone with a phone: held TO_CONFIRM");
+  // Still waiting: the same phone signing them in again is held again (it never skips the check).
+  const again = decidePhone({ ...on, owner: { personKey: "R:a", name: "Alex", pending: true }, who: "R:a", hasOtherPhone: true });
+  assert.deepEqual(again, { kind: "OWNER_PENDING" });
+  assert.equal(heldForPhone(again), true);
+  assert.equal(decidePhone({ ...on, owner: { personKey: "R:a", name: "Alex", pending: true }, who: "R:b", hasOtherPhone: false }).kind, "REFUSE", "a waiting phone still refuses anyone else");
+});
+
+test("no usable device id: held to confirm, nothing bound; PHONE_LOCK=off: as before", () => {
+  const none = decidePhone({ on: true, deviceOk: false, owner: null, who: "R:a", hasOtherPhone: false });
+  assert.deepEqual(none, { kind: "NO_DEVICE" });
+  assert.equal(heldForPhone(none), true, "stripping the device id is not a way round the rule");
+  const off = decidePhone({ on: false, deviceOk: true, owner: { personKey: "R:a", name: "Alex" }, who: "R:b", hasOtherPhone: true });
+  assert.deepEqual(off, { kind: "OFF" });
+  assert.equal(heldForPhone(off), false);
+  assert.equal(phoneLockOn({}), true, "on unless switched off");
+  assert.equal(phoneLockOn({ PHONE_LOCK: "off" }), false);
+  assert.equal(phoneLockOn({ PHONE_LOCK: " OFF " }), false);
+  assert.equal(phoneLockOn({ PHONE_LOCK: "on" }), true);
+});
+
+test("device ids are untrusted strings: [A-Za-z0-9_-]{6,64}", () => {
+  assert.equal(validDevice("rc117abc"), true);
+  assert.equal(validDevice("3f0c2a1e-5b7d-4c11-9a2b-0e8f7d6c5b4a"), true, "a UUID");
+  for (const bad of [undefined, null, 12345678, "", "short", "has space here", "semi;colon00", "x".repeat(65), "<script>alert</script>"]) assert.equal(validDevice(bad), false, String(bad));
+});
+
+test("the refusal names the owner by first name only", () => {
+  assert.equal(refusalText("Alex Andrews"), "This phone is set up for Alex. Ask your supervisor to tick you in.");
+  assert.equal(firstNameOf("  Mary-Jane   O'Neil Smith "), "Mary-Jane");
+  assert.equal(firstNameOf(""), "someone else");
+  assert.equal(firstNameOf(null), "someone else");
+  assert.ok(!refusalText("Alex Andrews").includes("Andrews"), "never the surname");
+  assert.equal(firstNameOf("<b>Bob</b> Jones"), "bBobb", "no markup characters");
+  assert.ok(firstNameOf("A".repeat(50)).length <= 20, "short");
+  assert.ok(!/\$/.test(refusalText("$500 Bob")), "no amount");
+});
+
+test("posters and points follow the same rules - only the words of a held one differ", () => {
+  for (const method of ["SUPERVISOR_QR", "POSTER", "POINT"]) {
+    assert.equal(decidePhone({ ...on, owner: { personKey: "R:a", name: "Alex" }, who: "R:b", hasOtherPhone: false }).kind, "REFUSE", method);
+  }
+  assert.equal(heldText({ kind: "NEW_PHONE" }, "SUPERVISOR_QR"), NEW_PHONE_SITE);
+  assert.equal(heldText({ kind: "NEW_PHONE" }, "POSTER"), NEW_PHONE_SITE);
+  assert.equal(heldText({ kind: "NEW_PHONE" }, "POINT"), NEW_PHONE_POINT, "a point's goes to the office");
+  assert.equal(NEW_PHONE_SITE, "New phone - your supervisor will confirm this sign-in.");
+  assert.equal(heldText({ kind: "OWNER" }, "POSTER"), null);
+  assert.equal(heldText({ kind: "FIRST" }, "POINT"), null);
+  assert.ok(heldText({ kind: "NO_DEVICE" }, "SUPERVISOR_QR")?.includes("supervisor"));
+  assert.ok(heldText({ kind: "NO_DEVICE" }, "POINT")?.includes("office"));
+  assert.equal(NOT_YOU_TEXT, "Only the office can change who this phone is for.");
+});
+
+test("the supervisor's tick-in and the office are not phone paths", () => {
+  // The route only checks phones for its own methods; MANUAL / OFFICE never reach it, and the owner's own history comes
+  // from the phone methods only.
+  for (const m of ["MANUAL", "OFFICE"]) assert.equal((PHONE_METHODS as readonly string[]).includes(m), false, m);
+});
+
+test("a waiting new phone: one confirmed -> theirs; every one rejected / removed -> let go; else waiting", () => {
+  const c = { status: "CONFIRMED", removedAt: null }, w = { status: "TO_CONFIRM", removedAt: null }, r = { status: "REJECTED", removedAt: null };
+  const removed = { status: "CONFIRMED", removedAt: new Date() };
+  assert.equal(pendingOutcome([w]), "WAITING");
+  assert.equal(pendingOutcome([c]), "CONFIRMED");
+  assert.equal(pendingOutcome([w, c]), "CONFIRMED", "any one confirmed");
+  assert.equal(pendingOutcome([r]), "NOT_CONFIRMED");
+  assert.equal(pendingOutcome([r, null, removed]), "NOT_CONFIRMED", "rejected, gone or removed");
+  assert.equal(pendingOutcome([r, w]), "WAITING", "one still waiting");
+  assert.equal(pendingOutcome([]), "NOT_CONFIRMED");
+});
+
+test("the office: phones masked to the last 4; a release needs a plain reason", () => {
+  assert.equal(maskDevice("3f0c2a1e-5b7d-4c11-9a2b-0e8f7d6c5b4a"), "…5b4a");
+  assert.equal(maskDevice("abcdef").length, 5);
+  assert.equal(releaseReason("New phone, gave this one to his son"), "New phone, gave this one to his son");
+  assert.equal(releaseReason("  ok  "), null, "too short");
+  assert.equal(releaseReason(undefined), null);
+  assert.equal(releaseReason("Paid $50 for it"), null, "no amounts");
+  assert.equal(releaseReason("x".repeat(500))?.length, 200);
+});

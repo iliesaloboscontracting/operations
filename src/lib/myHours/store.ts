@@ -40,8 +40,11 @@ async function phonePeople(deviceId: string, now = new Date()) {
 // A pass for the sign-in just saved (the sign-in reply): a register person's ALLOCATED sign-in on a supervisor's live QR,
 // from a phone that hasn't signed in more than 2 people in 30 days (lib/myHours/rules.ts mayGetPass) - never an office /
 // yard / truck point, a site poster (confirmed or not) or a typed-name hire worker. Never throws.
-export async function passForSignIn(signIn: { resourceId: string | null; allocated: boolean }, deviceId: string | null, method: string) {
+export async function passForSignIn(signIn: { resourceId: string | null; allocated: boolean; status?: string }, deviceId: string | null, method: string) {
   try {
+    // Phone binding (30 Nov 2026): a sign-in held for its phone (a new phone, TO_CONFIRM) gets no pass here - the phone
+    // claims it once the supervisor has confirmed it (a claim needs a CONFIRMED sign-in).
+    if (signIn.status !== undefined && signIn.status !== "CONFIRMED") return {};
     const base = { method, resourceId: signIn.resourceId, deviceIdOk: validDeviceId(deviceId), allocated: signIn.allocated };
     if (!mayGetPass({ ...base, phonePeople: [] })) return {}; // nothing to look up
     if (!mayGetPass({ ...base, phonePeople: await phonePeople(deviceId!) })) return {};

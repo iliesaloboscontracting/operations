@@ -114,9 +114,19 @@ export default {
     t.ok(inF.status === 200 && inF.body?.ok === true && attF?.allocated === false && inF.body?.hoursPass === undefined, "MH-002: a supervisor-QR sign-in on a job they aren't allocated to goes through but gives no pass", `${inF.status} ${attF?.allocated}`);
     t.status(await claim({ resourceId: F.id }, dev("f")), 404, "MH-002: ...and nothing to claim from it");
 
-    // MH-002 (b): one phone signs in X, Y, then Z - the third gets no pass; the first two keep theirs.
+    // MH-002 (b): one phone signs in X, Y, then Z - the third gets no pass; the first two keep theirs. Since the phone
+    // binding (30 Nov 2026, lib/phoneLock) a phone signs in its owner only, so the office releases it between them (the
+    // way a phone changes hands now) - MH-002 still counts everyone the phone signed in over 30 days.
+    const releaseM = async () => {
+      const list = await c.json("/api/attendance/phones", "MANAGER");
+      const ref = list.body?.phones?.find((p) => p.phone === `…${dev("m").slice(-4)}`)?.ref;
+      t.status(await c.post("/api/attendance/phones", "MANAGER", { ref, reason: "Release check - phone changes hands" }), 200, "MH-002: the office releases the shared phone");
+    };
+    const phoneLock = c.hasPath("src/lib/phoneLock/rules.ts");
     const inX = await qrIn({ resourceId: X.id }, dev("m"));
+    if (phoneLock) await releaseM();
     const inY = await qrIn({ resourceId: Y.id }, dev("m"));
+    if (phoneLock) await releaseM();
     const inZ = await qrIn({ resourceId: Z.id }, dev("m"));
     t.ok(typeof inX.body?.hoursPass?.pass === "string" && typeof inY.body?.hoursPass?.pass === "string", "MH-002: one phone - the first and second people get a pass", `${inX.status} ${inY.status}`);
     t.ok(inZ.status === 200 && inZ.body?.ok === true && inZ.body?.hoursPass === undefined, "MH-002: the third different person on that phone signs in but gets no pass", `${inZ.status}`);

@@ -1041,6 +1041,7 @@ model SiteAttendance {
   @@index([date])
   @@index([resourceId])
   @@index([place])
+  @@index([deviceId]) // phone binding (30 Nov 2026): a phone's sign-ins, to find its owner
 }
 
 // Every office change to a sign-in: what, from, to, why, who.
@@ -3393,4 +3394,49 @@ model IntakeRelayCall {
 
   @@index([at])
   @@index([outcome, at])
+}
+
+// Phone binding (30 Nov 2026, Ilies: "approve the phone sign-in rule" - "The only person that should be able to sign in
+// anyone else or like tick those guys would be the supervisors or anybody with that supervisor link"; src/lib/phoneLock/):
+// a crew phone (the browser's own device id, lib/signinDevice.ts) signs in ONE person - its owner. One row per phone,
+// the phone's CURRENT owner: BOUND, PENDING (a known person's new phone - its sign-in waits for the supervisor / office
+// to confirm) or RELEASED (the office let it go, or a new-phone sign-in wasn't confirmed - the next person to sign in on
+// it becomes the owner). Never deleted; every change is a PhoneBindingEvent row. A phone with no row yet takes its owner
+// from its sign-ins (the most CONFIRMED phone sign-ins in the last 60 days, ties to the most recent) the first time it
+// is used after this change.
+model PhoneBinding {
+  id                  String   @id @default(cuid())
+  deviceId            String   @unique
+  personKey           String? // R:<resourceId> | H:<name>|<company> (tidied, lower case); null when RELEASED
+  name                String? // the owner's name as signed in - shown to the office; the phone only ever gets the first name
+  status              String // BOUND | PENDING | RELEASED
+  source              String // FIRST_SIGN_IN | HISTORY | NEW_PHONE | RELEASED - how it got its current owner
+  pendingAttendanceId String? // PENDING: the new-phone sign-in waiting to be confirmed
+  boundAt             DateTime?
+  lastUsedAt          DateTime?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([personKey])
+  @@index([status])
+}
+
+// Append-only history of PhoneBinding (who, when, why) - nothing updates or deletes a row.
+// action: BOUND (first person / from its sign-ins) | NEW_PHONE (a known person's new phone, waiting) | CONFIRMED (that
+// sign-in was confirmed - the phone is theirs) | REPLACED (their old phone, let go when the new one was confirmed) |
+// NOT_CONFIRMED (the new-phone sign-in was rejected / removed - the phone is let go) | RELEASED (the office) |
+// AT_ONCE (two people signed in on a fresh phone at the same moment - the second one was set to be confirmed)
+model PhoneBindingEvent {
+  id           String   @id @default(cuid())
+  deviceId     String
+  action       String
+  personKey    String?
+  name         String?
+  attendanceId String?
+  reason       String?
+  by           String
+  at           DateTime @default(now())
+
+  @@index([deviceId, at])
+  @@index([attendanceId])
 }

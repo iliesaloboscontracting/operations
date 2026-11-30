@@ -77,7 +77,7 @@ export type AttendanceData = {
 };
 
 export const FLAG_LABEL: Record<string, string> = {
-  TO_CONFIRM: "Poster - to confirm",
+  TO_CONFIRM: "To confirm",
   REJECTED: "Wasn't here",
   NOT_ALLOCATED: "Not allocated here",
   NO_HIRE_TILE: "No labour hire tile here",
@@ -97,6 +97,7 @@ export const FLAG_LABEL: Record<string, string> = {
   OVER_DAY_LIMIT: "Over days-a-week limit", // 12 Nov 2026 - the words: "Over 3-day limit (4th day this week)"
   MARKED_NOT_IN: "Marked not in but signed in", // 23 Nov 2026 - the words: "Marked Sick but signed in"
   PRESTART_NOT_DONE: "Pre-start not done", // 23 Nov 2026 - a truck QR sign-in with the truck's pre-start not sent (red)
+  NEW_PHONE: "New phone - to confirm", // 30 Nov 2026 - phone binding: a known person's new phone (or no device id); the words say which
 };
 export const METHOD_LABEL: Record<string, string> = {
   SUPERVISOR_QR: "Supervisor QR",

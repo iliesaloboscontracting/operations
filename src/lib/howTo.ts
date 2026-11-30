@@ -119,7 +119,7 @@ const SIGN_IN_CREW: HowToSection = {
 
 const POSTER_CONFIRM: HowToSection = {
   title: "Confirm poster sign-ins",
-  intro: "Crew who sign in on the site poster wait for you to confirm them. They're under the QR on Sign in crew: \"Signed in from the poster - confirm\".",
+  intro: "Crew who sign in on the site poster, or on a new phone, wait for you to confirm them. They're under the QR on Sign in crew: \"Signed in from the poster or a new phone - confirm\".",
   steps: [
     // HT-002 (Ilies, 24 Nov 2026): Confirm all only when everyone listed was there.
     { text: "Only tap Confirm all if everyone listed was on site. Any with a warning (no location, or far from site) are left for you to check one by one." },
@@ -241,7 +241,7 @@ export const SIGNIN_GUIDE: HowToGuide = {
         { lead: "Tap Sign in.", text: "Moving somewhere new? Scan the next QR and tap Sign in - the last one closes by itself." },
         { lead: "Finished for the day?", text: "Scan and tap Sign out - once, at the very end." },
       ],
-      after: "Signed in from the site poster? Your supervisor confirms it.",
+      after: "Signed in from the site poster? Your supervisor confirms it. Your phone signs in you only - on someone else's phone, ask your supervisor to tick you in. A new phone? Your supervisor confirms that sign-in, then the phone is yours.",
     },
     TRUCK_CHECKS,
     REGIONAL,

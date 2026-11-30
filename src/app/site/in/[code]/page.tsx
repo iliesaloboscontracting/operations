@@ -14,6 +14,7 @@ import { claimHoursPass, deviceId, forgetMe, ME_KEY, PASS_KEY, saveHoursPass, st
 import { looksLikeLobos } from "@/lib/staffMatch";
 import { OTHER_COMPANY } from "@/lib/labourHire/rules";
 import { requiredTimeoutMessage } from "@/lib/prestart/rules";
+import { NOT_YOU_TEXT } from "@/lib/phoneLock/rules";
 
 // Crew sign-in: the page a worker's phone opens after scanning the
 // supervisor's QR or the site poster. First time they pick their name (or
@@ -41,7 +42,10 @@ export default function CrewSignInPage({ params: paramsP }: { params: Promise<{ 
   const [dead, setDead] = useState<string | null>(null);
   const [jobId, setJobId] = useState("");
   const [me, setMe] = useState<Me | null>(null);
-  const [status, setStatus] = useState<{ signedIn: boolean; since: string | null; signInClosed?: string } | null>(null);
+  // Phone binding (30 Nov 2026): refused = this phone is someone else's (the owner's first name only); phoneMine = it's
+  // this person's ("Not you?" then says only the office can change it); newPhone = the sign-in will be held to confirm.
+  const [status, setStatus] = useState<{ signedIn: boolean; since: string | null; signInClosed?: string; refused?: string; phoneMine?: boolean; newPhone?: string } | null>(null);
+  const [notYou, setNotYou] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -239,14 +243,22 @@ export default function CrewSignInPage({ params: paramsP }: { params: Promise<{ 
             <div className="text-lg font-semibold text-gray-100">
               {"hire" in me ? `${me.hire.name} (${me.hire.company})` : me.name}
             </div>
-            <button className="mt-1 text-sm text-gray-400 underline" onClick={() => { forgetMe(); setMe(null); setStatus(null); setHasHours(false); }}>
+            {/* Phone binding (30 Nov 2026): on a phone that's this person's, only the office can change who it's for. A phone
+                set up for someone else (refused) can still switch name - the server lets only its owner in. */}
+            <button className="mt-1 text-sm text-gray-400 underline" onClick={() => {
+              if (status?.phoneMine) return setNotYou(true);
+              forgetMe(); setMe(null); setStatus(null); setHasHours(false); setNotYou(false);
+            }}>
               Not you?
             </button>
+            {notYou && status?.phoneMine && <p className="mt-1 text-sm text-amber-300" data-testid="not-you-office">{NOT_YOU_TEXT}</p>}
           </div>
           {hasHours && <MyHoursLink />}
           {error && <div className="rounded-lg bg-red-900/30 px-3 py-2 text-sm text-red-300">{error}</div>}
           {!status ? (
             <div className="py-6 text-center text-gray-500"><Loader2 className="mx-auto animate-spin" /></div>
+          ) : status.refused ? (
+            <div className="rounded-xl border border-red-500/50 bg-red-900/30 px-4 py-3 text-base text-red-200" data-testid="phone-refused">{status.refused}</div>
           ) : status.signedIn ? (
             <>
               <p className="text-center text-sm text-gray-400">Signed in since {status.since}</p>
@@ -260,6 +272,7 @@ export default function CrewSignInPage({ params: paramsP }: { params: Promise<{ 
             <Closed text={(status.signInClosed || job?.signInClosed)!} />
           ) : (
             <>
+              {status.newPhone && <div className="rounded-xl border border-amber-500/50 bg-amber-500/10 px-4 py-3 text-sm text-amber-200" data-testid="new-phone">{status.newPhone}</div>}
               <button className={`${big} bg-brand-600`} disabled={busy} onClick={() => act("IN")}>
                 {busy ? <Loader2 className="animate-spin" /> : <LogIn />} Sign in
               </button>

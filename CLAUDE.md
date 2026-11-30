@@ -301,6 +301,29 @@ business, without becoming unnecessarily complicated.
   phone, 60 per address. MH-005: new phones get a `crypto.randomUUID()` device id (old ids still work). localStorage
   `lobos-hours-pass`; "Not you?" clears it with the name and the travel pass (`forgetMe`). "Share my week" = plain text
   built on the phone (`shareText`), navigator.share or copy. Release check `115-my-hours`.
+  **Phone binding** (30 Nov 2026, Ilies: "approve the phone sign-in rule" - "The only person that should be able to sign
+  in anyone else or like tick those guys would be the supervisors or anybody with that supervisor link"; `src/lib/phoneLock/`,
+  `PhoneBinding` + append-only `PhoneBindingEvent`): **a phone signs in its owner, and only its owner** - every phone path
+  (supervisor QR, site poster, office / yard / truck point; IN, OUT and STATUS) checks the device id (untrusted,
+  `[A-Za-z0-9_-]{6,64}`). The person = `R:<resourceId>`, or labour hire `H:<name>|<company>` (tidied, lower case). Anyone
+  else on a bound phone: 409 "This phone is set up for <first name>. Ask your supervisor to tick you in." (first name only,
+  nothing saved; STATUS says `refused`). The owner's own sign-out always works; the supervisor signs others out. **Owner**:
+  the first person a fresh phone signs in (FIRST_SIGN_IN); a phone with no row yet (all phones before this) = the person
+  with the most CONFIRMED phone sign-ins on it in 60 days, ties to the most recent - written down at its next use (HISTORY).
+  **New phone**: someone who already has a phone of their own (bound to them, or theirs by its sign-ins) signing in on
+  another, unbound phone still gets in - held TO_CONFIRM ("New phone - your supervisor will confirm this sign-in.";
+  at a point "the office will confirm"), the phone PENDING (refuses others; any more sign-ins on it held too), no hours /
+  travel pass until it's theirs. On a site the supervisor confirms it on their link (warning "New phone - check it's them",
+  never in Confirm all); a point's the office confirms on Sign-ins (Status -> Confirmed, flag NEW_PHONE). Confirmed -> the
+  phone is theirs and their old phone is let go (REPLACED - the next person on it owns it); rejected / removed -> the new
+  phone is let go (NOT_CONFIRMED). Settled lazily whenever the phone or its person is looked at - no confirm path knows
+  about phones. No usable device id = held TO_CONFIRM, nothing bound (NO_DEVICE). "Not you?" on the owner's phone says
+  "Only the office can change who this phone is for." (a phone showing someone it refuses can still switch name).
+  **Office**: Sign-ins -> **Phones** (`/api/attendance/phones`; GET = the Sign-ins page's guard, so the coordinator reads
+  it; POST release = Managers / Admins, never the coordinator or Operations AI): owner, phone as its last 4 only, status,
+  last used, people seen in 60 days, history; **Release phone** with a reason (no $) - the next person to sign in on it
+  becomes the owner. MANUAL tick-ins and office edits are untouched; My hours' MH-002 unchanged. Kill switch
+  `PHONE_LOCK=off` (sign-in exactly as before). Release check `117-phone-lock`.
 - **Site requests** (added 2026-10-21, `/requests`, `src/lib/siteRequests.ts`,
   `requestTypes.ts`; since 25 Oct 2026 the queries and actions to and from
   the directors and accounts (`OFFICE_KINDS`) have their own board,

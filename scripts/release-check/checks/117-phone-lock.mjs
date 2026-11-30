@@ -1,0 +1,248 @@
+// Phone binding (Ilies, 30 Nov 2026: "approve the phone sign-in rule" - "The only person that should be able to sign in
+// anyone else or like tick those guys would be the supervisors or anybody with that supervisor link"). lib/phoneLock.
+//   (1) A fresh phone binds to the first person it signs in (counts straight away). Anyone else on it - sign-in, sign-out
+//       or status, on the supervisor's QR, a site poster or a point - is refused 409 with the owner's FIRST name only and
+//       nothing is saved; the owner signs in and out as before; "Not you?" (phoneMine) on the owner's phone.
+//   (2) A known person's new phone: the sign-in goes through held TO_CONFIRM ("New phone - your supervisor will confirm
+//       this sign-in."), no hours / travel pass, the phone waits (PENDING) and refuses anyone else; on the supervisor's
+//       link it carries the "New phone" warning and "Confirm all" skips it; the Sign-ins page flags it NEW_PHONE. Once
+//       the supervisor confirms it the phone is theirs and their old phone is let go (REPLACED) - the next person on it
+//       owns it. A rejected one lets the new phone go (NOT_CONFIRMED).
+//   (3) Points: a new phone at the yard is held for the OFFICE ("the office will confirm"), the office confirms it on
+//       Sign-ins (Status -> Confirmed, with a reason) and the phone is theirs.
+//   (4) Labour hire: the typed name + company is the person (case / spacing don't matter; another name is refused).
+//   (5) Existing phones: one with no binding takes its owner from its sign-ins (most CONFIRMED in 60 days) - someone
+//       else is refused, the owner's next sign-in writes the binding (source HISTORY).
+//   (6) No device id: held TO_CONFIRM, nothing bound.
+//   (7) The supervisor's tick-in is unaffected (no phone, no binding).
+//   (8) The office Phones list (/api/attendance/phones): Managers / Admins and the coordinator read it (the Sign-ins page's
+//       guard); a VIEWER 403, no login 401; phones masked to the last 4 (never the full id); Release phone: Managers /
+//       Admins only (coordinator 403, Operations AI 403), a reason needed (no $), a made-up ref 400, a second release
+//       400; released -> the next person to sign in on it becomes the owner; every change in PhoneBindingEvent.
+//   (9) No $ in any phone reply; no outbound call.
+// WRITES on the test copy: made-up people (a supervisor + crew, two hire workers typed), a project with a job today, a
+// supervisor link, a site poster, a yard point, sign-ins (two seeded last week on an old phone), phone bindings and their
+// events; at the end everyone is signed out, links revoked and people switched off.
+import { readFileSync } from "node:fs";
+import { noMoney } from "../lib/context.mjs";
+import { makeLink } from "../lib/setup.mjs";
+
+const NEW_PHONE_SITE = "New phone - your supervisor will confirm this sign-in.";
+const NEW_PHONE_POINT = "New phone - the office will confirm this sign-in.";
+const NEW_PHONE_WARNING = "New phone - check it's them";
+const addDays = (iso, n) => new Date(new Date(iso + "T12:00:00Z").getTime() + n * 86_400_000).toISOString().slice(0, 10);
+const refusal = (first) => `This phone is set up for ${first}. Ask your supervisor to tick you in.`;
+
+export default {
+  id: "phone-lock", title: "Phone binding: a phone signs in its owner only (QR, poster, points; in and out), a known person's new phone is held to confirm, the office releases a phone",
+  writes: true, timeoutMs: 300_000,
+  applies: (c) => c.hasPath("src/lib/phoneLock/rules.ts") || "needs lib/phoneLock",
+  async run(t, c) {
+    const db = c.db;
+    if (!db) return t.block("no test database handle");
+    const net = () => { try { return readFileSync(c.p.netLog, "utf8").split("\n").filter(Boolean).length; } catch { return 0; } };
+    const net0 = net();
+    const tag = Date.now().toString(36);
+    const today = c.today;
+    const phone = []; // every reply a phone got
+    const people = [], links = [];
+    const keep = async (r) => { const text = await r.text().catch(() => ""); phone.push(text); let body = null; try { body = JSON.parse(text); } catch { /* not JSON */ } return { status: r.status, body, text }; };
+
+    const P = await db.project.create({ data: { name: `RC phone lock ${tag}`, status: "ACTIVE", unpaidBreakMinutes: 30 } });
+    const job = await db.job.create({ data: { projectId: P.id, title: P.name, date: new Date(`${today}T00:00:00.000Z`), shift: "DAY", status: "ACTIVE", startTime: "1am", endTime: "10pm" } });
+    const mk = async (x) => { const r = await db.resource.create({ data: { type: "PERSONNEL", category: "Labourer", role: "General labour", status: "AVAILABLE", name: `Rc117${x} Tester${tag}` } }); people.push(r.id); return r; };
+    const S = await mk("s"), A = await mk("a"), B = await mk("b"), C = await mk("c"), D = await mk("d"), E = await mk("e"), F = await mk("f"), G = await mk("g"), K = await mk("k"), L = await mk("l"), M = await mk("m"), N = await mk("n");
+    for (const r of [S, A, B, C, D, E, F, K, L]) await db.assignment.create({ data: { jobId: job.id, resourceId: r.id } });
+    const sup = await makeLink(db, "SUPERVISOR", S.id); links.push(sup.id);
+    const poster = await makeLink(db, "POSTER", null, { projectId: P.id }); links.push(poster.id);
+    const yard = await makeLink(db, "POSTER", null, { place: "YARD" }); links.push(yard.id);
+    const dev = (x) => `rc117${x}${tag}`;
+    const qr = async () => {
+      const s = await c.json(c.site(sup, "/signin"), null);
+      phone.push(JSON.stringify(s.body ?? {}));
+      return s.body?.jobs?.find((j) => j.id === job.id)?.qrUrl?.match(/\/in\/([^/?#]+)$/)?.[1] ?? "none";
+    };
+    const sign = async (code, jobId, action, who, deviceId) => {
+      const scan = await c.json(`/api/site/in/${encodeURIComponent(code)}`, null);
+      phone.push(JSON.stringify(scan.body ?? {}));
+      return keep(await c.post("/api/site/in/sign", null, { ticket: scan.body?.ticket, jobId, action, ...(deviceId !== undefined ? { deviceId } : {}), gps: { status: "DENIED" }, ...who }));
+    };
+    const onQr = async (action, who, deviceId) => sign(await qr(), job.id, action, who, deviceId);
+    const atYard = (action, who, deviceId) => sign(yard.secret, yard.id, action, who, deviceId);
+    const onPoster = (action, who, deviceId) => sign(poster.secret, job.id, action, who, deviceId);
+    const lastRow = (resourceId, extra = {}) => db.siteAttendance.findFirst({ where: { resourceId, ...extra }, orderBy: { signInAt: "desc" } });
+    const binding = (deviceId) => db.phoneBinding.findUnique({ where: { deviceId } });
+    const rows = async (resourceId) => db.siteAttendance.count({ where: { resourceId } });
+    const first = (r) => r.name.split(" ")[0];
+
+    try {
+      // (1) A fresh phone binds to its first person.
+      const inA = await onQr("IN", { resourceId: A.id }, dev("a"));
+      t.ok(inA.status === 200 && !(inA.body?.message ?? "").includes("confirm"), "a fresh phone: the first person signs in (counts straight away)", `${inA.status} ${inA.text.slice(0, 120)}`);
+      const rowA = await lastRow(A.id);
+      t.ok(rowA?.status === "CONFIRMED", "...CONFIRMED", rowA?.status);
+      const bA = await binding(dev("a"));
+      t.ok(bA?.status === "BOUND" && bA.personKey === `R:${A.id}` && bA.source === "FIRST_SIGN_IN", "...and the phone is now theirs (BOUND, FIRST_SIGN_IN)", `${bA?.status} ${bA?.source}`);
+      t.ok((await db.phoneBindingEvent.count({ where: { deviceId: dev("a"), action: "BOUND" } })) === 1, "...one BOUND event kept");
+
+      // Someone else on that phone: refused, first name only, nothing saved - in, out and status; QR and poster.
+      const before = await rows(B.id);
+      const stB = await onQr("STATUS", { resourceId: B.id }, dev("a"));
+      t.ok(stB.status === 200 && stB.body?.refused === refusal(first(A)) && stB.body?.signedIn === false, "another person's STATUS on A's phone: refused with A's first name", `${stB.status} ${stB.text.slice(0, 160)}`);
+      const inB = await onQr("IN", { resourceId: B.id }, dev("a"));
+      t.ok(inB.status === 409 && inB.body?.error === refusal(first(A)), "...sign-in on the supervisor's QR: 409 with the plain words", `${inB.status} ${inB.body?.error ?? ""}`);
+      t.ok(!inB.text.includes(A.name.split(" ").slice(1).join(" ")) && !inB.text.includes(A.id), "...never more than A's first name (no surname, no id)");
+      const posterB = await onPoster("IN", { resourceId: B.id }, dev("a"));
+      t.status(posterB, 409, "...on the site poster: refused too");
+      const yardB = await atYard("IN", { resourceId: B.id }, dev("a"));
+      t.status(yardB, 409, "...at the yard point: refused too");
+      t.ok((await rows(B.id)) === before, "...and nothing was saved for them", `${before} -> ${await rows(B.id)}`);
+      const stA = await onQr("STATUS", { resourceId: A.id }, dev("a"));
+      t.ok(stA.status === 200 && stA.body?.signedIn === true && stA.body?.phoneMine === true, "the owner's STATUS: signed in, phoneMine ('Not you?' says only the office can change it)", stA.text.slice(0, 160));
+
+      // B on their own fresh phone, then signed in on A's phone - B's sign-OUT from A's phone is refused; B's own works.
+      t.status(await onQr("IN", { resourceId: B.id }, dev("b")), 200, "B signs in on their own fresh phone");
+      t.status(await onQr("OUT", { resourceId: B.id }, dev("a")), 409, "B signing OUT on A's phone: refused (ask the supervisor)");
+      t.ok(!(await lastRow(B.id))?.signOutAt, "...B is still signed in");
+      t.status(await onQr("OUT", { resourceId: B.id }, dev("b")), 200, "B's own phone signs B out");
+      t.status(await onQr("OUT", { resourceId: A.id }, dev("a")), 200, "the owner signs out on their phone as before");
+
+      // (2) A known person's new phone: held to confirm, no passes, refuses others; the supervisor's link warns; Confirm all skips it.
+      const inA2 = await onQr("IN", { resourceId: A.id }, dev("a2"));
+      t.ok(inA2.status === 200 && (inA2.body?.message ?? "").includes(NEW_PHONE_SITE), "A on a new phone: signs in with 'New phone - your supervisor will confirm this sign-in.'", `${inA2.status} ${inA2.body?.message ?? inA2.body?.error ?? ""}`);
+      t.ok(inA2.body?.hoursPass === undefined && inA2.body?.travelPass === undefined, "...no hours / travel pass while it's held");
+      const rowA2 = await lastRow(A.id);
+      t.ok(rowA2?.status === "TO_CONFIRM" && rowA2.deviceId === dev("a2"), "...held TO_CONFIRM", rowA2?.status);
+      t.ok((await binding(dev("a2")))?.status === "PENDING", "...the new phone waits (PENDING)");
+      t.ok((await binding(dev("a")))?.status === "BOUND", "...the old phone is still A's until it's confirmed");
+      const stA2 = await onQr("STATUS", { resourceId: A.id }, dev("a2"));
+      t.ok(stA2.body?.phoneMine === true && stA2.body?.newPhone === NEW_PHONE_SITE, "...A's STATUS on it: theirs, still held", stA2.text.slice(0, 160));
+      t.status(await onQr("IN", { resourceId: C.id }, dev("a2")), 409, "...a waiting new phone refuses anyone else");
+      const supView = await c.json(c.site(sup, "/signin"), null);
+      const waiting = supView.body?.jobs?.find((j) => j.id === job.id)?.toConfirm?.find((x) => x.id === rowA2?.id);
+      t.ok(waiting?.warning?.includes(NEW_PHONE_WARNING), "the supervisor's link lists it to confirm with 'New phone - check it's them'", waiting?.warning ?? "not listed");
+      const all = await keep(await c.post(c.site(sup, "/signin"), null, { action: "CONFIRM_ALL", jobId: job.id }));
+      t.ok(all.status === 200 && (await db.siteAttendance.findUnique({ where: { id: rowA2.id } }))?.status === "TO_CONFIRM", "...'Confirm all' leaves it for one-by-one", `${all.status} ${all.text.slice(0, 100)}`);
+      const day = await c.json(`/api/attendance?date=${today}`, "MANAGER");
+      const flagged = day.body?.jobs?.find((j) => j.id === job.id)?.rows?.find((r) => r.id === rowA2.id);
+      t.ok(flagged?.flags?.includes("NEW_PHONE") && flagged.flags.includes("TO_CONFIRM"), "the Sign-ins page flags it NEW_PHONE (to confirm)", JSON.stringify(flagged?.flags ?? null));
+      // The supervisor confirms: the new phone is A's, the old one is let go - the next person on it owns it.
+      t.status(await keep(await c.post(c.site(sup, "/signin"), null, { action: "CONFIRM", attendanceId: rowA2.id })), 200, "the supervisor confirms A's new-phone sign-in");
+      const stA2b = await onQr("STATUS", { resourceId: A.id }, dev("a2"));
+      t.ok(stA2b.body?.phoneMine === true && !stA2b.body?.newPhone, "...A's new phone is now simply theirs (not held)", stA2b.text.slice(0, 160));
+      t.ok((await binding(dev("a2")))?.status === "BOUND" && (await binding(dev("a")))?.status === "RELEASED", "...new phone BOUND, the old one RELEASED (replaced)", `${(await binding(dev("a2")))?.status} / ${(await binding(dev("a")))?.status}`);
+      t.ok((await db.phoneBindingEvent.count({ where: { deviceId: dev("a"), action: "REPLACED" } })) === 1 && (await db.phoneBindingEvent.count({ where: { deviceId: dev("a2"), action: "CONFIRMED" } })) === 1, "...CONFIRMED and REPLACED kept in the history");
+      const inC = await onQr("IN", { resourceId: C.id }, dev("a"));
+      t.ok(inC.status === 200 && (await lastRow(C.id))?.status === "CONFIRMED" && (await binding(dev("a")))?.personKey === `R:${C.id}`, "A's old phone: the next person on it (C, no phone yet) becomes its owner", `${inC.status}`);
+      t.status(await onQr("IN", { resourceId: A.id }, dev("a")), 409, "...and A is now refused on their old phone");
+      t.status(await onQr("OUT", { resourceId: C.id }, dev("a")), 200, "C signs out");
+      t.status(await onQr("OUT", { resourceId: A.id }, dev("a2")), 200, "A signs out on the new phone");
+
+      // A rejected new phone lets the phone go.
+      t.status(await onQr("IN", { resourceId: D.id }, dev("d")), 200, "D signs in on their phone");
+      t.status(await onQr("OUT", { resourceId: D.id }, dev("d")), 200, "...and out");
+      t.status(await onQr("IN", { resourceId: D.id }, dev("d2")), 200, "D on a new phone: held");
+      const rowD2 = await lastRow(D.id);
+      t.status(await keep(await c.post(c.site(sup, "/signin"), null, { action: "REJECT", attendanceId: rowD2?.id })), 200, "the supervisor says D wasn't here");
+      const inE = await onQr("IN", { resourceId: E.id }, dev("d2"));
+      t.ok(inE.status === 200 && (await lastRow(E.id))?.status === "CONFIRMED" && (await binding(dev("d2")))?.personKey === `R:${E.id}`, "a rejected new phone is let go - the next person (E) owns it", `${inE.status} ${(await binding(dev("d2")))?.status}`);
+      t.ok((await db.phoneBindingEvent.count({ where: { deviceId: dev("d2"), action: "NOT_CONFIRMED" } })) === 1, "...NOT_CONFIRMED kept");
+      t.ok((await binding(dev("d")))?.personKey === `R:${D.id}`, "...D keeps their old phone");
+      t.status(await onQr("OUT", { resourceId: E.id }, dev("d2")), 200, "E signs out");
+
+      // (3) Points: a new phone at the yard goes to the office.
+      t.status(await atYard("IN", { resourceId: G.id }, dev("g")), 200, "G signs in at the yard on their phone");
+      t.status(await atYard("OUT", { resourceId: G.id }, dev("g")), 200, "...and out");
+      const inG2 = await atYard("IN", { resourceId: G.id }, dev("g2"));
+      t.ok(inG2.status === 200 && (inG2.body?.message ?? "").includes(NEW_PHONE_POINT), "G on a new phone at the yard: 'New phone - the office will confirm this sign-in.'", inG2.body?.message ?? inG2.text.slice(0, 120));
+      const rowG2 = await lastRow(G.id);
+      t.ok(rowG2?.status === "TO_CONFIRM", "...held TO_CONFIRM (a point normally counts straight away)", rowG2?.status);
+      const yday = await c.json(`/api/attendance?date=${today}`, "MANAGER");
+      const pRow = yday.body?.points?.flatMap((g) => g.rows)?.find((r) => r.id === rowG2?.id);
+      t.ok(pRow?.flags?.includes("NEW_PHONE"), "...the Sign-ins page shows it under Office, yard & trucks, flagged NEW_PHONE", JSON.stringify(pRow?.flags ?? null));
+      t.status(await keep(await c.patch(`/api/attendance/${rowG2?.id}`, "MANAGER", { status: "CONFIRMED", reason: "New phone checked" })), 200, "the office confirms it (Status -> Confirmed, with a reason)");
+      const stG2 = await atYard("STATUS", { resourceId: G.id }, dev("g2"));
+      t.ok(stG2.body?.phoneMine === true && !stG2.body?.newPhone && (await binding(dev("g2")))?.status === "BOUND", "...the new phone is G's", stG2.text.slice(0, 160));
+      t.status(await atYard("OUT", { resourceId: G.id }, dev("g2")), 200, "G signs out");
+
+      // (4) Labour hire: the typed name + company.
+      const hire = { name: `Kim Rc${tag} Lee`, company: "Advanced Labour Hire" };
+      t.status(await onQr("IN", { hire }, dev("h")), 200, "a labour hire worker signs in on a fresh phone");
+      t.ok((await binding(dev("h")))?.personKey?.startsWith("H:"), "...the phone is theirs by name + company");
+      const otherHire = await onQr("IN", { hire: { name: `Sam Rc${tag} Lee`, company: "Advanced Labour Hire" } }, dev("h"));
+      t.ok(otherHire.status === 409 && otherHire.body?.error === refusal("Kim"), "another hire worker on that phone: refused with 'Kim'", `${otherHire.status} ${otherHire.body?.error ?? ""}`);
+      t.status(await onQr("OUT", { hire: { name: hire.name.toUpperCase(), company: "advanced  labour hire" } }, dev("h")), 200, "the same worker (case / spacing aside) signs out");
+
+      // (5) An existing phone with no binding: its owner from its sign-ins.
+      const seed = (who, date) => db.siteAttendance.create({ data: {
+        place: "YARD", placeLabel: "Yard", date, resourceId: who.id, workerName: who.name, deviceId: dev("x"), allocated: true,
+        signInAt: new Date(`${date}T07:00:00+11:00`), signOutAt: new Date(`${date}T15:00:00+11:00`), signInMethod: "POINT", signOutMethod: "POINT", status: "CONFIRMED",
+      } });
+      await seed(M, addDays(c.lastWeek, 0)); await seed(M, addDays(c.lastWeek, 1)); await seed(N, addDays(c.lastWeek, 2)); // M: 2, N: 1 (later)
+      const list0 = await c.json("/api/attendance/phones", "MANAGER");
+      const xRow = list0.body?.phones?.find((p) => p.phone === `…${dev("x").slice(-4)}` && p.owner === M.name);
+      t.ok(list0.status === 200 && xRow?.status === "FROM_SIGN_INS" && xRow.people === 2, "Phones lists an old phone with its owner from its sign-ins (most confirmed) and 2 people seen", JSON.stringify(xRow ?? null));
+      t.status(await atYard("IN", { resourceId: N.id }, dev("x")), 409, "...someone else (fewer sign-ins on it) is refused");
+      t.status(await atYard("IN", { resourceId: M.id }, dev("x")), 200, "...its owner signs in");
+      t.ok((await binding(dev("x")))?.source === "HISTORY" && (await lastRow(M.id))?.status === "CONFIRMED", "...and the binding is written down (source HISTORY), the sign-in counts");
+      t.status(await atYard("OUT", { resourceId: M.id }, dev("x")), 200, "M signs out");
+
+      // (6) No device id: held, nothing bound.
+      const inL = await onQr("IN", { resourceId: L.id }, undefined);
+      t.ok(inL.status === 200 && (await lastRow(L.id))?.status === "TO_CONFIRM", "no device id: signs in, held TO_CONFIRM", `${inL.status} ${(await lastRow(L.id))?.status}`);
+      t.ok((await db.phoneBindingEvent.count({ where: { attendanceId: (await lastRow(L.id))?.id, action: "NO_DEVICE" } })) === 1, "...recorded so the supervisor / office see why");
+      t.status(await onQr("OUT", { resourceId: L.id }, "bad id!"), 200, "...a malformed device id is treated the same (sign-out still works)");
+
+      // (7) The supervisor's tick-in: no phone involved.
+      const evBefore = await db.phoneBindingEvent.count();
+      const tick = await keep(await c.post(c.site(sup, "/signin"), null, { action: "MANUAL_IN", jobId: job.id, resourceId: K.id }));
+      t.ok(tick.status === 200 && (await lastRow(K.id))?.status === "CONFIRMED", "the supervisor ticks someone in as before", `${tick.status} ${tick.text.slice(0, 100)}`);
+      t.ok((await db.phoneBindingEvent.count()) === evBefore, "...nothing about phones written");
+      const tickA = await keep(await c.post(c.site(sup, "/signin"), null, { action: "MANUAL_IN", jobId: job.id, resourceId: B.id }));
+      t.status(tickA, 200, "...and can tick in someone refused on another person's phone");
+      const outRow = await lastRow(B.id);
+      t.status(await keep(await c.post(c.site(sup, "/signin"), null, { action: "MANUAL_OUT", attendanceId: outRow?.id })), 200, "...and sign them out");
+
+      // (8) The office Phones list and Release phone.
+      const list = await keep(await c.get("/api/attendance/phones", "MANAGER"));
+      const bRow = list.body?.phones?.find((p) => p.owner === B.name);
+      t.ok(list.status === 200 && bRow?.status === "BOUND" && bRow.phone === `…${dev("b").slice(-4)}`, "Phones: B's phone, masked to its last 4", JSON.stringify(bRow ?? null));
+      t.ok(!list.text.includes(dev("b")) && !list.text.includes(dev("a2")) && !list.text.includes(dev("x")), "...never a full device id");
+      t.ok(Object.keys(bRow ?? {}).sort().join(",") === "lastUsed,owner,people,phone,ref,since,status", "...only the narrow fields", Object.keys(bRow ?? {}).join(","));
+      t.status(await c.get("/api/attendance/phones", "ADMIN"), 200, "an Admin reads it");
+      t.status(await c.get("/api/attendance/phones", "COORDINATOR"), 200, "the coordinator reads it (the Sign-ins page's guard)");
+      t.status(await c.get("/api/attendance/phones", "VIEWER"), 403, "a VIEWER: 403");
+      t.status(await c.get("/api/attendance/phones", null), 401, "no login: 401");
+      for (const role of ["TIMESHEETS", "ACCOUNTS", "DIRECTOR", "YARD"]) t.status(await c.get("/api/attendance/phones", role), 403, `${role}: 403`);
+      const evRel = await db.phoneBindingEvent.count({ where: { action: "RELEASED" } });
+      t.status(await c.post("/api/attendance/phones", "COORDINATOR", { ref: bRow?.ref, reason: "Changed hands" }), 403, "the coordinator can't release a phone");
+      t.status(await c.post("/api/attendance/phones", "OPS_AI", { ref: bRow?.ref, reason: "Changed hands" }), 403, "Operations AI can't release a phone");
+      t.status(await c.post("/api/attendance/phones", "VIEWER", { ref: bRow?.ref, reason: "Changed hands" }), 403, "a VIEWER can't");
+      t.status(await c.post("/api/attendance/phones", "MANAGER", { ref: bRow?.ref }), 400, "no reason: 400");
+      t.status(await c.post("/api/attendance/phones", "MANAGER", { ref: bRow?.ref, reason: "Sold it for $50" }), 400, "a reason with an amount: 400");
+      t.status(await c.post("/api/attendance/phones", "MANAGER", { ref: "B:madeup123", reason: "Changed hands" }), 400, "a made-up phone: 400");
+      t.status(await c.post("/api/attendance/phones", "MANAGER", { ref: "../etc", reason: "Changed hands" }), 400, "a malformed ref: 400");
+      t.ok((await db.phoneBindingEvent.count({ where: { action: "RELEASED" } })) === evRel && (await binding(dev("b")))?.status === "BOUND", "...none of those changed anything");
+      const rel = await keep(await c.post("/api/attendance/phones", "MANAGER", { ref: bRow?.ref, reason: "Gave the phone to his brother" }));
+      t.ok(rel.status === 200 && (await binding(dev("b")))?.status === "RELEASED", "a Manager releases B's phone", `${rel.status} ${rel.text.slice(0, 120)}`);
+      const ev = await db.phoneBindingEvent.findFirst({ where: { deviceId: dev("b"), action: "RELEASED" }, orderBy: { at: "desc" } });
+      t.ok(ev?.reason === "Gave the phone to his brother" && ev.by && ev.personKey === `R:${B.id}`, "...kept: who, when, why and whose it was");
+      t.status(await c.post("/api/attendance/phones", "MANAGER", { ref: bRow?.ref, reason: "Again" }), 400, "...a second release: 400 (already released)");
+      const inF = await onQr("IN", { resourceId: F.id }, dev("b"));
+      t.ok(inF.status === 200 && (await lastRow(F.id))?.status === "CONFIRMED" && (await binding(dev("b")))?.personKey === `R:${F.id}`, "the next person on a released phone becomes its owner", `${inF.status}`);
+      t.status(await onQr("OUT", { resourceId: F.id }, dev("b")), 200, "F signs out");
+      const xRef = (await c.json("/api/attendance/phones", "ADMIN")).body?.phones?.find((p) => p.phone === `…${dev("x").slice(-4)}`)?.ref;
+      t.status(await c.post("/api/attendance/phones", "ADMIN", { ref: xRef, reason: "Phone replaced" }), 200, "an Admin releases M's phone too");
+      const hist = (await c.json("/api/attendance/phones", "MANAGER")).body?.history ?? [];
+      t.ok(hist.some((h) => h.action === "RELEASED" && h.reason === "Phone replaced") && hist.every((h) => !String(h.phone).includes(tag)), "...the history lists the releases (phones masked)");
+
+      // (9) No $ anywhere a phone saw; no outbound call.
+      t.ok(phone.every((x) => noMoney(x)), "no $ in any phone reply", String(phone.findIndex((x) => !noMoney(x))));
+      t.ok(net() === net0, "no outbound call", `${net() - net0}`);
+    } finally {
+      await db.siteAttendance.updateMany({ where: { OR: [{ resourceId: { in: people } }, { workerName: { contains: tag } }], signOutAt: null }, data: { signOutAt: new Date(), signOutMethod: "OFFICE" } });
+      await db.siteLink.updateMany({ where: { id: { in: links } }, data: { revokedAt: new Date() } });
+      await db.resource.updateMany({ where: { id: { in: people } }, data: { active: false } });
+    }
+  },
+};

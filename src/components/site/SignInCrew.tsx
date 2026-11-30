@@ -134,7 +134,7 @@ export default function SignInCrew({ api }: { api: string }) {
           className="w-full rounded-xl border border-amber-500/50 bg-amber-500/15 px-3 py-2.5 text-left text-sm font-semibold text-amber-300"
           onClick={() => document.getElementById("to-confirm")?.scrollIntoView({ behavior: "smooth", block: "start" })}
         >
-          {job.toConfirm.length} sign-in{job.toConfirm.length === 1 ? "" : "s"} from the poster waiting for you to confirm ↓
+          {job.toConfirm.length} sign-in{job.toConfirm.length === 1 ? "" : "s"} waiting for you to confirm ↓
         </button>
       )}
 
@@ -171,7 +171,7 @@ export default function SignInCrew({ api }: { api: string }) {
       {job.toConfirm.length > 0 && (
         <section id="to-confirm" className="scroll-mt-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3">
           <div className="mb-2 flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-amber-400">Signed in from the poster - confirm ({job.toConfirm.length})</h2>
+            <h2 className="text-sm font-semibold text-amber-400">Signed in from the poster or a new phone - confirm ({job.toConfirm.length})</h2>
             {/* One tap for all of them (10 Nov 2026) - each is the same Confirm as below, one after another. */}
             {clear.length > 1 && (
               <button className={btn} disabled={!!busy} onClick={() => confirm(`Confirm all ${clear.length} were on site?${flagged ? ` (${flagged} with a warning ${flagged === 1 ? "is" : "are"} left for you to check.)` : ""}`) && confirmAll(job.id)}>

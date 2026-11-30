@@ -6,7 +6,7 @@
 // fix 5; payroll "$" names + TF-004 ("Aba"); TF-005 (same-name hire on two phones); TF-007c (a locked week's totals
 // never change). WRITES on the test copy: projects, jobs, allocations, links, sign-ins, a lock that is reopened.
 import { noMoney } from "../lib/context.mjs";
-import { makeLink } from "../lib/setup.mjs";
+import { makeLink, ownPhone } from "../lib/setup.mjs";
 
 const HOUR = 3_600_000, MIN = 60_000;
 // Feb 2027 and Jan-Mar 2020 are AEDT (UTC+11).
@@ -109,6 +109,7 @@ export default {
 
     // (3) Fix 1 + TF-002: tick-in ends the crew's other open line; never pulls a non-crew person off another site.
     const scan = await c.json(`/api/site/in/${officePoint.secret}`, null);
+    await ownPhone(db, `rc67-${tag}`, A); // phone binding (30 Nov 2026): a snapshot person on a made-up phone - theirs first
     await c.post("/api/site/in/sign", null, { ticket: scan.body?.ticket, jobId: officePoint.id, action: "IN", resourceId: A.id, deviceId: `rc67-${tag}` });
     t.status(await supPost({ action: "MANUAL_IN", jobId: T.id, resourceId: A.id }), 200, "the supervisor ticks crew member A in");
     const aOffice = await db.siteAttendance.findFirst({ where: { resourceId: A.id, date: today, place: "OFFICE" }, include: { edits: true } });

@@ -12,6 +12,8 @@ import { askText, decideSignIn, recentNightShift } from "@/lib/shiftRollover";
 import { tipRunOn } from "@/lib/tipRun/rules";
 import { lockedWeekFor } from "@/lib/timesheets";
 import { posterGpsFlags } from "@/lib/posterGuard/store";
+import { phoneHolds } from "@/lib/phoneLock/store";
+import { NEW_PHONE_WARNING } from "@/lib/phoneLock/rules";
 
 // The supervisor's side of crew sign-in, through their own link (or a
 // stand-in's one-day hand-over link). Supervisors confirm or reject poster
@@ -259,6 +261,12 @@ async function warningsFor(
   for (const j of jobs) {
     const flags = await posterGpsFlags(rows.filter((r) => r.jobId === j.id), j.project?.id ?? null, j.date.toISOString().slice(0, 10));
     for (const [id, f] of flags) out.set(id, f.note);
+  }
+  // Phone binding (30 Nov 2026): a known person's new phone (or a phone with no device id) - checked one by one, never
+  // in "Confirm all".
+  for (const [id, h] of await phoneHolds(rows.filter((r) => r.status === "TO_CONFIRM").map((r) => r.id))) {
+    const w = h === "NO_DEVICE" ? "Phone not recognised - check it's them" : NEW_PHONE_WARNING;
+    out.set(id, out.has(id) ? `${out.get(id)} · ${w}` : w);
   }
   return out;
 }

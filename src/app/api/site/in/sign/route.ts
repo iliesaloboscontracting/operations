@@ -18,6 +18,8 @@ import { parseGps } from "@/lib/payroll/rules";
 import { outsideWindow, posterRefusal, type PosterWindow } from "@/lib/posterGuard/rules";
 import { posterWindowOn, projectHours, windowForJob } from "@/lib/posterGuard/store";
 import { passForSignIn } from "@/lib/myHours/store";
+import { bindPhone, checkPhone, phoneHeld, phoneRefusal } from "@/lib/phoneLock/store";
+import { heldText } from "@/lib/phoneLock/rules";
 
 // POST /api/site/in/sign - someone signing in or out from their phone.
 //   { ticket, jobId, action: "STATUS" | "IN" | "OUT", deviceId?,
@@ -72,6 +74,15 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
   const whoWhere = who.resourceId ? { resourceId: who.resourceId } : { resourceId: null, workerName: who.workerName, company: who.company };
   const deviceId = typeof body.deviceId === "string" ? body.deviceId.slice(0, 64) : null;
   const now = new Date();
+  // Phone binding (30 Nov 2026, Ilies: "approve the phone sign-in rule"; lib/phoneLock): this phone signs in its owner
+  // only - anyone else (in or out) is refused with the owner's first name; a known person's new phone (or no device id)
+  // goes through held TO_CONFIRM. The supervisor's tick-in and the office are not affected.
+  const phone = await checkPhone(deviceId, who, now);
+  const phoneRefused = phoneRefusal(phone);
+  if (phoneRefused && body.action === "STATUS") return NextResponse.json({ signedIn: false, since: null, site: where.label, refused: phoneRefused });
+  if (phoneRefused && (body.action === "IN" || body.action === "OUT")) return bad(phoneRefused, 409);
+  const held = phoneHeld(phone);
+  const heldNote = heldText(phone.decision, ticket.method);
   // Shift rollover (19 Nov 2026, Ilies): a NEW sign-in on a job - tonight's night shift only from noon, and just off a
   // night shift (6 h) it asks first: "Back on the same shift" (that night job again) or "This is a new shift". STATUS
   // runs the same decision so the phone shows Sign in only when there's somewhere it can go. Never for signing out.
@@ -114,6 +125,9 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
     return NextResponse.json({
       signedIn: !!open, since: open ? sydneyTime(open.signInAt) : null, site: where.label, ...(closed ? { signInClosed: closed } : {}),
       ...(open ? await resumePrestart(open, deviceId) : {}),
+      // The phone is this person's ("Not you?" then says only the office can change it), or it will be held.
+      ...(phone.decision.kind === "OWNER" || phone.decision.kind === "OWNER_PENDING" ? { phoneMine: true } : {}),
+      ...(heldNote ? { newPhone: heldNote } : {}),
     });
   }
 
@@ -148,7 +162,7 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
         deviceId,
         signInAt: now,
         signInMethod: ticket.method,
-        status: toConfirm ? "TO_CONFIRM" : "CONFIRMED",
+        status: toConfirm || held ? "TO_CONFIRM" : "CONFIRMED",
         runBy,
         // Accounts stage 2 (Ilies: GPS "with sign in", never tracked): where the phone was at this moment
         // only, if it said. Missing / refused never stops a sign-in. Accounts / Admin see it; nobody else.
@@ -156,6 +170,8 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
         shiftAnswer, // SAME / NEW when they were asked (19 Nov 2026); null otherwise
     });
     if (!signedIn) return bad(JOB_CANCELLED_SIGN_IN, 409); // PS-031: the job was cancelled a moment ago
+    const atOnce = await bindPhone(phone, signedIn.id, who.workerName, now);
+    if (atOnce) signedIn.status = "TO_CONFIRM"; // another person took this fresh phone a moment ago - held (no passes)
     // PS-035: only once this sign-in is saved (a refused one leaves the other open sign-in as it was).
     const elsewhere = await endOpenElsewhere({ who, at: now, here: { jobId: where.jobId, place: where.place, vehicleId: where.vehicleId }, label: where.label, by: runBy ?? "Sign-in", siteToConfirm: true });
     // Anywhere they were just moved off now has their hours.
@@ -165,8 +181,9 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
     const travelEnded = where.jobId ? await endOutOnSignIn(who.resourceId, where.projectId, signedIn.id, now) : null;
     return NextResponse.json({
       ok: true,
-      message: `Signed in at ${sydneyTime(now)} - ${where.label}.${toConfirm ? " Your supervisor will confirm it." : ""}${travelEnded ? " " + travelEnded : ""}`,
-      ...(await travelFor(who.resourceId, deviceId, where.date, { jobId: where.jobId, method: ticket.method, allocatedIds: where.allocatedIds })),
+      message: `Signed in at ${sydneyTime(now)} - ${where.label}.${heldNote ? " " + heldNote : toConfirm ? " Your supervisor will confirm it." : ""}${travelEnded ? " " + travelEnded : ""}`,
+      // A sign-in held for its phone gets no travel pass (the next one on the phone, once it's theirs, does).
+      ...(await travelFor(who.resourceId, held || atOnce ? null : deviceId, where.date, { jobId: where.jobId, method: ticket.method, allocatedIds: where.allocatedIds })),
       // On a truck: the next screen asks for an odometer photo (Receipts R1).
       ...(where.place === "VEHICLE" ? { odometer: makeOdometerToken(signedIn.id) } : {}),
       // ...then the pre-start checklist (8 Nov 2026). The sign-in above is already saved - the check never holds it up.
@@ -192,8 +209,9 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
     if (!open) return bad("You're not signed in here.", 404);
     await prisma.siteAttendance.update({
       where: { id: open.id },
-      data: { signOutAt: now, signOutMethod: ticket.method, ...(toConfirm ? { status: "TO_CONFIRM" } : {}) },
+      data: { signOutAt: now, signOutMethod: ticket.method, ...(toConfirm || held ? { status: "TO_CONFIRM" } : {}) },
     });
+    await bindPhone(phone, open.id, who.workerName, now);
     await syncSignInActualsQuietly([open.jobId]);
     await syncPersonDayQuietly(who.resourceId, open.date);
     // The shift they actually signed out of (last night's, found at the same site) - named with its day (19 Nov 2026).
@@ -203,8 +221,8 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
     const regional = !!open.jobId && (await homeOffered(who.resourceId, where.projectId));
     return NextResponse.json({
       ok: true,
-      message: `Signed out at ${sydneyTime(now)} - ${outJob ? shiftLabel(outJob) : where.label}. See you next time.`,
-      ...(await travelFor(who.resourceId, deviceId, where.date, { jobId: where.jobId, method: ticket.method, allocatedIds: where.allocatedIds })),
+      message: `Signed out at ${sydneyTime(now)} - ${outJob ? shiftLabel(outJob) : where.label}.${heldNote ? " " + heldNote.replace("sign-in", "sign-out") : ""} See you next time.`,
+      ...(await travelFor(who.resourceId, held ? null : deviceId, where.date, { jobId: where.jobId, method: ticket.method, allocatedIds: where.allocatedIds })),
       // Regional job: "Travelling home" comes next on the phone - only for people with their own SUPERVISOR / DRIVER link
       // (24 Nov 2026: crew record nothing - their travel is worked out from their driver).
       ...(regional && (await hasTravelLink(who.resourceId)) ? { travelHome: true } : {}),
