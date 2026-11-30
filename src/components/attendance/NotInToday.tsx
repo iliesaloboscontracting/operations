@@ -94,7 +94,7 @@ export function NoShowList({
               )}
               {canMark && !marked && (
                 <button className={`${small} text-gray-200`} onClick={() => toggle(p.id, "mark")} aria-expanded={open?.id === p.id && open.mode === "mark"} data-testid="not-in-today">
-                  Not in {dayWord}
+                  Mark absent
                 </button>
               )}
             </span>
@@ -118,7 +118,7 @@ function MarkForm({ name, dayWord, onSave, onCancel }: { name: string; dayWord: 
   const [busy, setBusy] = useState(false);
   return (
     <div className="mt-2 flex flex-wrap items-end gap-2 rounded-md border border-edge bg-panel2/60 p-2 text-xs" data-testid="not-in-form">
-      <div className="w-full text-gray-300">{name} - not in {dayWord}? This is information only: it adds no hours, and a sign-in still counts.</div>
+      <div className="w-full text-gray-300">{name} - absent {dayWord}? This is information only: it adds no hours, and a sign-in still counts.</div>
       <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Why">
         {/* 30 Nov 2026: Sick, Annual leave, Unpaid absence - "Not in" is no longer offered (old marks still show it) */}
         {MARK_REASONS.map((r) => (
