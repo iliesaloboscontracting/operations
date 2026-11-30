@@ -40,8 +40,7 @@ The log line (`journalctl -u operations-backup-v2`) looks like this:
 - `total` is the backups folder, with hard links counted once.
 - Free disk under 20 GB is a failure (`low-disk`). The unit fails, so `systemctl --failed` shows it.
 - Under 5 GB at the start, no snapshot is taken.
-- **Nothing in the app alerts on this yet.** The plan mentions an Admin phone alert from the app's tick, but no code
-  watches the backup today. That would be a separate small build.
+- The owner's phone also gets an alert the next morning (see "The failure alert" below).
 
 The laptop, in `OneDrive\Operations-Backups`:
 
@@ -64,6 +63,52 @@ Each night the laptop works like this:
    manifest before the file goes into the mirror.
 5. Files that fail stay out and are fetched again on the next run.
 
+## The failure alert
+
+Ilies asked for it on 30 Nov 2026: "yes, add the backup failure alert".
+
+**The status files.** At the end of every run, each backup writes a status file in `/srv/operations/backup-status/`:
+
+| Script | File |
+|---|---|
+| the old `operations-backup` (the installer adds this, see below) | `old.json` |
+| `operations-backup-v2` | `v2.json` |
+
+    {"name":"v2","ok":false,"finishedAt":"2026-12-01T14:52:02Z","failed":["receipt-files"],"freeGb":54.2}
+
+- The folder is 755 and the files are 644, owned by root. The app user can read them but not write them.
+- Each file is written to a temp file, then renamed into place.
+- They hold step names only: no paths, no details, no secrets.
+
+**The check** (`src/lib/backupWatch.ts` for the rules, `src/lib/backupWatchTick.ts` from the app's minute tick):
+
+- It runs once a Sydney day, from 7am.
+- It alerts when a file is missing, unreadable, `ok:false`, has failed steps, or finished more than 26 hours ago.
+- It pushes the **owner only**:
+
+      Last night's backup didn't finish: <steps / not run>. The live app is fine - check the server.
+
+  No paths.
+- At most once per Sydney day per backup. The record of what was sent lives in the existing `PhotoCapNotice` table:
+  `resourceId "*backup"`, `cap BACKUP_OLD / BACKUP_V2 / BACKUP_DIR`, the day. That's the same once-a-day store the
+  media watch uses, so a restart doesn't send it twice.
+- The journal also gets `backup watch: <name> <reason>`.
+
+**Which backups are checked:**
+
+| Backup | Checked when |
+|---|---|
+| `old` | always, unless `old.retired` exists |
+| `v2` | once `v2.json` has appeared or the installer's `v2.enabled` marker exists, and not if `v2.retired` exists |
+
+- With no status folder, a dev machine does nothing.
+- In production (`NODE_ENV=production`), a missing folder is itself one alert a day.
+
+**Settings:** `BACKUP_ALERTS=off` stops it. `BACKUP_STATUS_DIR` changes the folder (default `/srv/operations/backup-status`).
+
+**Order at deploy:** run the installer (below) **before**, or the same day as, deploying the app with this change.
+Otherwise the next 7am check finds no folder and sends one alert.
+
 ## Install (side by side) - the lead
 
 Do this outside 1:20-1:45am (the old backup rewrites itself in that window otherwise).
@@ -82,19 +127,32 @@ Do this outside 1:20-1:45am (the old backup rewrites itself in that window other
 
 It prints both sha256s (compare them with step 1). Then it:
 
-- **changes the old script's two cleanup lines** (see below);
+- **makes three changes to the old script** (see below);
 - installs both scripts;
 - runs `operations-backup-v2 --self-test` (a temp folder only), which must end `self-test: PASS`;
+- makes `/srv/operations/backup-status` (755) and its `v2.enabled` marker;
 - sets up the timer (1:50am, `DB=off`).
 
 The timer isn't started by hand.
+
+**The three changes:** the two cleanup lines (next paragraph), plus a marked block (`# >>> backup status` ...
+`# <<< backup status`) just before the script's final `if [ -n "$FAILED" ]; then` line. The block writes `old.json`.
+
+- Each change is made only once.
+- The result is checked by undoing the three changes and comparing with the file as it was. If anything else differs,
+  or a line isn't found exactly once, the file is left untouched and the installer stops.
+- Lines the lead changed himself, such as the estimating tar's `--exclude=data/uploads-tmp`, are kept as they are.
+- To preview on a copy:
+
+      sudo cp /usr/local/bin/operations-backup /tmp/ob
+      OLD_SCRIPT=/tmp/ob sh install-backup-v2.sh --patch-old-only
 
 **Why the old script changes.** The old script has `find "$D" -type f -mtime +14 -delete` and `... -size 0 -delete`.
 Both are recursive.
 
 - Side by side, they would delete every photo older than 14 days, and every empty file, **inside the snapshots**,
   every night at 1:30.
-- The installer changes only those two lines, to `find "$D" -path "$D/files" -prune -o ... -exec rm -f -- {} +`.
+- The installer changes those two lines to `find "$D" -path "$D/files" -prune -o ... -exec rm -f -- {} +`.
   Everything outside `files/` is cleaned exactly as before.
 - A copy of the old script is kept as `/usr/local/bin/operations-backup.bak-pre-v2`.
 - v2 checks for this itself: while the old lines are still there, it refuses to make snapshots and fails with
@@ -116,6 +174,7 @@ Server:
     sudo systemctl status operations-backup-v2 --no-pager      # "status=0/SUCCESS"
     sudo journalctl -u operations-backup-v2 --since yesterday --no-pager   # the snapshot= ... ok line
     sudo cat /srv/operations/backups/files/LATEST
+    cat /srv/operations/backup-status/old.json /srv/operations/backup-status/v2.json   # "ok":true, last night's time
     sudo du -sh /srv/operations/backups/files/*                # night 2 on: each new night is small
     sudo operations-backup-drill --compare                     # every live file is in the snapshot, same sha256
     sudo operations-backup-drill                               # one random file restored + the newest DB copy
@@ -199,7 +258,10 @@ backup of the current one).
        sudo systemctl disable --now operations-backup.timer
        sudo mv /usr/local/bin/operations-backup /usr/local/bin/operations-backup.bak
 
-   Its tars age out of `$D` after 14 days by v2's 14-day rule.
+   Its tars age out of `$D` after 14 days by v2's 14-day rule. Then stop the app checking it:
+
+       echo "retired $(date -u +%F)" | sudo tee /srv/operations/backup-status/old.retired >/dev/null
+       sudo chmod 644 /srv/operations/backup-status/old.retired
 
 3. **Laptop, stop downloading the folder tars.** The database copy continues. Do it in either of two ways:
    - a one-line commit in `scripts/backup-cloud.ps1`: `$TarsOff = $true` straight after the `param(...)` block;
@@ -212,15 +274,19 @@ backup of the current one).
 
 ## Rollback
 
-During the side-by-side week, the old backup is untouched apart from its two cleanup lines, so rollback is:
+During the side-by-side week, the old backup is untouched apart from its three changes, so rollback is:
 
     sudo systemctl disable --now operations-backup-v2.timer
     sudo rm /etc/systemd/system/operations-backup-v2.service /etc/systemd/system/operations-backup-v2.timer
     sudo systemctl daemon-reload
+    echo retired | sudo tee /srv/operations/backup-status/v2.retired >/dev/null   # the app stops checking v2
 
-- Leave the old script's two changed lines: they behave the same as before for everything outside `files/`. To undo
-  them anyway: `sudo cp -a /usr/local/bin/operations-backup.bak-pre-v2 /usr/local/bin/operations-backup`. Do that only
-  after `files/` is gone, or the old cleanup will strip the snapshots.
+- Leave the old script's changes: the two cleanup lines behave the same as before for everything outside `files/`, and
+  the status block only writes `old.json`.
+- To undo them anyway: `sudo cp -a /usr/local/bin/operations-backup.bak-pre-v2 /usr/local/bin/operations-backup`.
+  - Do that only after `files/` is gone, or the old cleanup will strip the snapshots.
+  - Then also create `old.retired` (as in the switch-over), or the app alerts every morning that `old.json` is stale.
+- To turn the alert off without any of this, set `BACKUP_ALERTS=off` in the app's `.env` and restart.
 - `/srv/operations/backups/files/` is backup data. Keep it, or delete it only with Ilies's OK.
 - On the laptop, run with `-MirrorOff`, or revert `scripts/backup-cloud.ps1`. `files-mirror\` stays (keep everything).
 

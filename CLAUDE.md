@@ -43,7 +43,12 @@ business, without becoming unnecessarily complicated.
   `/srv/operations/backups`; v2 - link-dest snapshots in `backups/files/`,
   90 days, laptop add-only `files-mirror`, runbook `docs/backups/BACKUPS-V2.md`
   - built 30 Nov 2026 (BU-001d), running alongside from its install; switch
-  pending Ilies's go) plus Lightsail's daily snapshot; an off-AWS
+  pending Ilies's go. Failure alert (Ilies 30 Nov: "yes, add the backup
+  failure alert"): both scripts write `/srv/operations/backup-status/
+  <old|v2>.json` (root, 644, step names only); from 7am Sydney the app
+  (`src/lib/backupWatch.ts`) pushes the owner only, once a day per backup, if
+  one is missing / not ok / over 26 h old; `BACKUP_ALERTS=off`) plus
+  Lightsail's daily snapshot; an off-AWS
   copy is pulled nightly at 2am by the laptop's "Operations DB Backup" task
   (`scripts/backup-cloud.ps1`, into OneDrive `Operations-Backups\cloud-*`,
   30 days, since 2026-10-21; since 2026-10-24 it also retries every 2 hours,

@@ -19,6 +19,9 @@
 #    the old rule (older than 14 days, or empty, is removed), but never anything under $D/files/.
 #  - Each step runs on its own and a failure doesn't stop the rest. Exit 1 if anything failed, so systemd shows it.
 #    Free disk under 20 GB is a failure ("low-disk"). Under a quarter of that at the start, no file snapshot is taken.
+#  - At the end of every run: $BACKUP_STATUS_DIR/v2.json (default /srv/operations/backup-status; folder 755, file 644,
+#    root's) = {"name":"v2","ok":..,"finishedAt":"<UTC ISO>","failed":[step names only],"freeGb":..}, written to a temp
+#    file and renamed. The app reads it every morning and alerts the owner (src/lib/backupWatch.ts).
 #
 #   operations-backup-v2               the nightly run
 #   DB=off operations-backup-v2        the same without the database copy
@@ -40,6 +43,7 @@ DB=${DB:-on}
 KEEP_DAYS=${KEEP_DAYS:-90}
 MIN_FREE_GB=${MIN_FREE_GB:-20}
 F="$D/files"
+STATUS_DIR=${BACKUP_STATUS_DIR:-/srv/operations/backup-status}
 ME=operations-backup-v2
 TAB=$(printf '\t')
 CR=$(printf '\r')
@@ -78,7 +82,7 @@ self_test() {
   SRC_FILES=8
   run() { # run <log> <date> [VAR=value ...]
     lg=$1; dt=$2; shift 2
-    env OPS_ROOT="$O" BACKUP_DIR="$B" ESTIMATING_DATA="$E" OLD_SCRIPT="$T/no-old-script" MIN_FREE_GB=0 \
+    env OPS_ROOT="$O" BACKUP_DIR="$B" ESTIMATING_DATA="$E" BACKUP_STATUS_DIR="$T/status" OLD_SCRIPT="$T/no-old-script" MIN_FREE_GB=0 \
       BACKUP_TODAY="$dt" "$@" sh "$SELF" > "$T/$lg" 2>&1
   }
   manifest_ok() { # every manifest line matches its file; the file count matches
@@ -109,6 +113,14 @@ self_test() {
     echo "self-test: skip database checks (no sqlite3)"
   fi
   check "the log line has size and free disk" 'grep -q "added=.* total=.* free=" "$T/r1.log"'
+  SJ="$T/status/v2.json"
+  check "status file: ok, no failed steps" 'grep -Eq "^\{\"name\":\"v2\",\"ok\":true,\"finishedAt\":\"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z\",\"failed\":\[\],\"freeGb\":[0-9.]+\}$" "$SJ"'
+  if [ "$(uname -s)" = Linux ]; then
+    check "status folder 755 and file 644, owned by whoever ran it (root on the server)" '[ "$(stat -c %a "$T/status")" = 755 ] && [ "$(stat -c %a "$SJ")" = 644 ] && [ "$(stat -c %u "$SJ")" = "$(id -u)" ]'
+  else
+    echo "self-test: skip status file permissions (not Linux)"
+  fi
+  check "no temp status file left" '[ "$(ls -A "$T/status" | grep -c "^\.v2\.json\.")" -eq 0 ]'
 
   # 2. Second night: one new photo, one changed Estimating file (same size), DB=off.
   printf 'photo-new' > "$O/tool-photos/new.jpg"
@@ -134,6 +146,7 @@ self_test() {
   mv "$O/purchase-files" "$T/purchase-files.away"
   run r4.log 2026-01-03 DB=off; rc=$?
   check "a missing area exits 1 and says which" '[ $rc -eq 1 ] && grep -q "FAILED purchase-files" "$T/r4.log"'
+  check "status file: ok false, failed = the step name only" 'grep -q "\"ok\":false" "$SJ" && grep -q "\"failed\":\[\"purchase-files\"\]" "$SJ" && ! grep -q "/" "$SJ"'
   check "the other areas are still snapshotted" '[ -f "$FS/2026-01-03/tool-photos/a.jpg" ] && [ ! -e "$FS/2026-01-03/purchase-files" ] && [ "$(cat "$FS/LATEST")" = 2026-01-03 ]'
   mv "$T/purchase-files.away" "$O/purchase-files"
 
@@ -155,14 +168,16 @@ self_test() {
 
   # 6. The unpatched old script would delete inside files/: refuse to snapshot.
   printf '%s\n' 'find "$D" -type f -mtime +14 -delete' > "$T/old-unpatched"
-  env OPS_ROOT="$O" BACKUP_DIR="$B" ESTIMATING_DATA="$E" OLD_SCRIPT="$T/old-unpatched" MIN_FREE_GB=0 \
+  env OPS_ROOT="$O" BACKUP_DIR="$B" ESTIMATING_DATA="$E" BACKUP_STATUS_DIR="$T/status" OLD_SCRIPT="$T/old-unpatched" MIN_FREE_GB=0 \
     BACKUP_TODAY=2026-01-05 DB=off sh "$SELF" > "$T/r6.log" 2>&1; rc=$?
   check "an unpatched old script blocks the snapshot" '[ $rc -eq 1 ] && grep -q "old-script" "$T/r6.log" && [ ! -e "$FS/2026-01-05" ]'
+  check "status file: the step name, never the path in its message" 'grep -q "\"failed\":\[\"old-script-unpatched\"\]" "$SJ" && ! grep -q "/" "$SJ"'
 
   # 7. Low disk is a failure.
-  env OPS_ROOT="$O" BACKUP_DIR="$B" ESTIMATING_DATA="$E" OLD_SCRIPT="$T/no-old-script" MIN_FREE_GB=999999999 \
+  env OPS_ROOT="$O" BACKUP_DIR="$B" ESTIMATING_DATA="$E" BACKUP_STATUS_DIR="$T/status" OLD_SCRIPT="$T/no-old-script" MIN_FREE_GB=999999999 \
     BACKUP_TODAY=2026-01-06 DB=off sh "$SELF" > "$T/r7.log" 2>&1; rc=$?
   check "free disk under the limit fails (low-disk)" '[ $rc -eq 1 ] && grep -q "low-disk" "$T/r7.log"'
+  check "status file: both low-disk steps" 'grep -q "\"failed\":\[\"low-disk-no-snapshot\",\"low-disk\"\]" "$SJ"'
 
   # 8. The restore drill, if it's installed next to this script.
   DRILL=""
@@ -203,7 +218,21 @@ if [ $# -gt 0 ]; then echo "usage: $ME [--self-test]   (DB=off $ME skips the dat
 
 # ------------------------------------------------------------------------------------------------------------- the nightly run
 FAILED=""
-fail() { printf '%s: FAILED %s\n' "$ME" "$1" >&2; FAILED="$FAILED $1"; }
+STEPS=""
+fail() { printf '%s: FAILED %s\n' "$ME" "$1" >&2; FAILED="$FAILED $1"; STEPS="$STEPS $(printf '%s' "${1%%[(]*}" | tr -cd 'a-z0-9-')"; }
+# The status file for the app's morning check: step names only (never a path or a detail), temp file + rename.
+write_status() {
+  mkdir -p "$STATUS_DIR" && chmod 755 "$STATUS_DIR" || return 1
+  if [ -n "$STEPS" ]; then okv=false; else okv=true; fi
+  # shellcheck disable=SC2086
+  fl=$(for s in $STEPS; do printf '%s\n' "$s"; done | awk 'NF && !seen[$0]++ { printf "%s\"%s\"", (n++ ? "," : ""), $0 }')
+  fg=null
+  if [ -n "${FREE:-}" ]; then fg=$(awk -v k="$FREE" 'BEGIN { printf "%.1f", k / 1048576 }'); fi
+  st="$STATUS_DIR/.v2.json.$$"
+  if printf '{"name":"v2","ok":%s,"finishedAt":"%s","failed":[%s],"freeGb":%s}\n' "$okv" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$fl" "$fg" > "$st" \
+    && chmod 644 "$st" && mv -f "$st" "$STATUS_DIR/v2.json"; then return 0; fi
+  rm -f "$st"; return 1
+}
 keep() { if [ -s "$1" ]; then return 0; fi; rm -f "$1"; return 1; }
 human() { awk -v b="$1" 'BEGIN { split("B K M G T", u, " "); i = 1; while (b >= 1024 && i < 5) { b /= 1024; i++ }; if (i == 1) printf "%dB", b; else printf "%.1f%s", b, u[i] }'; }
 free_kb() { df -Pk "$D" 2>/dev/null | awk 'NR == 2 { print $4 }'; }
@@ -395,5 +424,6 @@ else
   if [ "$FREE" -lt $((MIN_FREE_GB * 1048576)) ]; then fail "low-disk(free under ${MIN_FREE_GB}G)"; fi
 fi
 echo "$ME: $SNAP_NOTE areas=$AREAS_OK/$AREAS_ALL files=$NFILES added=$(human "$ADDED") total=$(human $((${TOTAL:-0} * 1024))) $FREE_NOTE $DB_NOTE ($STAMP)"
+if ! write_status; then printf '%s: FAILED status-file\n' "$ME" >&2; FAILED="$FAILED status-file"; fi
 if [ -n "$FAILED" ]; then echo "$ME: finished with failures:$FAILED" >&2; exit 1; fi
 echo "$ME: ok"

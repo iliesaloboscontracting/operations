@@ -25,6 +25,7 @@ export async function register() {
     const { mondayWaitingTick } = await import("./lib/directorsWaiting/store");
     const { abortStaleMultipart } = await import("./lib/media/protocol");
     const { watchBucketUsage } = await import("./lib/media/usage");
+    const { backupWatchTick } = await import("./lib/backupWatchTick");
     setInterval(() => {
       // Xero (read-only, G3): once a day from 2am Sydney, after the backup. Does nothing until set up and connected.
       nightlyXeroSync().catch((e) => console.error("xero nightly", e instanceof Error ? e.message : "failed"));
@@ -69,6 +70,9 @@ export async function register() {
       // PS-043 (11 Nov 2026): once a Sydney day, the media bucket's usage (every version, unfinished uploads) against what
       // was recorded - one Admin push if it's more or a checked upload has an extra version. Read-only. MEDIA_USAGE_WATCH=off.
       watchBucketUsage().catch((e) => console.error("media usage watch", e instanceof Error ? e.message : "failed"));
+      // Backup failure alert (30 Nov 2026): from 7am Sydney, once a day, the nightly backups' status files - missing,
+      // not ok or over 26 h old pushes the owner only, once a day per backup. BACKUP_ALERTS=off stops it.
+      backupWatchTick().catch((e) => console.error("backup watch", e instanceof Error ? e.message : "failed"));
     }, 60_000);
   }
 }
