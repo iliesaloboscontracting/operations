@@ -12,7 +12,8 @@ import { OFFICE_KINDS, requestNo } from "../requestTypes";
 import { LINK_WHERE, addEvent, linkVisible, yardView } from "../siteRequests";
 import { notifyRequestUpdate } from "../requestAlerts";
 import { notifySupervisorReady, notifyYard } from "./alerts";
-import { COLLECTED, COLLECTED_DAYS, YARD_STATUSES, onItIsRepeat, onYardList, yardActionError, type YardAction } from "./rules";
+import { COLLECTED, COLLECTED_DAYS, DELIVERED_OUTCOMES, ON_THE_WAY, YARD_STATUSES, onItIsRepeat, onYardList, yardActionError, type YardAction } from "./rules";
+import { allocatedCollectError } from "./collect";
 import { StockError, afterStockChange, checkStockLines, takeForYardJob } from "../inventory/store";
 import { fmtQty } from "../inventory/rules";
 
@@ -29,7 +30,8 @@ export async function listYardJobs(now = new Date()) {
       ...LINK_WHERE,
       kind: { notIn: OFFICE_KINDS },
       yardAt: { not: null },
-      OR: [{ status: { in: YARD_STATUSES } }, { status: "DONE", outcome: COLLECTED, doneAt: { gte: since } }],
+      // Yard collections (30 Nov 2026): on the way to site, and delivered ones in the 7-day list too.
+      OR: [{ status: { in: [...YARD_STATUSES, ON_THE_WAY] } }, { status: "DONE", outcome: { in: [COLLECTED, ...DELIVERED_OUTCOMES] }, doneAt: { gte: since } }],
     },
     orderBy: { neededBy: "asc" },
     take: 300,
@@ -72,20 +74,32 @@ type Result = { request: SiteRequest } | { error: string; status: number };
 // checked - if someone else moved it in the meantime (cancelled, pulled back, collected), nothing
 // is written, no alert goes out, and the caller answers 409.
 export const CHANGED = { error: "It changed - reload the list.", status: 409 } as const;
-type Db = { siteRequest: Pick<typeof prisma.siteRequest, "updateMany" | "findUnique"> };
+export type Db = { siteRequest: Pick<typeof prisma.siteRequest, "updateMany" | "findUnique"> };
 export async function moveIfStill(db: Db, id: string, from: string, data: Prisma.SiteRequestUpdateManyMutationInput): Promise<SiteRequest | null> {
-  const { count } = await db.siteRequest.updateMany({ where: { id, status: from }, data });
-  return count ? db.siteRequest.findUnique({ where: { id } }) : null;
+  return moveWhere(db, { id, status: from }, data);
 }
+// The same, with more to match (yard collections, 30 Nov 2026: "still allocated to this person", "nobody allocated").
+export async function moveWhere(db: Db, where: Prisma.SiteRequestWhereInput & { id: string }, data: Prisma.SiteRequestUpdateManyMutationInput): Promise<SiteRequest | null> {
+  const { count } = await db.siteRequest.updateMany({ where, data });
+  return count ? db.siteRequest.findUnique({ where: { id: where.id } }) : null;
+}
+// Yard collections (30 Nov 2026): an allocation that hasn't been collected is taken off when the job leaves the yard
+// (pulled back, declined, cancelled) and whenever it's marked ready again - the ALLOCATED / UNALLOCATED events keep the
+// history. Never used once it's been collected (those columns stay forever).
+export const NO_ALLOCATION = { collectorKind: null, collectorId: null, collectorName: null, allocatedAt: null, allocatedBy: null } as const;
 
 // YD-003a (Ilies approved 4 Nov 2026): a supervisor's "no longer needed" from their link. Always conditional on the
 // status that was read - whether or not the yard has it - so cancelling twice, or cancelling while an Admin sends it
 // to the yard / the yard marks it ready, can't both win: the late one gets 409 (CHANGED), writes nothing and alerts
 // nobody. Returns the request as it was (its old status says whether the yard has to be told).
 export const CLOSED_ALREADY = "This one is already closed.";
+export const ON_ITS_WAY = "It's already on its way to you - call the office if it isn't needed.";
 export async function cancelFromLink(r: SiteRequest, by: string, reason: string | null, db: Db = prisma, record: typeof addEvent = addEvent): Promise<Result> {
   if (["DONE", "DECLINED", "CANCELLED"].includes(r.status)) return { error: CLOSED_ALREADY, status: 400 };
-  const updated = await moveIfStill(db, r.id, r.status, { status: "CANCELLED" });
+  if (r.status === ON_THE_WAY) return { error: ON_ITS_WAY, status: 409 };
+  // YC-003 (Ilies approved 30 Nov 2026): not collected = the allocation always goes with it, and the move is conditional on
+  // the collector read too - an allocation crossing this cancel gets 409 (reload), so the "who was told" stays right.
+  const updated = await moveWhere(db, { id: r.id, status: r.status, collectorId: r.collectorId ?? null }, { status: "CANCELLED", ...(r.collectedAt ? {} : NO_ALLOCATION) });
   if (!updated) return CHANGED;
   await record(r.id, "CANCELLED", by, reason);
   return { request: updated };
@@ -116,7 +130,8 @@ export async function applyYardAction(r: SiteRequest, action: YardAction, a: Act
       const saved = await savePhoto(a.photo);
       if ("error" in saved) return { error: saved.error, status: 400 };
       const missing = text(a.note) || null;
-      const data = { status: "READY", readyAt: new Date(), readyBy: a.by, readyNote: missing, readyPhotoFile: saved.fileName, readySiteLinkId: a.linkId ?? null };
+      // A fresh READY starts with nobody allocated (yard collections, 30 Nov 2026 - only the owner allocates, after this).
+      const data = { status: "READY", readyAt: new Date(), readyBy: a.by, readyNote: missing, readyPhotoFile: saved.fileName, readySiteLinkId: a.linkId ?? null, ...NO_ALLOCATION };
       let updated: SiteRequest | null;
       try {
         // The READY move (YD-003: only from the status checked) and every stock OUT go together or not at all: a 409
@@ -160,7 +175,11 @@ export async function applyYardAction(r: SiteRequest, action: YardAction, a: Act
       return { request: updated };
     }
     case "COLLECTED": {
-      const updated = await moveIfStill(db, r.id, r.status, { status: "DONE", outcome: COLLECTED, doneAt: new Date() });
+      // Yard collections (30 Nov 2026): self-collect (the supervisor), the yard or an Admin - only while nobody is
+      // allocated; the move itself is conditional on that too, so an allocation crossing this tap wins (409).
+      const allocated = allocatedCollectError(r);
+      if (allocated) return { error: allocated, status: 409 };
+      const updated = await moveWhere(db, { id: r.id, status: r.status, collectorId: null }, { status: "DONE", outcome: COLLECTED, doneAt: new Date() });
       if (!updated) return CHANGED;
       await addEvent(r.id, "COLLECTED", a.by, null);
       await notifyRequestUpdate(updated, `${no} collected - ${a.by}`);

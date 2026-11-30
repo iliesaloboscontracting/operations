@@ -45,7 +45,8 @@ test("CANT_DO and COLLECTED on a request that moved on: 409, each conditional on
   assert.deepEqual(a.calls[0].where, { id: "r1", status: "YARD" });
   const b = movedOn();
   assert.equal((await applyYardAction(stale("READY"), "COLLECTED", { by: "Tom" }, b.db) as { status: number }).status, 409);
-  assert.deepEqual(b.calls[0].where, { id: "r1", status: "READY" });
+  // Yard collections (30 Nov 2026): self-collect is also conditional on nobody being allocated.
+  assert.deepEqual(b.calls[0].where, { id: "r1", status: "READY", collectorId: null });
 });
 
 test("a status the rules already refuse never reaches the database", async () => {
@@ -85,7 +86,8 @@ test("YD-003a: cancel twice at once - one CANCELLED (one event), the other 409 w
   assert.equal(ok.length, 1);
   assert.deepEqual([a, b].find((x) => "error" in x), CHANGED);
   assert.deepEqual(events, ["CANCELLED"], "one CANCELLED event");
-  for (const c of f.calls) assert.deepEqual(c.where, { id: "r1", status: "SEEN" }, "conditional on the status read");
+  // YC-003: and on the collector read (none here).
+  for (const c of f.calls) assert.deepEqual(c.where, { id: "r1", status: "SEEN", collectorId: null }, "conditional on the status read");
 });
 
 test("YD-003a: a cancel that crosses the Admin's 'send to yard' gets 409 - nothing written, nobody alerted", async () => {

@@ -15,6 +15,7 @@ import HireCheck from "@/components/site/HireCheck";
 import { AddReceipt, MyReceipts } from "@/components/site/Receipts";
 import Reimburse from "@/components/site/Reimburse";
 import Bins from "@/components/site/Bins";
+import Collections from "@/components/site/Collections";
 import ApproveHours from "@/components/site/ApproveHours";
 import SiteQuestions from "@/components/site/SiteQuestions";
 import CrewMessages from "@/components/site/CrewMessages";
@@ -50,10 +51,11 @@ type SiteInfo = {
   receiptsToday?: number; // supervisor and driver links (Receipts)
   yardJobs?: number; // the yard's shared link: jobs to get ready (4 Nov 2026)
   readyToCollect?: number; // a supervisor's link: their requests ready at the yard
+  collections?: number; // supervisor and driver links: yard jobs the owner allocated them to bring (30 Nov 2026)
   variations?: boolean; // variation / day dockets - supervisor and hand-over links (25 Nov 2026)
   siteDocs?: { toolboxDue: boolean; jobs: number }; // site documents - supervisor and hand-over links (25 Nov 2026)
 };
-type Mode = "home" | "register" | "check" | "checkPhotos" | "fault" | "signin" | "request" | "requests" | "todo" | "purchases" | "hire" | "log" | "receipt" | "receipts" | "hours" | "reimburse" | "yard" | "bins" | "howto";
+type Mode = "home" | "register" | "check" | "checkPhotos" | "fault" | "signin" | "request" | "requests" | "todo" | "purchases" | "hire" | "log" | "receipt" | "receipts" | "hours" | "reimburse" | "yard" | "bins" | "howto" | "collections";
 
 const input =
   "w-full rounded-lg border border-edge bg-panel2 px-3 py-2.5 text-base text-gray-200 placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-500";
@@ -74,8 +76,9 @@ export default function SitePhotosPage({ params: paramsP }: { params: Promise<{ 
     const go = new URLSearchParams(window.location.search).get("go");
     // ?go=yard - a new yard job alert on the yard's link; ?go=requests - "ready for collection" (4 Nov 2026).
     // ?go=docs - "New SWMS for <project>" (Ilies, 26 Nov 2026): straight to Site documents.
+    // ?go=collections - "New collection" (yard collections, 30 Nov 2026): straight to Collections for you.
     if (go === "docs") { window.location.href = `${window.location.pathname.replace(/\/+$/, "")}/documents`; return; }
-    if (go === "signin" || go === "log" || go === "purchases" || go === "yard" || go === "requests") {
+    if (go === "signin" || go === "log" || go === "purchases" || go === "yard" || go === "requests" || go === "collections") {
       setMode(go);
       window.history.replaceState(null, "", window.location.pathname);
     }
@@ -159,6 +162,14 @@ export default function SitePhotosPage({ params: paramsP }: { params: Promise<{ 
               <PushToggle api={`${api}/push`} sw="/site/sw.js" home={`/site/${params.token}`} align="start" />
             </div>
           )}
+          {/* Yard collections (30 Nov 2026): a driver's link can turn on alerts for "New collection" (nothing else is sent to it). */}
+          {driver && (
+            <div className="mb-4 rounded-xl border border-edge bg-panel p-3">
+              <div className="text-sm font-semibold text-gray-100">Collection alerts</div>
+              <p className="mb-2 text-xs text-gray-500">An alert on this phone when the office gives you gear to collect from the yard.</p>
+              <PushToggle api={`${api}/push`} sw="/site/sw.js" home={`/site/${params.token}`} align="start" />
+            </div>
+          )}
           {yard && (
             <div className="mb-4 rounded-xl border border-edge bg-panel p-3">
               <div className="text-sm font-semibold text-gray-100">Yard job alerts</div>
@@ -171,6 +182,10 @@ export default function SitePhotosPage({ params: paramsP }: { params: Promise<{ 
           {(info.kind === "SUPERVISOR" || driver) && <CrewMessages source={{ api }} className="mb-4" />}
           {!info.shared && info.kind !== "HANDOVER" && !driver && <SiteQuestions api={api} />}
           <div className="space-y-3">
+            {/* Yard collections (Ilies, 30 Nov 2026): gear the owner allocated this person to bring from the yard to site. */}
+            {sendsReceipts && !!info.collections && (
+              <Big icon={<PackageCheck size={22} />} title="Collections for you" text={`${info.collections} to bring from the yard to site`} count={info.collections} alert onClick={() => { setFlash(null); setMode("collections"); }} />
+            )}
             {sendsReceipts && (<>
               <Big icon={<ImagePlus size={22} />} title="Add receipt" text="Tip docket or fuel - a photo when you get it" onClick={() => { setFlash(null); setMode("receipt"); }} />
               <Big icon={<ReceiptText size={22} />} title="My receipts" text={info.receiptsToday ? `${info.receiptsToday} sent today` : "What you sent today"} onClick={() => { setFlash(null); setMode("receipts"); }} />
@@ -308,6 +323,7 @@ export default function SitePhotosPage({ params: paramsP }: { params: Promise<{ 
           {mode === "receipts" && <MyReceipts api={api} />}
           {mode === "reimburse" && <Reimburse api={api} onDone={finished} />}
           {mode === "bins" && <Bins api={api} onDone={finished} />}
+          {mode === "collections" && <Collections api={api} onChange={load} />}
           {mode === "hours" && <ApproveHours api={api} onDone={finished} />}
           {mode === "howto" && howTo && <HowToGuideView guide={howTo} onBack={() => { setMode("home"); window.scrollTo(0, 0); }} />}
           {mode === "yard" && (

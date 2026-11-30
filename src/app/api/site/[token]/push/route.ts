@@ -5,14 +5,19 @@ import { resolveLink } from "@/lib/siteLinks";
 import { pushPublicKey } from "@/lib/push";
 import { isPushHost } from "@/lib/pushHost";
 import { isYardLink } from "@/lib/yard/rules";
+import { resolveCollectorLink } from "@/lib/siteLinks";
 
 // Phone alerts on a supervisor's link (24 Oct 2026) - e.g. the 20-minute
 // "still signed in" reminder. Supervisor and one-day hand-over links, and (4 Nov
-// 2026) the yard's shared link - new yard jobs (lib/yard/alerts.ts).
+// 2026) the yard's shared link - new yard jobs (lib/yard/alerts.ts). And (yard collections, 30 Nov 2026) a DRIVER
+// link - "New collection" when the owner allocates them a yard job (lib/yard/collectStore.ts); nothing else is pushed
+// to a driver's link.
 // GET -> { publicKey }   POST { subscription, label }   DELETE { endpoint }
-async function linkFor(token: string) {
+async function linkFor(token: string): Promise<{ id: string } | null> {
   const link = await resolveLink(token);
-  return link && (link.kind === "SUPERVISOR" || link.kind === "HANDOVER" || isYardLink(link)) ? link : null;
+  if (link) return link.kind === "SUPERVISOR" || link.kind === "HANDOVER" || isYardLink(link) ? link : null;
+  const driver = await resolveCollectorLink(token);
+  return driver?.kind === "DRIVER" ? driver : null;
 }
 
 export const GET = withErrorHandling(async (_req: NextRequest, { params: paramsP }: { params: Promise<{ token: string }> }) => {

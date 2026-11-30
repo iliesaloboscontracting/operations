@@ -8,11 +8,13 @@ import { suggestInBackground } from "@/lib/requestReminders";
 import { isWithYard } from "@/lib/yard/rules";
 import { notifyYard } from "@/lib/yard/alerts";
 import { applyYardAction, cancelFromLink } from "@/lib/yard/store";
+import { allocationEnded } from "@/lib/yard/collectStore";
 
 // PATCH /api/site/:token/requests/:id
 //   { action: "ANSWER", answer }  - reply to the office's question
 //   { action: "CANCEL", reason? } - no longer needed (until it's done)
-//   { action: "COLLECTED" }       - picked up from the yard (only once it's ready; 4 Nov 2026)
+//   { action: "COLLECTED" }       - picked up from the yard (only once it's ready; 4 Nov 2026) - and, since the yard
+//                                   collections (30 Nov 2026), only while the owner hasn't allocated someone to bring it
 // Only the link that sent it (or the same supervisor's other link).
 export const PATCH = withErrorHandling(async (req: NextRequest, { params: paramsP }: { params: Promise<{ token: string; id: string }> }) => {
   const params = await paramsP;
@@ -46,6 +48,8 @@ export const PATCH = withErrorHandling(async (req: NextRequest, { params: params
     await notifyRequestUpdate(updated, `${link.person.name} cancelled it - no longer needed`);
     // The yard was getting it ready - tell them to stop (4 Nov 2026).
     if (isWithYard(r.status)) await notifyYard(updated, `Cancelled by ${link.person.name} - no longer needed`);
+    // Yard collections (30 Nov 2026): someone was allocated to bring it - recorded, and they're told.
+    await allocationEnded(r, updated, link.person.name, "cancelled by the supervisor");
     return NextResponse.json({ request: siteView(updated) });
   }
   // Yard jobs (Ilies, 4 Nov 2026): the supervisor picked up what the yard got ready.

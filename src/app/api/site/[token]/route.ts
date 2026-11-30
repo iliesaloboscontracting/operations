@@ -12,6 +12,7 @@ import { GUIDE_VERSION } from "@/lib/dailyLog/guide";
 import { linkMayFill, variationsOn } from "@/lib/variations/rules";
 import { linkMayUse, siteDocsOn } from "@/lib/siteDocs/rules";
 import { tileState } from "@/lib/siteDocs/store";
+import { openCollections } from "@/lib/yard/collectStore";
 
 // GET /api/site/:token -> who the link belongs to and their toolbox(es) with
 // the tools in each (for picking a tool when reporting a fault). Tool names
@@ -22,7 +23,8 @@ export const GET = withErrorHandling(async (_req: NextRequest, { params: paramsP
   if (!link) {
     // A DRIVER link (Receipts, 26 Oct 2026): receipts only - nothing else is reachable from it.
     const driver = await resolveReceiptLink(params.token);
-    if (driver?.kind === "DRIVER") return NextResponse.json({ person: driver.person.name, kind: "DRIVER", shared: false, toolboxes: [], openRequests: 0, needsAnswer: 0, todo: 0, hireItems: 0, hireToCheck: 0, receiptsToday: await receiptsSentToday(driver.person.id) });
+    // Yard collections (30 Nov 2026): and the yard jobs the owner allocated to this driver ("Collections for you").
+    if (driver?.kind === "DRIVER") return NextResponse.json({ person: driver.person.name, kind: "DRIVER", shared: false, toolboxes: [], openRequests: 0, needsAnswer: 0, todo: 0, hireItems: 0, hireToCheck: 0, receiptsToday: await receiptsSentToday(driver.person.id), collections: await openCollections(driver.person.id) });
     return NextResponse.json({ error: "This link isn't active. Ask the office for a new one." }, { status: 404 });
   }
   const toolboxes = await prisma.toolbox.findMany({
@@ -53,11 +55,15 @@ export const GET = withErrorHandling(async (_req: NextRequest, { params: paramsP
   // Receipts sent today - supervisors send tip dockets and fuel receipts too.
   const receipts = link.kind === "SUPERVISOR" && link.person.id ? { receiptsToday: await receiptsSentToday(link.person.id) } : {};
   // Yard jobs (4 Nov 2026): the yard's shared link - how many are waiting to be got ready.
-  // A supervisor's link: how many of theirs are ready to collect.
+  // A supervisor's link: how many of theirs are ready to collect (yard collections, 30 Nov 2026: not counting ones the
+  // owner allocated to someone else to bring) - and the yard jobs allocated to this supervisor to bring.
   const yard = isYardLink(link)
     ? { yardJobs: await prisma.siteRequest.count({ where: { ...LINK_WHERE, kind: { notIn: OFFICE_KINDS }, status: "YARD", yardAt: { not: null } } }) }
     : link.kind !== "OFFICE"
-      ? { readyToCollect: await prisma.siteRequest.count({ where: { siteLinkId: link.id, ...LINK_WHERE, status: "READY" } }) }
+      ? {
+        readyToCollect: await prisma.siteRequest.count({ where: { siteLinkId: link.id, ...LINK_WHERE, status: "READY", collectorId: null } }),
+        ...(link.kind === "SUPERVISOR" && link.person.id ? { collections: await openCollections(link.person.id) } : {}),
+      }
       : {};
   // Variation / day dockets (25 Nov 2026): the tile on a supervisor's link and a hand-over link - not with VARIATION_DOCKETS=off.
   const variations = linkMayFill(link) && variationsOn() ? { variations: true } : {};

@@ -126,6 +126,34 @@ business, without becoming unnecessarily complicated.
   logged (InventoryItemEdit), below-minimum alert to Admins + a prefilled normal purchase request
   (never from the YARD login); the yard computer only sees sites with board jobs ±7 days. Quantities
   only, never prices. Release checks `69-yard-role`, `70-yard-jobs`, `71-stock-take`, `72-inventory`.
+  **Yard collections** (30 Nov 2026, Ilies: "approve the collection plan"; `src/lib/yard/collect.ts` rules,
+  `collectStore.ts`): once the yard marks a job READY, **only the owner** allocates who brings it to site
+  (`mayAllocate` = `isOwner()`, by email; every other login, Admins included, the Building Agent never, sees it but
+  gets 403) - anyone holding a live SUPERVISOR or DRIVER link, picked by name + link kind ("driver" /
+  "supervisor", `GET /api/yard/collectors`, never a token); `PUT` / `DELETE /api/yard/:id/collector` on /yard or the
+  Requests detail, until it's collected. That person's links (`resolveCollectorLink`, either kind) show
+  "Collections for you" (`/api/site/<link>/collections`): what to take, the site, the yard's Ready photo and note;
+  **Collected** (optional photo) -> status `ON_THE_WAY` (open, not with the yard; Admins can only set reminders on
+  it, the supervisor can't cancel it), then on site **Delivered** - photo required, optional note (200 characters,
+  any "$" refused) -> DONE, outcome "Delivered". Every move is conditional on the status AND the person read
+  (YD-003 style; two taps or a change of who -> 409). Allocated = no self-collect / yard / Admin "Collected" (409);
+  nobody allocated = the supervisor self-collects as before (DONE / "Collected", no Delivered step). A pull back, a
+  decline or a cancel takes an uncollected allocation off (UNALLOCATED event, the person told); a fresh READY starts
+  unallocated; one that was collected by an allocated person can't be reopened. New nullable columns on `SiteRequest` (`collectorKind/Id/Name`,
+  `allocatedAt/By`, `collectedAt/By/PhotoFile`, `deliveredAt/By/PhotoFile/Note`) + events ALLOCATED / UNALLOCATED /
+  COLLECTED / DELIVERED - kept forever. Photos stored like the Ready photo (`toolPhotos` savePhoto, TOOL_PHOTO_DIR, 6
+  MB, real image bytes), 60 a person a day; office sees them with `?which=collected|delivered` on the Ready photo's
+  routes (the requester's link: delivered too). Push (amount-free, same alert at most every 2 min, kill switch
+  `YARD_COLLECT_ALERTS=off`): "New collection: <what> for <site>" to the allocated person's links (DRIVER links can
+  now turn alerts on - only this is sent to them), "Your <what> for <site> has been delivered" to the requester,
+  the owner quietly. Every link reply through `linkSafe`. Release check `118-yard-collect`.
+  Security fixes (Ilies approved YC-001..YC-005, 30 Nov 2026): YC-001 one stuck ON_THE_WAY can be closed by the owner
+  only - "Close from the office" on /yard and the Requests panel (`POST /api/yard/:id/office-close`, reason 2+
+  characters, no "$", conditional on ON_THE_WAY) -> DONE, outcome "Delivered (closed by office)", event
+  DELIVERED_OFFICE, the requester told as for Delivered; YC-002 office to-do alerts (`ASSIGNEE_LINKS`) never go to a
+  DRIVER link (`assigneeLinkWhere`); YC-003 cancel / decline / pull back always clear an uncollected allocation and
+  are conditional on the collector read (409 if it changed); YC-004 allocate is conditional on the collector read;
+  YC-005 a DRIVER link's push test works ("This is how new collections will look").
   **Owner** (2026-10-23, `src/lib/owner.ts`): Iliesa's account. The directors
   (Yoel, Nick) are full Admins, but only the owner can change the owner's
   account (role, password, name, active). Code, builds and deploys are done
