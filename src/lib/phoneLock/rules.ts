@@ -25,7 +25,8 @@ export const NOT_YOU_TEXT = "Only the office can change who this phone is for.";
 export const NEW_PHONE_SITE = "New phone - your supervisor will confirm this sign-in.";
 export const NEW_PHONE_POINT = "New phone - the office will confirm this sign-in.";
 export const NO_DEVICE_TEXT = "This phone couldn't be recognised - your supervisor will confirm this sign-in.";
-export const NEW_PHONE_WARNING = "New phone - check it's them";
+// PL-001 (Ilies approved 30 Nov 2026): the supervisor is told what confirming does.
+export const newPhoneWarning = (name: string | null | undefined) => `New phone for ${firstNameOf(name)} - confirming makes it their phone`;
 
 // Kill switch: PHONE_LOCK=off in .env puts sign-in back exactly as it was (no refusals, nothing held, nothing bound).
 export const phoneLockOn = (env: Record<string, string | undefined> = process.env) => (env.PHONE_LOCK ?? "").trim().toLowerCase() !== "off";
@@ -50,8 +51,20 @@ export function firstNameOf(name: string | null | undefined): string {
   const clean = first.replace(/[^\p{L}\p{N}'-]/gu, "").slice(0, 20);
   return clean || "someone else";
 }
-export const refusalText = (ownerName: string | null | undefined) =>
-  `This phone is set up for ${firstNameOf(ownerName)}. Ask your supervisor to tick you in.`;
+// PL-005 (Ilies approved 30 Nov 2026): who to ask depends on where and who - a supervisor ticks in register staff on a
+// site; a labour hire worker can't be ticked in (the supervisor or the office adds them); at the office, the yard or a
+// truck there is no supervisor; and a sign-out is "sign you out".
+export type AskFor = { method: string; hire: boolean; out: boolean };
+export function askText(a: AskFor): string {
+  if (a.method === "POINT") return a.out ? "Ask the office to sign you out." : "Ask the office to add you.";
+  if (a.out) return "Ask your supervisor to sign you out.";
+  return a.hire ? "Ask your supervisor or the office to add you." : "Ask your supervisor to tick you in.";
+}
+export const refusalText = (ownerName: string | null | undefined, a: AskFor = { method: "SUPERVISOR_QR", hire: false, out: false }) =>
+  `This phone is set up for ${firstNameOf(ownerName)}. ${askText(a)}`;
+// PL-002: a new phone (or none) can't close a sign-in another phone made.
+export const cantSignOutText = (name: string | null | undefined, method: string) =>
+  `This phone can't sign ${firstNameOf(name)} out - ${method === "POINT" ? "ask the office" : "ask your supervisor"} to sign you out.`;
 export const newPhoneText = (method: string) => (method === "POINT" ? NEW_PHONE_POINT : NEW_PHONE_SITE);
 
 // A phone's owner from its sign-ins (a phone with no binding row yet - existing data): the person with the most CONFIRMED

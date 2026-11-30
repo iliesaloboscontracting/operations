@@ -19,7 +19,7 @@ import { outsideWindow, posterRefusal, type PosterWindow } from "@/lib/posterGua
 import { posterWindowOn, projectHours, windowForJob } from "@/lib/posterGuard/store";
 import { passForSignIn } from "@/lib/myHours/store";
 import { bindPhone, checkPhone, phoneHeld, phoneRefusal } from "@/lib/phoneLock/store";
-import { heldText } from "@/lib/phoneLock/rules";
+import { cantSignOutText, heldText, validDevice } from "@/lib/phoneLock/rules";
 
 // POST /api/site/in/sign - someone signing in or out from their phone.
 //   { ticket, jobId, action: "STATUS" | "IN" | "OUT", deviceId?,
@@ -78,7 +78,7 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
   // only - anyone else (in or out) is refused with the owner's first name; a known person's new phone (or no device id)
   // goes through held TO_CONFIRM. The supervisor's tick-in and the office are not affected.
   const phone = await checkPhone(deviceId, who, now);
-  const phoneRefused = phoneRefusal(phone);
+  const phoneRefused = phoneRefusal(phone, { method: ticket.method, hire: !who.resourceId, out: body.action === "OUT" }); // PL-005: who to ask
   if (phoneRefused && body.action === "STATUS") return NextResponse.json({ signedIn: false, since: null, site: where.label, refused: phoneRefused });
   if (phoneRefused && (body.action === "IN" || body.action === "OUT")) return bad(phoneRefused, 409);
   const held = phoneHeld(phone);
@@ -207,11 +207,16 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
 
   if (body.action === "OUT") {
     if (!open) return bad("You're not signed in here.", 404);
+    // PL-002 (Ilies approved 30 Nov 2026): a new phone (or none) can't close a sign-in another phone made - the supervisor
+    // (or the office) signs them out.
+    if ((phone.decision.kind === "NEW_PHONE" || phone.decision.kind === "NO_DEVICE") && validDevice(open.deviceId) && open.deviceId !== phone.deviceId) {
+      return bad(cantSignOutText(who.workerName, ticket.method), 409);
+    }
     await prisma.siteAttendance.update({
       where: { id: open.id },
       data: { signOutAt: now, signOutMethod: ticket.method, ...(toConfirm || held ? { status: "TO_CONFIRM" } : {}) },
     });
-    await bindPhone(phone, open.id, who.workerName, now);
+    await bindPhone(phone, open.id, who.workerName, now, "OUT"); // a sign-out never sets up or moves a phone (PL-002)
     await syncSignInActualsQuietly([open.jobId]);
     await syncPersonDayQuietly(who.resourceId, open.date);
     // The shift they actually signed out of (last night's, found at the same site) - named with its day (19 Nov 2026).

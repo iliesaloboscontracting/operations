@@ -13,7 +13,7 @@ import { tipRunOn } from "@/lib/tipRun/rules";
 import { lockedWeekFor } from "@/lib/timesheets";
 import { posterGpsFlags } from "@/lib/posterGuard/store";
 import { phoneHolds } from "@/lib/phoneLock/store";
-import { NEW_PHONE_WARNING } from "@/lib/phoneLock/rules";
+import { newPhoneWarning } from "@/lib/phoneLock/rules";
 
 // The supervisor's side of crew sign-in, through their own link (or a
 // stand-in's one-day hand-over link). Supervisors confirm or reject poster
@@ -265,7 +265,7 @@ async function warningsFor(
   // Phone binding (30 Nov 2026): a known person's new phone (or a phone with no device id) - checked one by one, never
   // in "Confirm all".
   for (const [id, h] of await phoneHolds(rows.filter((r) => r.status === "TO_CONFIRM").map((r) => r.id))) {
-    const w = h === "NO_DEVICE" ? "Phone not recognised - check it's them" : NEW_PHONE_WARNING;
+    const w = h === "NO_DEVICE" ? "Phone not recognised - check it's them" : newPhoneWarning(rows.find((r) => r.id === id)?.workerName);
     out.set(id, out.has(id) ? `${out.get(id)} · ${w}` : w);
   }
   return out;

@@ -324,6 +324,16 @@ business, without becoming unnecessarily complicated.
   last used, people seen in 60 days, history; **Release phone** with a reason (no $) - the next person to sign in on it
   becomes the owner. MANUAL tick-ins and office edits are untouched; My hours' MH-002 unchanged. Kill switch
   `PHONE_LOCK=off` (sign-in exactly as before). Release check `117-phone-lock`.
+  Security fixes (Ilies approved PL-001, PL-002, PL-003, PL-005, 30 Nov 2026): PL-001 a confirmed new-phone hold makes
+  the phone theirs only if their own phone wasn't used after the hold (another BOUND phone's `lastUsedAt`, or a confirmed
+  phone sign-in on another device, later than the hold) - else the new phone is RELEASED, NOT_CONFIRMED "their own phone
+  is still in use", nothing replaced; the supervisor's warning reads "New phone for <first name> - confirming makes it
+  their phone". PL-002 a new phone (or no device id) signing OUT a line another phone made: 409 "This phone can't sign
+  <first name> out - ask your supervisor to sign you out." (points: the office); a sign-out never creates or moves a
+  binding - a held one gets its hold event only. PL-003 a held new-phone sign-in that loses the race to write the row
+  still gets its NEW_PHONE event (flagged, never in Confirm all). PL-005 who to ask: register staff on a site "Ask your
+  supervisor to tick you in.", labour hire "Ask your supervisor or the office to add you.", a point "Ask the office to
+  add you.", a sign-out "... to sign you out." (`askText`).
 - **Site requests** (added 2026-10-21, `/requests`, `src/lib/siteRequests.ts`,
   `requestTypes.ts`; since 25 Oct 2026 the queries and actions to and from
   the directors and accounts (`OFFICE_KINDS`) have their own board,

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   NEW_PHONE_POINT, NEW_PHONE_SITE, NOT_YOU_TEXT, PHONE_DAYS, PHONE_METHODS, decidePhone, deriveOwner, firstNameOf, heldForPhone, heldText, maskDevice,
-  pendingOutcome, phoneKeyOf, phoneLockOn, refusalText, releaseReason, validDevice,
+  askText, cantSignOutText, newPhoneWarning, pendingOutcome, phoneKeyOf, phoneLockOn, refusalText, releaseReason, validDevice,
 } from "./rules";
 
 const at = (h: number, day = 1) => new Date(Date.UTC(2026, 10, day, h));
@@ -139,4 +139,26 @@ test("the office: phones masked to the last 4; a release needs a plain reason", 
   assert.equal(releaseReason(undefined), null);
   assert.equal(releaseReason("Paid $50 for it"), null, "no amounts");
   assert.equal(releaseReason("x".repeat(500))?.length, 200);
+});
+
+test("PL-005: who to ask depends on where and who", () => {
+  const owner = "Alex Andrews";
+  assert.equal(refusalText(owner, { method: "SUPERVISOR_QR", hire: false, out: false }), "This phone is set up for Alex. Ask your supervisor to tick you in.");
+  assert.equal(refusalText(owner, { method: "POSTER", hire: false, out: false }), "This phone is set up for Alex. Ask your supervisor to tick you in.");
+  assert.equal(refusalText(owner, { method: "SUPERVISOR_QR", hire: true, out: false }), "This phone is set up for Alex. Ask your supervisor or the office to add you.", "a hire worker can't be ticked in");
+  assert.equal(refusalText(owner, { method: "POINT", hire: false, out: false }), "This phone is set up for Alex. Ask the office to add you.", "office / yard / truck: no supervisor");
+  assert.equal(refusalText(owner, { method: "POINT", hire: true, out: false }), "This phone is set up for Alex. Ask the office to add you.");
+  assert.equal(refusalText(owner, { method: "SUPERVISOR_QR", hire: false, out: true }), "This phone is set up for Alex. Ask your supervisor to sign you out.");
+  assert.equal(refusalText(owner, { method: "POSTER", hire: true, out: true }), "This phone is set up for Alex. Ask your supervisor to sign you out.");
+  assert.equal(refusalText(owner, { method: "POINT", hire: false, out: true }), "This phone is set up for Alex. Ask the office to sign you out.");
+  assert.equal(askText({ method: "POINT", hire: true, out: true }), "Ask the office to sign you out.");
+});
+
+test("PL-002 / PL-001: a new phone can't sign out another phone's line; the supervisor's warning says what confirming does", () => {
+  assert.equal(cantSignOutText("Ben Brown", "SUPERVISOR_QR"), "This phone can't sign Ben out - ask your supervisor to sign you out.");
+  assert.equal(cantSignOutText("Ben Brown", "POSTER"), "This phone can't sign Ben out - ask your supervisor to sign you out.");
+  assert.equal(cantSignOutText("Ben Brown", "POINT"), "This phone can't sign Ben out - ask the office to sign you out.");
+  assert.ok(!cantSignOutText("Ben Brown", "POINT").includes("Brown"), "first name only");
+  assert.equal(newPhoneWarning("Ben Brown"), "New phone for Ben - confirming makes it their phone");
+  assert.equal(newPhoneWarning(null), "New phone for someone else - confirming makes it their phone");
 });
