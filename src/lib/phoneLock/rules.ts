@@ -30,13 +30,18 @@ export const NEW_PHONE_WARNING = "New phone - check it's them";
 // Kill switch: PHONE_LOCK=off in .env puts sign-in back exactly as it was (no refusals, nothing held, nothing bound).
 export const phoneLockOn = (env: Record<string, string | undefined> = process.env) => (env.PHONE_LOCK ?? "").trim().toLowerCase() !== "off";
 
+import { resolveCompany, workerKey } from "../labourHire/rules";
+
 // Device ids are chosen by the phone: untrusted strings, the same shape as everywhere else (lib/signin.ts validDeviceId).
 export const validDevice = (d: unknown): d is string => typeof d === "string" && /^[A-Za-z0-9_-]{6,64}$/.test(d);
 
-const tidy = (s: string | null | undefined) => (s ?? "").trim().toLowerCase().replace(/\s+/g, " ");
-// The person: a register person by their id, a labour hire / subcontract worker by the name and company they typed.
+// The person: a register person by their id, a labour hire / subcontract worker by the name and company they typed -
+// the same tidied keys the labour hire timesheet and the sign-in messages use (lib/labourHire/rules.ts): the name with
+// case, spaces and punctuation ignored, the company with its built-in spellings folded in ("Advanced Labour Hire Pty
+// Ltd" = "advanced"). The office's company mappings are not applied here.
+const NO_ALIASES = new Map<string, string>();
 export function phoneKeyOf(p: { resourceId: string | null; workerName: string; company: string | null }): string {
-  return p.resourceId ? `R:${p.resourceId}` : `H:${tidy(p.workerName)}|${tidy(p.company)}`.slice(0, 200);
+  return p.resourceId ? `R:${p.resourceId}` : `H:${workerKey(p.workerName)}|${resolveCompany(p.company, NO_ALIASES)}`.slice(0, 200);
 }
 
 // The first name only - never more of who the phone belongs to. Letters, digits, ' and - only; at most 20 characters.

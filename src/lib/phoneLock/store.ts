@@ -92,15 +92,14 @@ async function letGoOtherPhones(personKey: string, keepDevice: string, now: Date
 // The phones this person signed in on themselves (confirmed, last 60 days), except one. At most 10.
 async function signInDevicesOf(personKey: string, exceptDevice: string | null, now: Date): Promise<string[]> {
   const isRegister = personKey.startsWith("R:");
-  const firstWord = personKey.slice(2).split("|")[0].split(" ")[0];
   const rows = await prisma.siteAttendance.findMany({
     where: {
       ...confirmedPhoneSignIns(now), deviceId: { not: null },
-      ...(isRegister ? { resourceId: personKey.slice(2) } : { resourceId: null, workerName: { contains: firstWord } }),
+      ...(isRegister ? { resourceId: personKey.slice(2) } : { resourceId: null }),
     },
     select: { deviceId: true, resourceId: true, workerName: true, company: true },
     orderBy: { signInAt: "desc" },
-    take: 500,
+    take: isRegister ? 500 : 3000, // hire: matched by their tidied keys below (punctuation / company spellings)
   });
   const out: string[] = [];
   for (const r of rows) {
@@ -254,7 +253,11 @@ export async function listPhones(now = new Date()): Promise<{ phones: PhoneRow[]
     }),
   ]);
   const byDevice = new Map<string, typeof signIns>();
-  for (const s of signIns) if (s.deviceId && validDevice(s.deviceId)) byDevice.set(s.deviceId, [...(byDevice.get(s.deviceId) ?? []), s]);
+  for (const s of signIns) {
+    if (!s.deviceId || !validDevice(s.deviceId)) continue;
+    const list = byDevice.get(s.deviceId);
+    if (list) list.push(s); else byDevice.set(s.deviceId, [s]);
+  }
   const rowOf = new Map(rows.map((r) => [r.deviceId, r]));
   const last = (list: typeof signIns | undefined, extra: Date | null) =>
     [...(list ?? []).flatMap((s) => [s.signInAt, s.signOutAt]), extra].filter((d): d is Date => !!d).reduce<Date | null>((m, d) => (!m || d > m ? d : m), null);

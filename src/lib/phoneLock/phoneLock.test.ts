@@ -12,11 +12,13 @@ const on = { on: true, deviceOk: true };
 
 test("the person: a register person by id, labour hire by the typed name + company (tidied)", () => {
   assert.equal(phoneKeyOf({ resourceId: "res1", workerName: "Sam Smith", company: null }), "R:res1");
-  assert.equal(phoneKeyOf({ resourceId: null, workerName: "  Joe   Bloggs ", company: "Advanced Labour Hire" }), "H:joe bloggs|advanced labour hire");
+  const joe = phoneKeyOf({ resourceId: null, workerName: "Joe Bloggs", company: "Advanced Labour Hire" });
+  assert.ok(joe.startsWith("H:joe bloggs|"), joe);
+  assert.equal(phoneKeyOf({ resourceId: null, workerName: "  JOE   bloggs ", company: "advanced  labour hire" }), joe, "case and spacing don't make a different person");
   assert.equal(
-    phoneKeyOf({ resourceId: null, workerName: "JOE BLOGGS", company: "advanced  labour hire" }),
-    phoneKeyOf({ resourceId: null, workerName: "joe bloggs", company: "Advanced Labour Hire" }),
-    "case and spacing don't make a different person",
+    phoneKeyOf({ resourceId: null, workerName: "Sam O'Brien", company: "Advanced Labour Hire Pty Ltd" }),
+    phoneKeyOf({ resourceId: null, workerName: "sam obrien", company: "advanced" }),
+    "the labour hire timesheet's keys: punctuation ignored, the company's built-in spellings folded in",
   );
   assert.notEqual(phoneKeyOf({ resourceId: null, workerName: "Joe Bloggs", company: "Advanced" }), phoneKeyOf({ resourceId: null, workerName: "Joe Bloggs", company: "Other Co" }), "same name, other company = another person");
 });

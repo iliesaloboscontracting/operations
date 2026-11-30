@@ -171,7 +171,9 @@ export default {
       t.ok((await binding(dev("h")))?.personKey?.startsWith("H:"), "...the phone is theirs by name + company");
       const otherHire = await onQr("IN", { hire: { name: `Sam Rc${tag} Lee`, company: "Advanced Labour Hire" } }, dev("h"));
       t.ok(otherHire.status === 409 && otherHire.body?.error === refusal("Kim"), "another hire worker on that phone: refused with 'Kim'", `${otherHire.status} ${otherHire.body?.error ?? ""}`);
-      t.status(await onQr("OUT", { hire: { name: hire.name.toUpperCase(), company: "advanced  labour hire" } }, dev("h")), 200, "the same worker (case / spacing aside) signs out");
+      const sameHire = await onQr("STATUS", { hire: { name: hire.name.toUpperCase(), company: "advanced  labour hire" } }, dev("h"));
+      t.ok(sameHire.status === 200 && sameHire.body?.phoneMine === true && !sameHire.body?.refused, "...the same worker typed in other case / spacing is still the owner", sameHire.text.slice(0, 120));
+      t.status(await onQr("OUT", { hire }, dev("h")), 200, "the hire worker signs out on their phone");
 
       // (5) An existing phone with no binding: its owner from its sign-ins.
       const seed = (who, date) => db.siteAttendance.create({ data: {
