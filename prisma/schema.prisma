@@ -3425,7 +3425,8 @@ model PhoneBinding {
 // action: BOUND (first person / from its sign-ins) | NEW_PHONE (a known person's new phone, waiting) | CONFIRMED (that
 // sign-in was confirmed - the phone is theirs) | REPLACED (their old phone, let go when the new one was confirmed) |
 // NOT_CONFIRMED (the new-phone sign-in was rejected / removed - the phone is let go) | RELEASED (the office) |
-// AT_ONCE (two people signed in on a fresh phone at the same moment - the second one was set to be confirmed)
+// AT_ONCE (two people signed in on a fresh phone at the same moment - the second one was set to be confirmed) |
+// NEW_PHONE_OUT (a sign-out held for its phone - flagged only, never settles a phone) | NO_DEVICE (held: no device id)
 model PhoneBindingEvent {
   id           String   @id @default(cuid())
   deviceId     String

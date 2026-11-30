@@ -18,8 +18,8 @@ import { parseGps } from "@/lib/payroll/rules";
 import { outsideWindow, posterRefusal, type PosterWindow } from "@/lib/posterGuard/rules";
 import { posterWindowOn, projectHours, windowForJob } from "@/lib/posterGuard/store";
 import { passForSignIn } from "@/lib/myHours/store";
-import { bindPhone, checkPhone, phoneHeld, phoneRefusal } from "@/lib/phoneLock/store";
-import { cantSignOutText, heldText, validDevice } from "@/lib/phoneLock/rules";
+import { bindPhone, checkPhone, heldWouldEndOtherPhone, phoneHeld, phoneRefusal } from "@/lib/phoneLock/store";
+import { cantSignOutText, elsewhereText, heldText, outRefused } from "@/lib/phoneLock/rules";
 
 // POST /api/site/in/sign - someone signing in or out from their phone.
 //   { ticket, jobId, action: "STATUS" | "IN" | "OUT", deviceId?,
@@ -146,6 +146,9 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
     // (no other open sign-in of theirs is ended). Sign-out is never windowed; nor is any other way of signing in.
     const refusal = posterRefusal({ action: "IN", method: ticket.method, window: posterWin, now, windowOn: posterWindowOn() });
     if (refusal) return bad(refusal, 403);
+    // PL-009 (Ilies approved 30 Nov 2026): a held sign-in never ends a line another phone made - nothing saved or ended.
+    const elsewhereOnPhone = await heldWouldEndOtherPhone(phone, who, { jobId: where.jobId, place: where.place, vehicleId: where.vehicleId }, now);
+    if (elsewhereOnPhone) return bad(elsewhereText(elsewhereOnPhone, ticket.method), 409);
     const sinceMidnight = await prisma.siteAttendance.count({ where: { ...(where.jobId ? { jobId: where.jobId } : { place: where.place, vehicleId: where.vehicleId, date: where.date }) } });
     if (sinceMidnight >= 300) return bad("Too many sign-ins here today - call the office.", 429);
     // Signed in somewhere else (another site, another truck) and moved here:
@@ -207,9 +210,9 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
 
   if (body.action === "OUT") {
     if (!open) return bad("You're not signed in here.", 404);
-    // PL-002 (Ilies approved 30 Nov 2026): a new phone (or none) can't close a sign-in another phone made - the supervisor
-    // (or the office) signs them out.
-    if ((phone.decision.kind === "NEW_PHONE" || phone.decision.kind === "NO_DEVICE") && validDevice(open.deviceId) && open.deviceId !== phone.deviceId) {
+    // PL-002 (Ilies approved 30 Nov 2026): a new phone, a pending one, or none can't close a sign-in another phone made -
+    // the supervisor (or the office) signs them out.
+    if (outRefused(phone.decision, open.deviceId, phone.deviceId)) { // reopened: a pending phone too
       return bad(cantSignOutText(who.workerName, ticket.method), 409);
     }
     await prisma.siteAttendance.update({

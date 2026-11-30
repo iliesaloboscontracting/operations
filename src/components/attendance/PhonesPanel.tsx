@@ -15,7 +15,7 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-AU"
 const STATUS: Record<Phone["status"], string> = { BOUND: "Set up", PENDING: "New phone - waiting to confirm", FROM_SIGN_INS: "From its sign-ins" };
 const ACTION: Record<string, string> = {
   RELEASED: "Released by the office", REPLACED: "Let go - they moved to a new phone", NOT_CONFIRMED: "New-phone sign-in not confirmed - let go",
-  CONFIRMED: "New phone confirmed", NEW_PHONE: "New phone - waiting", AT_ONCE: "Two at once - held",
+  CONFIRMED: "New phone confirmed", NEW_PHONE: "New phone - waiting", NEW_PHONE_OUT: "Signed out from a new phone - held", AT_ONCE: "Two at once - held",
 };
 
 export default function PhonesPanel({ canEdit }: { canEdit: boolean }) {

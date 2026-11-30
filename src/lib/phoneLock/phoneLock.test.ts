@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   NEW_PHONE_POINT, NEW_PHONE_SITE, NOT_YOU_TEXT, PHONE_DAYS, PHONE_METHODS, decidePhone, deriveOwner, firstNameOf, heldForPhone, heldText, maskDevice,
-  askText, cantSignOutText, newPhoneWarning, pendingOutcome, phoneKeyOf, phoneLockOn, refusalText, releaseReason, validDevice,
+  askText, cantSignOutText, elsewhereText, newPhoneWarning, outRefused, pendingOutcome, phoneKeyOf, phoneLockOn, refusalText, releaseReason, validDevice,
 } from "./rules";
 
 const at = (h: number, day = 1) => new Date(Date.UTC(2026, 10, day, h));
@@ -161,4 +161,25 @@ test("PL-002 / PL-001: a new phone can't sign out another phone's line; the supe
   assert.ok(!cantSignOutText("Ben Brown", "POINT").includes("Brown"), "first name only");
   assert.equal(newPhoneWarning("Ben Brown"), "New phone for Ben - confirming makes it their phone");
   assert.equal(newPhoneWarning(null), "New phone for someone else - confirming makes it their phone");
+});
+
+test("PL-002 (reopened): a new phone, a pending one or none closes only lines it made, or lines with no device id", () => {
+  const mine = "phone-aaaa", other = "phone-bbbb";
+  for (const kind of ["NEW_PHONE", "OWNER_PENDING"] as const) {
+    assert.equal(outRefused({ kind }, other, mine), true, `${kind}: another phone's line refused`);
+    assert.equal(outRefused({ kind }, mine, mine), false, `${kind}: its own line is fine`);
+    assert.equal(outRefused({ kind }, null, mine), false, `${kind}: a tick-in (no device id) is fine`);
+  }
+  assert.equal(outRefused({ kind: "NO_DEVICE" }, other, null), true, "no device id: another phone's line refused");
+  assert.equal(outRefused({ kind: "NO_DEVICE" }, null, null), false);
+  assert.equal(outRefused({ kind: "OWNER" }, other, mine), false, "the owner's own phone signs them out wherever the line was made");
+  assert.equal(outRefused({ kind: "FIRST" }, other, mine), false);
+});
+
+test("PL-009: a held sign-in that would end a line made on another phone", () => {
+  assert.equal(elsewhereText("Smith St", "SUPERVISOR_QR"), "You're signed in at Smith St on another phone - ask your supervisor.");
+  assert.equal(elsewhereText("Smith St", "POSTER"), "You're signed in at Smith St on another phone - ask your supervisor.");
+  assert.equal(elsewhereText("Smith St", "POINT"), "You're signed in at Smith St on another phone - ask the office.");
+  assert.ok(!/\$/.test(elsewhereText("Job $5,000", "POINT")), "no amount");
+  assert.equal(elsewhereText("", "POINT"), "You're signed in at another place on another phone - ask the office.");
 });

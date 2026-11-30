@@ -334,6 +334,16 @@ business, without becoming unnecessarily complicated.
   still gets its NEW_PHONE event (flagged, never in Confirm all). PL-005 who to ask: register staff on a site "Ask your
   supervisor to tick you in.", labour hire "Ask your supervisor or the office to add you.", a point "Ask the office to
   add you.", a sign-out "... to sign you out." (`askText`).
+  Retest fixes (30 Nov 2026; PL-001 / PL-002 reworked under that approval, Ilies approved PL-009, PL-010): PL-001 the
+  person's own phone being used right now counts - when `ownerOf()` finds the phone in use BOUND to them (or theirs by
+  its sign-ins) it settles their pending phones with `inUse`, and a confirmed hold then lets the other phone go
+  (whatever the order of the confirm and their next sign-in / sign-out / status); a genuine phone change (the old phone
+  unused after the hold, the new phone looked at first) still binds and replaces. PL-002 a PENDING phone too may only
+  close lines it made itself or lines with no device id (`outRefused`). PL-009 a held sign-in (new phone, pending, or
+  no device id) that would end an open line of theirs made on another phone is refused 409 "You're signed in at
+  <place> on another phone - ask your supervisor." (points: "ask the office") - nothing saved, nothing ended
+  (`heldWouldEndOtherPhone`). PL-010 a held sign-out's event is NEW_PHONE_OUT - flagged like a held sign-in (Sign-ins,
+  the supervisor's list, history) but never counted when the pending phone is settled.
 - **Site requests** (added 2026-10-21, `/requests`, `src/lib/siteRequests.ts`,
   `requestTypes.ts`; since 25 Oct 2026 the queries and actions to and from
   the directors and accounts (`OFFICE_KINDS`) have their own board,

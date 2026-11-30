@@ -62,7 +62,13 @@ export function askText(a: AskFor): string {
 }
 export const refusalText = (ownerName: string | null | undefined, a: AskFor = { method: "SUPERVISOR_QR", hire: false, out: false }) =>
   `This phone is set up for ${firstNameOf(ownerName)}. ${askText(a)}`;
-// PL-002: a new phone (or none) can't close a sign-in another phone made.
+// PL-002: a new phone, a pending one (OWNER_PENDING - reopened 30 Nov 2026), or none can't close a sign-in another phone
+// made - only lines it made itself, or lines with no device id (a tick-in).
+export const outRefused = (d: PhoneDecision, openDevice: string | null, thisDevice: string | null) =>
+  (d.kind === "NEW_PHONE" || d.kind === "OWNER_PENDING" || d.kind === "NO_DEVICE") && validDevice(openDevice) && openDevice !== thisDevice;
+// PL-009: a held sign-in that would end an open line made on another phone.
+export const elsewhereText = (label: string, method: string) =>
+  `You're signed in at ${label.replace(/[$＄﹩]\s*[\d.,]+[kKmM]?/g, "").trim() || "another place"} on another phone - ${method === "POINT" ? "ask the office" : "ask your supervisor"}.`;
 export const cantSignOutText = (name: string | null | undefined, method: string) =>
   `This phone can't sign ${firstNameOf(name)} out - ${method === "POINT" ? "ask the office" : "ask your supervisor"} to sign you out.`;
 export const newPhoneText = (method: string) => (method === "POINT" ? NEW_PHONE_POINT : NEW_PHONE_SITE);

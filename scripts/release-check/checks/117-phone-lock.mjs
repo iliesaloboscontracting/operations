@@ -55,7 +55,8 @@ export default {
     const mk = async (x) => { const r = await db.resource.create({ data: { type: "PERSONNEL", category: "Labourer", role: "General labour", status: "AVAILABLE", name: `Rc117${x} Tester${tag}` } }); people.push(r.id); return r; };
     const S = await mk("s"), A = await mk("a"), B = await mk("b"), C = await mk("c"), D = await mk("d"), E = await mk("e"), F = await mk("f"), G = await mk("g"), K = await mk("k"), L = await mk("l"), M = await mk("m"), N = await mk("n");
     const Pa = await mk("pa"), Q = await mk("q"), R = await mk("r"), W = await mk("w"); // the security fixes (PL-001..003)
-    for (const r of [S, A, B, C, D, E, F, K, L, Pa, Q, R, W]) await db.assignment.create({ data: { jobId: job.id, resourceId: r.id } });
+    const V1 = await mk("v1"), V2 = await mk("v2"), V3 = await mk("v3"), V4 = await mk("v4"); // the retest fixes (PL-001/002 reworked, PL-009, PL-010)
+    for (const r of [S, A, B, C, D, E, F, K, L, Pa, Q, R, W, V1, V2, V3, V4]) await db.assignment.create({ data: { jobId: job.id, resourceId: r.id } });
     const sup = await makeLink(db, "SUPERVISOR", S.id); links.push(sup.id);
     const poster = await makeLink(db, "POSTER", null, { projectId: P.id }); links.push(poster.id);
     const yard = await makeLink(db, "POSTER", null, { place: "YARD" }); links.push(yard.id);
@@ -266,6 +267,57 @@ export default {
       const replacedW = await db.phoneBindingEvent.count({ where: { deviceId: dev("w"), action: "REPLACED" } });
       t.ok(stW.body?.phoneMine === true && (await binding(dev("w2")))?.status === "BOUND" && (await binding(dev("w")))?.status === "RELEASED" && replacedW === 1,
         "PL-001: a genuine phone change still binds the new phone and REPLACES the old one", `${(await binding(dev("w2")))?.status} / ${(await binding(dev("w")))?.status} / ${replacedW}`);
+
+      // PL-001 rework (e) - S2 order: a browser holds V1, the supervisor confirms, THEN V1 signs out on their own phone -
+      // the use that settles it keeps V1's phone; the browser is let go.
+      t.status(await onQr("IN", { resourceId: V1.id }, dev("v1")), 200, "(e) V1 signs in on their phone");
+      t.status(await onQr("OUT", { resourceId: V1.id }, dev("v1")), 200, "(e) ...and out");
+      t.status(await onQr("IN", { resourceId: V1.id }, dev("xe")), 200, "(e) a browser signs V1 in - held");
+      const rowXe = await lastRow(V1.id);
+      t.status(await keep(await c.post(c.site(sup, "/signin"), null, { action: "CONFIRM", attendanceId: rowXe?.id })), 200, "(e) the supervisor confirms it (nothing else looks at the phones)");
+      const outV1 = await onQr("OUT", { resourceId: V1.id }, dev("v1"));
+      const evXe = await db.phoneBindingEvent.findFirst({ where: { deviceId: dev("xe"), action: "NOT_CONFIRMED" } });
+      t.ok(outV1.status === 200 && (await binding(dev("v1")))?.status === "BOUND" && (await binding(dev("v1")))?.personKey === `R:${V1.id}`
+        && (await binding(dev("xe")))?.status === "RELEASED" && evXe?.reason === "their own phone is still in use",
+        "(e) V1 signs out on their own phone: 200, own phone BOUND, the browser RELEASED NOT_CONFIRMED", `${outV1.status} ${(await binding(dev("v1")))?.status} ${(await binding(dev("xe")))?.status} ${evXe?.reason ?? ""}`);
+
+      // (f) - S3 order: the browser signs V2 in AND out, the supervisor confirms, then V2 signs in on their own phone.
+      t.status(await onQr("IN", { resourceId: V2.id }, dev("v2")), 200, "(f) V2 signs in on their phone");
+      t.status(await onQr("OUT", { resourceId: V2.id }, dev("v2")), 200, "(f) ...and out");
+      t.status(await onQr("IN", { resourceId: V2.id }, dev("xf")), 200, "(f) a browser signs V2 in - held");
+      const rowXf = await lastRow(V2.id);
+      t.status(await onQr("OUT", { resourceId: V2.id }, dev("xf")), 200, "(f) ...and out (its own line)");
+      t.status(await keep(await c.post(c.site(sup, "/signin"), null, { action: "CONFIRM", attendanceId: rowXf?.id })), 200, "(f) the supervisor confirms it");
+      const inV2 = await onQr("IN", { resourceId: V2.id }, dev("v2"));
+      const rowV2 = await lastRow(V2.id);
+      t.ok(inV2.status === 200 && rowV2?.deviceId === dev("v2") && rowV2.status === "CONFIRMED" && (await binding(dev("v2")))?.status === "BOUND" && (await binding(dev("xf")))?.status === "RELEASED",
+        "(f) V2 signs in on their own phone: the owner, CONFIRMED; the browser RELEASED", `${inV2.status} ${rowV2?.status} ${(await binding(dev("xf")))?.status}`);
+      t.status(await onQr("OUT", { resourceId: V2.id }, dev("v2")), 200, "(f) V2 signs out");
+
+      // (g) - S7: a PENDING browser can't sign out V3's line made on V3's own phone.
+      t.status(await onQr("IN", { resourceId: V3.id }, dev("v3")), 200, "(g) V3 signs in on their phone");
+      t.status(await onQr("OUT", { resourceId: V3.id }, dev("v3")), 200, "(g) ...and out");
+      t.status(await atYard("IN", { resourceId: V3.id }, dev("xg")), 200, "(g) a browser signs V3 in at the yard - held");
+      t.status(await atYard("OUT", { resourceId: V3.id }, dev("xg")), 200, "(g) ...and out of its own line");
+      t.status(await onQr("IN", { resourceId: V3.id }, dev("v3")), 200, "(g) V3 signs in on their own phone at the job");
+      const lineV3 = await lastRow(V3.id, { jobId: job.id });
+      const outXg = await onQr("OUT", { resourceId: V3.id }, dev("xg"));
+      const lineV3b = await db.siteAttendance.findUnique({ where: { id: lineV3?.id ?? "none" } });
+      t.ok(outXg.status === 409 && outXg.body?.error === cantOut(first(V3)) && !!lineV3b && !lineV3b.signOutAt && lineV3b.status === "CONFIRMED",
+        "(g) the pending browser signing V3 out of that line: 409, the line stays open", `${outXg.status} ${outXg.body?.error ?? ""} ${lineV3b?.status}`);
+      t.status(await onQr("OUT", { resourceId: V3.id }, dev("v3")), 200, "(g) V3 signs out on their own phone");
+
+      // (h) - S8 / PL-009: a fresh id signing V4 IN at the yard while V4 is signed in on their own phone at the job.
+      t.status(await onQr("IN", { resourceId: V4.id }, dev("v4")), 200, "(h) V4 signs in on their phone at the job");
+      const lineV4 = await lastRow(V4.id, { jobId: job.id });
+      const inZh = await atYard("IN", { resourceId: V4.id }, dev("zh"));
+      const lineV4b = await db.siteAttendance.findUnique({ where: { id: lineV4?.id ?? "none" } });
+      t.ok(inZh.status === 409 && inZh.body?.error === `You're signed in at ${P.name} on another phone - ask the office.`, "(h) 409 'You're signed in at <site> on another phone - ask the office.'", `${inZh.status} ${inZh.body?.error ?? ""}`);
+      t.ok(!!lineV4b && !lineV4b.signOutAt && !lineV4b.signOutMethod && lineV4b.status === "CONFIRMED", "(h) V4's line is untouched (still open, CONFIRMED)", `${lineV4b?.status} ${lineV4b?.signOutMethod}`);
+      t.ok(!(await binding(dev("zh"))) && (await db.siteAttendance.count({ where: { deviceId: dev("zh") } })) === 0, "(h) nothing saved and nothing bound for the fresh id");
+      t.status(await onQr("OUT", { resourceId: V4.id }, dev("v4")), 200, "(h) V4 signs out on their own phone");
+      const outEv = await db.phoneBindingEvent.count({ where: { action: "NEW_PHONE_OUT", deviceId: dev("xf") } });
+      t.ok(outEv === 1, "PL-010: a held sign-out has its own NEW_PHONE_OUT event", `${outEv}`);
 
       // (8) The office Phones list and Release phone.
       const list = await keep(await c.get("/api/attendance/phones", "MANAGER"));
