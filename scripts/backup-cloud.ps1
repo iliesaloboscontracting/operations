@@ -1,7 +1,7 @@
 # Nightly off-AWS copy of the live Operations data (21 Oct 2026, Ilies).
 # Since 20 Oct production runs on the cloud server; it backs itself up at
 # 1:30am (SQLite .backup + integrity check, plus a tool-photos tar) into
-# /srv/operations/backups. This downloads the newest of each into OneDrive so
+# /srv/backups (since 30 Nov 2026; /srv/operations/backups before). This downloads the newest of each into OneDrive so
 # a current copy exists outside AWS, checks the database is complete and
 # readable before keeping it, and keeps 30 days. Replaces backup-db.ps1, which
 # copied the laptop's database - frozen since the move, so its "new" backups
@@ -50,7 +50,7 @@ $sshDir = if ($isSystem) { "C:\ProgramData\OperationsBackup" } else { "C:\Users\
 $server = "ubuntu@52.64.25.179"
 $sshOpts = @("-i", "$sshDir\lobos_ops_lightsail", "-o", "BatchMode=yes", "-o", "UserKnownHostsFile=$sshDir\known_hosts", "-o", "ConnectTimeout=30")
 $keepDays = 30
-$serverBackups = "/srv/operations/backups"
+$serverBackups = "/srv/backups"
 $serverFiles = "$serverBackups/files"
 $mirrorDir = Join-Path $backupDir "files-mirror"
 $mirrorIndex = Join-Path $backupDir "files-mirror-index.tsv"
@@ -115,7 +115,7 @@ function Get-TarNumber([byte[]]$h, [int]$off, [int]$len) {
   }
   $t = [Text.Encoding]::ASCII.GetString($h, $off, $len).Trim([char]0, [char]32)
   if ($t -eq "") { return [long]0 }
-  if ($t -notmatch '^[0-7]+$') { throw "bad number in the tar header" }
+  if ($t -notmatch '\A[0-7]+\z') { throw "bad number in the tar header" }
   return [Convert]::ToInt64($t, 8)
 }
 
@@ -188,6 +188,7 @@ function Read-TarToStaging([string]$TarPath, [string]$StageDir) {
         $out[$name] = @{ File = $file; Size = $size; Sha = $hex }
         $size = 0 # data already read
       }
+      elseif ($type -eq '1' -or $type -eq '2') { $script:tarLinks++ } # a link entry: never used (BK-010)
       if ($size -gt 0) { $null = $fs.Seek($size, [IO.SeekOrigin]::Current) }
       if ($pad -gt 0) { $null = $fs.Seek($pad, [IO.SeekOrigin]::Current) }
     }
@@ -205,7 +206,9 @@ function Test-SafeRelPath([string]$p) {
   foreach ($s in $segs) {
     if ($s -eq "" -or $s -eq "." -or $s -eq "..") { return $false }
     if ($s.EndsWith(".") -or $s.EndsWith(" ")) { return $false }
-    if ($s -match '^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\..*)?$') { return $false }
+    # Windows device names, with any extension, any case: CON PRN AUX NUL COM0-9 LPT0-9, COM/LPT with a superscript
+    # 1-3, CONIN$ CONOUT$ (BK-011).
+    if ($s -match '\A(CON|PRN|AUX|NUL|COM[0-9\u00B9\u00B2\u00B3]|LPT[0-9\u00B9\u00B2\u00B3]|CONIN\$|CONOUT\$)(\..*)?\z') { return $false }
   }
   return $true
 }
@@ -215,7 +218,7 @@ function Read-Manifest([string]$path) {
   foreach ($line in [IO.File]::ReadAllText($path, $utf8).Split("`n")) {
     if ($line -eq "" -or $line.StartsWith("#")) { continue }
     $f = $line.Split("`t")
-    if ($f.Count -lt 3 -or $f[1] -notmatch '^\d+$' -or $f[2] -notmatch '^[0-9a-f]{64}$') { throw "bad manifest line" }
+    if ($f.Count -lt 3 -or $f[1] -notmatch '\A[0-9]+\z' -or $f[2] -cnotmatch '\A[0-9a-f]{64}\z') { throw "bad manifest line" }
     $null = $rows.Add(@{ Path = $f[0]; Size = [long]$f[1]; Sha = $f[2] })
   }
   return , $rows
@@ -227,7 +230,7 @@ function Read-MirrorIndex {
   if (Test-Path -LiteralPath $mirrorIndex) {
     foreach ($line in [IO.File]::ReadAllText($mirrorIndex, $utf8).Split("`n")) {
       $f = $line.Split("`t")
-      if ($f.Count -eq 3 -and $f[1] -match '^\d+$' -and $f[2] -match '^[0-9a-f]{64}$') { $ix[$f[0]] = @{ Size = [long]$f[1]; Sha = $f[2] } }
+      if ($f.Count -eq 3 -and $f[1] -match '\A[0-9]+\z' -and $f[2] -cmatch '\A[0-9a-f]{64}\z') { $ix[$f[0]] = @{ Size = [long]$f[1]; Sha = $f[2] } }
     }
   }
   return $ix
@@ -280,15 +283,16 @@ function Sync-Mirror([string]$snap, [string]$work) {
     $listFile = Join-Path $work "wanted.txt"
     [IO.File]::WriteAllText($listFile, (($order -join "`n") + "`n"), $utf8)
     $tarFile = Join-Path $work "fetch.tar"
-    $r = Invoke-Remote "sudo tar -cf - --format=gnu --no-recursion -C $serverFiles/$snap --verbatim-files-from --files-from=-" $listFile $tarFile 60
+    $r = Invoke-Remote "sudo tar -cf - --format=gnu --hard-dereference --no-recursion -C $serverFiles/$snap --verbatim-files-from --files-from=-" $listFile $tarFile 60
     if ($r.Code -eq -1 -or $r.Code -eq 255 -or -not (Test-Path -LiteralPath $tarFile)) { throw "fetching $($order.Count) file(s) from $snap failed (ssh exit $($r.Code)): $($r.Err)" }
     # tar exit 1/2 = some files couldn't be read: whatever did arrive still counts, the rest is retried next run.
     if ($r.Code -ne 0) { Write-Log ("NOTE mirror {0}: tar on the server exited {1}: {2}" -f $snap, $r.Code, ($r.Err -replace '\s+', ' ')) }
     $stage = Join-Path $work "files"
     New-Item -ItemType Directory -Path $stage | Out-Null
-    $script:tarError = $null
+    $script:tarError = $null; $script:tarLinks = 0
     $got = Read-TarToStaging $tarFile $stage
     if ($script:tarError) { Write-Log ("NOTE mirror {0}: the download stopped early ({1}) - the files that arrived whole are used" -f $snap, $script:tarError) }
+    if ($script:tarLinks -gt 0) { Write-Log ("NOTE mirror {0}: {1} link entr(ies) in the download were not used" -f $snap, $script:tarLinks) }
     $logged = 0
     foreach ($p in $order) {
       $row = $want[$p]
@@ -407,7 +411,7 @@ try {
         $files = @($db, $photos) + @($invoices, $estimating, $receipts, $compliance, $purchases, $sitedocs | Where-Object { $_ })
       }
       # The names come from the server's own listing; anything but a plain file name never reaches a remote command.
-      foreach ($f in $files) { if ($f -notmatch '^[A-Za-z0-9._-]+$') { throw "unexpected backup file name on the server: $f" } }
+      foreach ($f in $files) { if ($f -notmatch '\A[A-Za-z0-9._-]+\z') { throw "unexpected backup file name on the server: $f" } }
       # Newest set already fully downloaded (e.g. before 1:30am, today's isn't made yet).
       $done = Join-Path $backupDir ("cloud-done-" + ($db -replace '\.db\.gz$', '.txt'))
       if (-not (Test-Path $done)) {
@@ -446,7 +450,7 @@ try {
       if ($latest -eq "NO-SNAPSHOTS") {
         Set-Content -Path (Join-Path $backupDir ("mirror-done-{0}-none.txt" -f (Get-Date -Format "yyyy-MM-dd"))) -Value "the server had no file snapshots yet"
         Write-Log "SKIP mirror: the server has no file snapshots yet"
-      } elseif ($latest -notmatch '^\d{4}-\d{2}-\d{2}(_\d{6})?$') {
+      } elseif ($latest -notmatch '\A[0-9]{4}-[0-9]{2}-[0-9]{2}(_[0-9]{6})?\z') {
         throw "unexpected files/LATEST on the server"
       } else {
         $mdone = Join-Path $backupDir ("mirror-done-{0}.txt" -f $latest)

@@ -14,14 +14,18 @@
 #  1. the snapshot has as many files as its MANIFEST.tsv says;
 #  2. the chosen file, copied to the temp folder, has the manifest's size and sha256;
 #  3. the live file, if it still exists, is the same (Estimating's data/ files change by design, so there a difference
-#     is a note, not a failure);
+#     is a note, not a failure); a file inside a snapshot is NEVER opened for writing - it is the same file (hard
+#     link) as in every other snapshot that shares it, so the drill only ever copies it out;
 #  4. the newest $D/dev-*.db.gz unzips and passes PRAGMA integrity_check.
 # Prints PASS or FAIL; exit 0 / 1.
 set -u
 umask 077
-OPS_ROOT=${OPS_ROOT:-/srv/operations}
-D=${BACKUP_DIR:-$OPS_ROOT/backups}
-ESTIMATING_DATA=${ESTIMATING_DATA:-/srv/estimating/app/data}
+# BK-012: the folders can be moved only for the self-test (OBV2_TEST=1).
+if [ "${OBV2_TEST:-}" = 1 ]; then
+  OPS_ROOT=${OPS_ROOT:-/srv/operations}; D=${BACKUP_DIR:-/srv/backups}; ESTIMATING_DATA=${ESTIMATING_DATA:-/srv/estimating/app/data}
+else
+  OPS_ROOT=/srv/operations; D=/srv/backups; ESTIMATING_DATA=/srv/estimating/app/data
+fi
 F="$D/files"
 TAB=$(printf '\t')
 CR=$(printf '\r')
@@ -50,7 +54,7 @@ if [ "${1:-}" = "--compare" ]; then
     LIVE=$(live_dir "$AREA")
     if [ ! -d "$LIVE" ]; then note "$AREA: no live folder $LIVE"; continue; fi
     if [ "$AREA" = estimating ]; then
-      ( cd "$LIVE" && find . -path ./uploads-tmp -prune -o -type f ! -newer "$M" ! -path "*$TAB*" ! -path "*$CR*" ! -path "*$NL*" -printf '%P\n' ) | LC_ALL=C sort > "$T/live"
+      ( cd "$LIVE" && find . -type d -name uploads-tmp -prune -o -type f ! -newer "$M" ! -path "*$TAB*" ! -path "*$CR*" ! -path "*$NL*" -printf '%P\n' ) | LC_ALL=C sort > "$T/live"
     else
       ( cd "$LIVE" && find . -type f ! -newer "$M" ! -path "*$TAB*" ! -path "*$CR*" ! -path "*$NL*" -printf '%P\n' ) | LC_ALL=C sort > "$T/live"
     fi

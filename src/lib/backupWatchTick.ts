@@ -3,7 +3,7 @@
 // problem. Once per Sydney day per backup name, kept in the existing PhotoCapNotice table (resourceId "*backup",
 // cap BACKUP_OLD / BACKUP_V2 / BACKUP_DIR, the Sydney day) - the same "sent once" store the media watch uses, so a
 // restart doesn't send it again. Read-only on the files; nothing is written outside that one row. BACKUP_ALERTS=off
-// stops it; BACKUP_STATUS_DIR moves the folder (default /srv/operations/backup-status).
+// stops it; BACKUP_STATUS_DIR moves the folder (default /srv/backup-status).
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { prisma } from "./prisma";

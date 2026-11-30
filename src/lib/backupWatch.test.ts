@@ -74,7 +74,7 @@ test("kill switch and folder setting", () => {
   assert.equal(backupAlertsOn({ BACKUP_ALERTS: "off" }), false);
   assert.equal(backupAlertsOn({ BACKUP_ALERTS: " OFF " }), false);
   assert.equal(backupAlertsOn({ BACKUP_ALERTS: "on" }), true);
-  assert.equal(statusDir({}), "/srv/operations/backup-status");
+  assert.equal(statusDir({}), "/srv/backup-status");
   assert.equal(statusDir({ BACKUP_STATUS_DIR: "/tmp/x" }), "/tmp/x");
 });
 

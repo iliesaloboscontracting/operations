@@ -16,7 +16,7 @@ export const BACKUP_NAMES = ["old", "v2"] as const;
 export type BackupName = (typeof BACKUP_NAMES)[number];
 export const STALE_HOURS = 26;
 export const CHECK_FROM_HOUR = 7; // Sydney
-export const DEFAULT_STATUS_DIR = "/srv/operations/backup-status";
+export const DEFAULT_STATUS_DIR = "/srv/backup-status"; // root 755, files 644 - the app reads, never writes
 export const MAX_STATUS_BYTES = 4096;
 
 export type FileRead = { kind: "absent" } | { kind: "unreadable" } | { kind: "text"; text: string };
