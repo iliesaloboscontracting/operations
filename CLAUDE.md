@@ -294,10 +294,13 @@ business, without becoming unnecessarily complicated.
   renewal, a lost pass). **MH-002** ("approve MH-002"): only when that sign-in is `allocated` (on the job's board, as the
   travel pass), and never when the phone signed in more than 2 different people on supervisor QRs in 30 days (the first two
   keep their passes; a new claim on that phone is refused) - the sign-in itself is never affected
-  (`lib/myHours/rules.ts mayGetPass`, `tooManyPeopleOnPhone`). Never an office / yard / truck point or a site poster - not
+  (`lib/myHours/rules.ts mayGetPass`, `tooManyPeopleOnPhone`). **MH-010** ("approve MH-009, MH-010"): one scan's ticket
+  gives passes to at most 2 different people, even on new phones (`ticketAllows`, in memory per sha256 of the ticket -
+  never per address; pruned after the ticket's 15 minutes). Never an office / yard / truck point or a site poster - not
   even once the supervisor confirms it - and never MANUAL / OFFICE. Every read re-checks the HMAC, expiry, device and that
   the phone still has an allocated, not removed SUPERVISOR_QR sign-in of the person (any age - the pass's 120 days set its
-  life) - a removed one stops it. MH-004: WEEK 20 reads a minute per pass and 120 per address; claims 10 a minute per
+  life) - a removed one stops it. MH-004: WEEK 20 reads a minute per pass (MH-009: counted per person + device, so a reworded pass string counts
+  too) and 120 per address; claims 10 a minute per
   phone, 60 per address. MH-005: new phones get a `crypto.randomUUID()` device id (old ids still work). localStorage
   `lobos-hours-pass`; "Not you?" clears it with the name and the travel pass (`forgetMe`). "Share my week" = plain text
   built on the phone (`shareText`), navigator.share or copy. Release check `115-my-hours`.

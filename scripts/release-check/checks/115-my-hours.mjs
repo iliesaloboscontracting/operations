@@ -7,15 +7,16 @@
 //       Lobos staff" - an ABN contractor on salary too). No pass and nothing to claim for: an office / yard / truck point;
 //       a site poster, even once the supervisor confirms it; a typed-name labour hire worker, even on the supervisor's QR;
 //       a sign-in on a job the person isn't allocated to; the third different person signed in on one phone within 30
-//       days (the first two keep their passes, but a new claim on that phone is refused). A claim from another phone or
-//       for another person gets nothing; a removed sign-in stops the pass working and can't be claimed.
+//       days (the first two keep their passes, but a new claim on that phone is refused); the third different person on
+//       ONE scan's ticket, even on three new phones (MH-010). A claim from another phone or for another person gets
+//       nothing; a removed sign-in stops the pass working and can't be claimed.
 //   (3) The hours are the Timesheets page's own: the week = the person's row on /api/timesheets (every line's hours and
 //       lunch, the week total), this week and last week, and the ABN contractor's (no lunch - salaried). Status: Open /
 //       Approved as the week's lock; accounts' QUERY shows its line.
 //   (4) Only this week and the 4 before it (older / later 400); only the person's own lines (no other name); a narrow
 //       reply (no ids, no rate, no pay basis); no $ anywhere; read only; WEEK 20 reads a minute per pass (the 21st 429 -
-//       MH-004); the page opens with no login; no outbound call.
-// WRITES on the test copy: made-up people (a supervisor + ten crew, one an ABN contractor on salary), a project with a
+//       MH-004), "<pass>.x" counting against the same 20 (MH-009); the page opens with no login; no outbound call.
+// WRITES on the test copy: made-up people (a supervisor + 13 crew, one an ABN contractor on salary), a project with a
 // job today, a supervisor link, a site poster, a yard point, sign-ins (two seeded last week), a QUERY PayWeekReview for
 // this week, one sign-in removed; at the end everyone is signed out, links revoked and people switched off.
 import { readFileSync } from "node:fs";
@@ -50,7 +51,8 @@ export default {
     const S = await mk("s"), A = await mk("a"), B = await mk("b"), C = await mk("c"), D = await mk("d"), F = await mk("f");
     const E = await mk("e", { category: "Office", role: "Contractor", engagement: "ABN", payRateBasis: "SALARY" });
     const X = await mk("x"), Y = await mk("y"), Z = await mk("z");
-    for (const r of [S, A, B, D, E, X, Y, Z]) await db.assignment.create({ data: { jobId: job.id, resourceId: r.id } }); // F and C: not on the board
+    const T1 = await mk("t1"), T2 = await mk("t2"), T3 = await mk("t3");
+    for (const r of [S, A, B, D, E, X, Y, Z, T1, T2, T3]) await db.assignment.create({ data: { jobId: job.id, resourceId: r.id } }); // F and C: not on the board
     const sup = await makeLink(db, "SUPERVISOR", S.id); links.push(sup.id);
     const poster = await makeLink(db, "POSTER", null, { projectId: P.id }); links.push(poster.id);
     const yard = await makeLink(db, "POSTER", null, { place: "YARD" }); links.push(yard.id);
@@ -123,6 +125,17 @@ export default {
     t.status(await claim({ resourceId: Z.id }, dev("m")), 404, "MH-002: ...and can't claim one on that phone");
     t.status(await week(inX.body?.hoursPass?.pass, dev("m")), 200, "MH-002: the first person's pass still works");
     t.status(await claim({ resourceId: X.id }, dev("m")), 404, "MH-002: a new claim on that phone is refused (30 days)");
+
+    // MH-010: ONE scan's ticket, three allocated people on three brand-new phones - the third gets no pass.
+    {
+      const scan = await c.json(`/api/site/in/${encodeURIComponent(await qr())}`, null);
+      phone.push(JSON.stringify(scan.body ?? {}));
+      const once = async (who, d) => keep(await c.post("/api/site/in/sign", null, { ticket: scan.body?.ticket, jobId: job.id, action: "IN", deviceId: d, gps: { status: "DENIED" }, resourceId: who.id }));
+      const r1 = await once(T1, dev("n1")), r2 = await once(T2, dev("n2")), r3 = await once(T3, dev("n3"));
+      t.ok(typeof r1.body?.hoursPass?.pass === "string" && typeof r2.body?.hoursPass?.pass === "string", "MH-010: one ticket - the first two people get a pass", `${r1.status} ${r2.status}`);
+      t.ok(r3.status === 200 && r3.body?.ok === true && r3.body?.hoursPass === undefined, "MH-010: the third different person on the same ticket (a new phone) signs in but gets no pass", `${r3.status} ${r3.text.slice(0, 120)}`);
+      t.ok(!!(await db.siteAttendance.findFirst({ where: { resourceId: T3.id, jobId: job.id, signOutAt: null } })), "MH-010: ...the third person's sign-in is saved");
+    }
 
     // D (removed further down) and the ABN contractor on salary E: allocated supervisor-QR sign-ins.
     const inD = await qrIn({ resourceId: D.id }, dev("d"));
@@ -203,12 +216,14 @@ export default {
     const eWeek = (await week(passE, dev("e"))).body?.week; // read 1 of this pass
     same(eWeek, tsE.body?.people?.find((p) => p.resourceId === E.id), "the ABN contractor on salary, this week");
     t.ok((eWeek?.days ?? []).flatMap((d) => d.lines).every((l) => l.lunchMinutes === 0) && !/ABN|SALARY|engagement/i.test(JSON.stringify(eWeek ?? {})), "...no lunch off, and nothing about how they're employed in the reply");
-    let ok = eWeek ? 1 : 0, limited = null;
+    // MH-009: "<pass>.x" is the same pass to the server - it reads fine and counts against the same 20.
+    let ok = eWeek ? 1 : 0, limited = null, dotX = 0;
     for (let i = 0; i < 30; i++) {
-      const r = await c.post("/api/site/in/hours", null, { action: "WEEK", pass: passE, deviceId: dev("e") });
-      if (r.status === 200) ok++; else { limited = r.status; break; }
+      const r = await c.post("/api/site/in/hours", null, { action: "WEEK", pass: i % 2 ? `${passE}.x` : passE, deviceId: dev("e") });
+      if (r.status === 200) { ok++; if (i % 2) dotX++; } else { limited = r.status; break; }
     }
-    t.ok(ok === 20 && limited === 429, "MH-004: WEEK takes 20 reads a minute per pass - the 21st gets 429", `${ok} then ${limited}`);
+    t.ok(dotX > 0, "MH-009: '<pass>.x' is read as the same pass", `${dotX}`);
+    t.ok(ok === 20 && limited === 429, "MH-004 / MH-009: WEEK takes 20 reads a minute per pass, '<pass>.x' included - the 21st gets 429", `${ok} then ${limited}`);
     t.status(await week(passA, dev("a")), 200, "...another person's pass isn't held up");
 
     // No money anywhere a phone looked; nothing called outside.

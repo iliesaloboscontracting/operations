@@ -38,7 +38,8 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
   if (!hit(hits, `week-ip:${clientIp(req.headers)}`, WEEK_PER_ADDRESS)) return send({ error: TOO_MANY }, 429);
   const pass = validDeviceId(deviceId) ? readHoursPass(body.pass, deviceId) : null;
   if (!pass || !validDeviceId(deviceId)) return send({ error: NO_PASS }, 401);
-  if (!hit(hits, `pass:${body.pass}`, WEEK_PER_PASS)) return send({ error: TOO_MANY }, 429);
+  // MH-009: keyed on who the pass is for and the phone - not the raw string, so "<pass>.x" counts against the same 20.
+  if (!hit(hits, `pass:${pass.passKey}|${deviceId}`, WEEK_PER_PASS)) return send({ error: TOO_MANY }, 429);
   const week = pickWeek(body.week, currentWeek());
   if (!week) return send({ error: WINDOW_REFUSED }, 400);
   if (!(await passStillGood(pass.passKey, deviceId))) return send({ error: NO_PASS }, 401);
