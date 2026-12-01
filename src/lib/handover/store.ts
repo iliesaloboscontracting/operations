@@ -72,12 +72,14 @@ async function syncOnce(force: boolean): Promise<SyncResult> {
   return { ran: true, ok: true, accepted: scan.folders.length, refused: scan.refused, added };
 }
 
-// One run at a time (the tick and a card opening can arrive together).
+// One run at a time (the tick and a card opening can arrive together): each call waits for the one before it, then
+// looks at the file itself - so a card opened just after a new file landed never gets the previous file's result.
 export async function syncHandover(o: { force?: boolean } = {}): Promise<SyncResult> {
   if (!handoverOn()) return { ran: false, code: "OFF" };
-  if (memo.__handoverRun) return memo.__handoverRun;
-  const run = syncOnce(!!o.force).finally(() => { memo.__handoverRun = null; });
+  const prev = memo.__handoverRun ?? Promise.resolve({ ran: false } as SyncResult);
+  const run: Promise<SyncResult> = prev.catch(() => ({ ran: false }) as SyncResult).then(() => syncOnce(!!o.force));
   memo.__handoverRun = run;
+  run.finally(() => { if (memo.__handoverRun === run) memo.__handoverRun = null; }).catch(() => {});
   return run;
 }
 
