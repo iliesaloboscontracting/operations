@@ -28,10 +28,17 @@
     "imported": "2026-12-01"
   },
   "yard": {
-    "seconds": 237.7,
-    "bytes": 2946332,
-    "sha256": "44a8d6ecf3fca05abea2eede74b559de3c2708fed30c643cc1ecdca877715793",
+    "seconds": 246.9,
+    "bytes": 3046604,
+    "sha256": "69eb42178b871fa72a09d2881c647d3591c3f57b1d1fb7722b32d59b1dbbcb23",
     "source": "yard.html",
+    "imported": "2026-12-01"
+  },
+  "yard-collect": {
+    "seconds": 276.2,
+    "bytes": 3203527,
+    "sha256": "3716bc51b7bb2cb6c65c8e67c5d529f2e988c581c48b94b50b8a569eb6f10717",
+    "source": "yard-collect.html",
     "imported": "2026-12-01"
   }
 }

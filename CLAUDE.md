@@ -1092,6 +1092,10 @@ business, without becoming unnecessarily complicated.
   video" button on `/yard`; **estimating** is `adminOnly` - never on `/site/videos` (`findHowtoVideo` and the lists skip
   it), served only at `/howto/estimating` (`src/app/howto/[slug]/route.ts`, ADMIN, not under /site so the photos tunnel
   never reaches it, the same sealed player CSP, `private, no-store`), linked from Estimating's header ("How-to video").
+  Later 1 Dec 2026 (Ilies: "we can upload the video to the links", placement "Supervisor + driver links"): **yard-collect**
+  ("Yard collections", audience supervisor + driver) and the corrected **yard** video (an allocated job is collected on
+  the person's phone, not by the yard). DRIVER links now show "Watch how-to videos" -> `/site/videos?for=driver`
+  (`HOWTO_DRIVER_LIST_PATH`; exactly `for=driver`, anything else is the supervisors' list) - sign-in + yard collections.
 - **Bins** (23 Nov 2026, `src/lib/bins/`, `/bins` Managers / Admins + the coordinator view-only): bins delivered /
   picked up with a photo from SUPERVISOR and DRIVER links (`resolveBinLink`), client's bin / our bin, the register,
   tip docket suggested + Manager+ confirms, client's bin alert to the coordinator (`BIN_ALERTS`). Release check `99-bins`.

@@ -62,6 +62,16 @@ export const HOWTO_VIDEOS: readonly HowtoVideo[] = [
     audience: ["yard", "supervisor"],
   },
   {
+    // Ilies 1 Dec 2026: "we can upload the video to the links" - placement "Supervisor + driver links" (drivers get a
+    // short list instead of the sign-in video alone).
+    slug: "yard-collect",
+    file: "yard-collect.html",
+    title: "Yard collections",
+    blurb: "Picking up gear the yard has ready and taking it to site - Collected, then Delivered with a photo.",
+    short: "yard collections",
+    audience: ["supervisor", "driver"],
+  },
+  {
     // Ilies 1 Dec 2026: the Estimating video goes "Inside Estimating" - Admins only, behind the office login, never the
     // public /site/videos route (it shows how pricing work is done). Served by src/app/howto/[slug]/route.ts.
     slug: "estimating",
@@ -77,6 +87,10 @@ export const HOWTO_VIDEOS: readonly HowtoVideo[] = [
 /** The list page (token-free, so forwarding it gives nothing away). */
 export const HOWTO_LIST_PATH = "/site/videos";
 export const howtoVideoPath = (slug: string) => `${HOWTO_LIST_PATH}/${slug}`;
+/** A driver link's list (1 Dec 2026): the same token-free page, showing the driver videos only. */
+export const HOWTO_DRIVER_LIST_PATH = `${HOWTO_LIST_PATH}?for=driver`;
+/** Which list the page shows: "driver" only for exactly ?for=driver, else the supervisors' list (as before). */
+export const listAudience = (forParam: unknown): "driver" | "supervisor" => (forParam === "driver" ? "driver" : "supervisor");
 
 /** The video for exactly this slug, or null. No trimming, decoding or case-folding: anything else is a 404. */
 export function findHowtoVideo(slug: unknown): HowtoVideo | null {

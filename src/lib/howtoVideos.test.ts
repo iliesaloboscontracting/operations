@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { HOWTO_VIDEOS, adminHowtoPath, findAdminHowtoVideo, findHowtoVideo, howtoVideoCsp, howtoVideoHeaders, howtoVideoPath, howtoVideosFor, videoLength, HOWTO_LIST_PATH } from "./howtoVideos";
+import { HOWTO_DRIVER_LIST_PATH, HOWTO_VIDEOS, adminHowtoPath, listAudience, findAdminHowtoVideo, findHowtoVideo, howtoVideoCsp, howtoVideoHeaders, howtoVideoPath, howtoVideosFor, videoLength, HOWTO_LIST_PATH } from "./howtoVideos";
 
 test("only the listed slugs are found - exact match, nothing normalised", () => {
   assert.equal(findHowtoVideo("sign-in")?.file, "sign-in.html");
@@ -46,10 +46,13 @@ test("the LCI explainer is never a crew video", () => {
   assert.ok(!HOWTO_VIDEOS.some((v) => /lci/i.test(v.slug + v.title + v.file)));
 });
 
-test("who sees which: supervisors get the list, drivers and crew the sign-in video only", () => {
-  assert.deepEqual(howtoVideosFor("supervisor").map((v) => v.slug), ["sign-in", "variation-docket", "site-documents", "yard"]);
+test("who sees which: supervisors get the list, drivers sign-in + yard collections, crew the sign-in video only", () => {
+  assert.deepEqual(howtoVideosFor("supervisor").map((v) => v.slug), ["sign-in", "variation-docket", "site-documents", "yard", "yard-collect"]);
   assert.deepEqual(howtoVideosFor("yard").map((v) => v.slug), ["yard"]);
-  assert.deepEqual(howtoVideosFor("driver").map((v) => v.slug), ["sign-in"]);
+  assert.deepEqual(howtoVideosFor("driver").map((v) => v.slug), ["sign-in", "yard-collect"]);
+  assert.equal(listAudience("driver"), "driver");
+  for (const x of [undefined, "", "DRIVER", "driver ", ["driver"], "supervisor", "estimating"]) assert.equal(listAudience(x), "supervisor", String(x));
+  assert.equal(HOWTO_DRIVER_LIST_PATH, "/site/videos?for=driver");
   assert.deepEqual(howtoVideosFor("crew").map((v) => v.slug), ["sign-in"]);
 });
 
