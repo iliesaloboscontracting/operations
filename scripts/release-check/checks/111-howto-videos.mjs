@@ -119,15 +119,23 @@ export default {
         const anon = await c.get(`/howto/${s}`, null);
         const anonText = await anon.text();
         t.ok(anon.status !== 200 && !/data:audio\/mpeg/.test(anonText), `/howto/${s} with no login: refused`, anon.status);
-        const mgr = await c.get(`/howto/${s}`, "MANAGER");
-        const mgrText = await mgr.text();
-        t.ok(mgr.status === 403 && !/data:audio\/mpeg/.test(mgrText), `/howto/${s} as a Manager: 403`, mgr.status);
+        // HV2-001 (Ilies approved 1 Dec 2026): every login that isn't an Admin is refused - the Building Agent included.
+        for (const who of ["MANAGER", "MANAGER_DIRECTOR", "VIEWER", "DIRECTOR", "COORDINATOR", "YARD", "ACCOUNTS", "TIMESHEETS", "OPS_AI"]) {
+          const r = await c.get(`/howto/${s}`, who);
+          const txt = await r.text();
+          t.ok(r.status === 403 && !/data:audio\/mpeg/.test(txt), `/howto/${s} as ${who}: 403, nothing served`, r.status);
+        }
         const adm = await c.get(`/howto/${s}`, "ADMIN");
         const admText = await adm.text();
         t.status(adm, 200, `/howto/${s} as an Admin`);
         t.ok(adm.headers.get("content-security-policy") === CSP, `${s}: the same sealed players' CSP`, adm.headers.get("content-security-policy"));
         t.ok(adm.headers.get("cache-control") === "private, no-store", `${s}: never cached`, adm.headers.get("cache-control"));
         t.ok(admText === read(`howto-videos/${s}.html`) && noMoney(stripData(admText)), `${s}: the bytes in howto-videos/${s}.html, no $ figure`);
+      }
+      for (const s of slugs) {
+        const r = await c.get(`/howto/${s}`, "ADMIN");
+        const txt = await r.text();
+        t.ok(r.status === 404 && !/data:audio\/mpeg/.test(txt), `/howto/${s} as an Admin: 404 (public videos never on the Admin route)`, r.status);
       }
       const pubList = await (await c.get("/site/videos", null)).text();
       t.ok(!pubList.includes("Lobos Estimating"), "the public list never shows the Admins-only video");
