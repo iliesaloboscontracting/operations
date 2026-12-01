@@ -54,9 +54,10 @@ export default {
     const page = read("src/app/site/[token]/page.tsx");
     t.ok(/\{\(info\.kind === "SUPERVISOR" \|\| info\.kind === "HANDOVER"\) && \(\s*<Big icon=\{<CirclePlay size=\{22\} \/>\} title="Watch how-to videos"[^\n]*window\.location\.href = HOWTO_LIST_PATH;/.test(page),
       "the site link page shows \"Watch how-to videos\" to SUPERVISOR and HANDOVER links only, opening /site/videos");
-    t.ok(/\{driver && \(\s*<Big icon=\{<CirclePlay size=\{22\} \/>\} title="Watch the sign-in video"[^\n]*howtoVideoPath\("sign-in"\)/.test(page)
+    // 1 Dec 2026 (Ilies: the yard collections video on "Supervisor + driver links"): a DRIVER link gets its own list.
+    t.ok(/\{driver && \(\s*<Big icon=\{<CirclePlay size=\{22\} \/>\} title="Watch how-to videos"[^\n]*howtoVideosFor\("driver"\)[^\n]*window\.location\.href = HOWTO_DRIVER_LIST_PATH;/.test(page)
       && (page.match(/CirclePlay size=\{22\}/g) ?? []).length === 2,
-      "...and \"Watch the sign-in video\" to a DRIVER link only; nothing for OFFICE / the yard");
+      "...and \"Watch how-to videos\" (the driver list, /site/videos?for=driver) to a DRIVER link; nothing for OFFICE / the yard");
     const signin = read("src/app/site/in/[code]/page.tsx");
     t.ok(/\{!\(done && \(odometer \|\| prestart\)\) && \(\s*<div[^>]*>\s*<HowToLink guide=\{SIGNIN_GUIDE\} label="How signing in works" \/>[\s\S]{0,400}<a href=\{howtoVideoPath\("sign-in"\)\} target="_blank" rel="noopener"[^>]*>\s*<CirclePlay size=\{15\} \/> Watch the sign-in video\s*<\/a>\s*<\/div>/.test(signin),
       "the QR sign-in page links the sign-in video in its own tab, next to \"How signing in works\" (hidden on the odometer / pre-start screens)");
@@ -76,6 +77,13 @@ export default {
       const listWords = visibleText(list.text);
       t.ok(/Signing in and out/.test(listWords) && /Variation dockets/.test(listWords) && /Site documents/.test(listWords) && (listWords.match(/\b\d:\d\d min\b/g) ?? []).length === slugs.length,
         "the list shows each title and its length", listWords.slice(0, 200));
+      // The driver list (1 Dec 2026): sign-in + yard collections only, same token-free page.
+      const dlist = await c.text("/site/videos?for=driver", null);
+      const dhrefs = [...dlist.text.matchAll(/href="(\/site\/videos[^"]*)"/g)].map((m) => m[1]);
+      t.ok(dlist.status === 200 && dhrefs.join(",") === "/site/videos/sign-in,/site/videos/yard-collect" && noMoney(visibleText(dlist.text)) && noSecret(dlist.text),
+        "/site/videos?for=driver lists exactly the sign-in and yard collections videos", `${dlist.status} ${dhrefs.join(",")}`);
+      const odd = await c.text("/site/videos?for=DRIVER", null);
+      t.ok(odd.status === 200 && [...odd.text.matchAll(/href="(\/site\/videos[^"]*)"/g)].length === slugs.length, "any other ?for= value shows the supervisors' list", odd.status);
       t.ok(noMoney(visibleText(list.text)) && noSecret(list.text), "no $ and no link secret on the list page");
 
       // (3) Each player.
@@ -119,15 +127,23 @@ export default {
         const anon = await c.get(`/howto/${s}`, null);
         const anonText = await anon.text();
         t.ok(anon.status !== 200 && !/data:audio\/mpeg/.test(anonText), `/howto/${s} with no login: refused`, anon.status);
-        const mgr = await c.get(`/howto/${s}`, "MANAGER");
-        const mgrText = await mgr.text();
-        t.ok(mgr.status === 403 && !/data:audio\/mpeg/.test(mgrText), `/howto/${s} as a Manager: 403`, mgr.status);
+        // HV2-001 (Ilies approved 1 Dec 2026): every login that isn't an Admin is refused - the Building Agent included.
+        for (const who of ["MANAGER", "MANAGER_DIRECTOR", "VIEWER", "DIRECTOR", "COORDINATOR", "YARD", "ACCOUNTS", "TIMESHEETS", "OPS_AI"]) {
+          const r = await c.get(`/howto/${s}`, who);
+          const txt = await r.text();
+          t.ok(r.status === 403 && !/data:audio\/mpeg/.test(txt), `/howto/${s} as ${who}: 403, nothing served`, r.status);
+        }
         const adm = await c.get(`/howto/${s}`, "ADMIN");
         const admText = await adm.text();
         t.status(adm, 200, `/howto/${s} as an Admin`);
         t.ok(adm.headers.get("content-security-policy") === CSP, `${s}: the same sealed players' CSP`, adm.headers.get("content-security-policy"));
         t.ok(adm.headers.get("cache-control") === "private, no-store", `${s}: never cached`, adm.headers.get("cache-control"));
         t.ok(admText === read(`howto-videos/${s}.html`) && noMoney(stripData(admText)), `${s}: the bytes in howto-videos/${s}.html, no $ figure`);
+      }
+      for (const s of slugs) {
+        const r = await c.get(`/howto/${s}`, "ADMIN");
+        const txt = await r.text();
+        t.ok(r.status === 404 && !/data:audio\/mpeg/.test(txt), `/howto/${s} as an Admin: 404 (public videos never on the Admin route)`, r.status);
       }
       const pubList = await (await c.get("/site/videos", null)).text();
       t.ok(!pubList.includes("Lobos Estimating"), "the public list never shows the Admins-only video");
@@ -144,7 +160,7 @@ export default {
         t.ok(sp.status === 200 && !/Application error/.test(sp.text), "the supervisor link's page opens", sp.status);
         let code = "";
         for (const m of sp.text.matchAll(/<script[^>]+src="([^"]+\.js)"/g)) { if (!m[1].startsWith("/_next/")) continue; const r = await c.text(m[1], null); if (r.status === 200) code += r.text; }
-        t.ok(code.includes("Watch how-to videos") && code.includes("Watch the sign-in video") && code.includes("/site/videos"), "the built site link page holds the tile and the video address");
+        t.ok(code.includes("Watch how-to videos") && code.includes("?for=driver") && code.includes("/site/videos"), "the built site link page holds the tiles and the video addresses (the driver list too)");
         const api = await c.text(c.site(c.links.sup), null);
         t.ok(api.status === 200 && !/howto|\/site\/videos/i.test(api.text) && noMoney(api.text), "the link reply carries nothing new (the tile is static) and no $", api.status);
       } else t.note("no SUPERVISOR link in the snapshot - the link page part was not run");

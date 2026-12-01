@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { CirclePlay } from "lucide-react";
 import SiteBrand from "@/components/site/SiteBrand";
-import { howtoVideoPath, howtoVideosFor, videoLength } from "@/lib/howtoVideos";
+import { howtoVideoPath, howtoVideosFor, listAudience, videoLength } from "@/lib/howtoVideos";
 import manifest from "../../../../howto-videos/manifest.json";
 import BackButton from "./BackButton";
 
@@ -16,8 +16,9 @@ export const metadata: Metadata = {
 
 const lengths = manifest as Record<string, { seconds?: number } | undefined>;
 
-export default function HowtoVideosPage() {
-  const videos = howtoVideosFor("supervisor");
+export default async function HowtoVideosPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  // A driver link opens ?for=driver (1 Dec 2026) - the driver videos only; anything else is the supervisors' list.
+  const videos = howtoVideosFor(listAudience((await searchParams).for));
   return (
     <div className="mx-auto min-h-screen max-w-md px-4 pb-10 pt-5">
       <div className="mb-5 flex items-center justify-between">
