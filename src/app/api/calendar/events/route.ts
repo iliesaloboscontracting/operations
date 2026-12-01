@@ -4,7 +4,7 @@ import { viewJson } from "@/lib/coordinatorView";
 import { withErrorHandling } from "@/lib/apiHandler";
 import { daysBetween } from "@/lib/dates";
 import { isDay } from "@/lib/calendarEvents/rules";
-import { createEvent, listEvents } from "@/lib/calendarEvents/store";
+import { LIST_CAP, createEvent, listEvents } from "@/lib/calendarEvents/store";
 import { guardEventEditor } from "@/lib/calendarEvents/guard";
 import { readJsonBody } from "@/lib/jsonBody";
 
@@ -20,8 +20,9 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
   const to = req.nextUrl.searchParams.get("to");
   if (!isDay(from) || !isDay(to) || to < from) return NextResponse.json({ error: "from and to (YYYY-MM-DD) are required" }, { status: 400 });
   if (daysBetween(from, to) > 400) return NextResponse.json({ error: "At most 400 days at a time" }, { status: 400 });
-  const events = await listEvents(from, to, req.nextUrl.searchParams.get("cancelled") === "1");
-  return viewJson(events);
+  const { events, capped } = await listEvents(from, to, req.nextUrl.searchParams.get("cancelled") === "1");
+  // CE-002: the body stays a plain list; a capped range says so in a header, and the page shows "showing the first N".
+  return viewJson(events, capped ? { headers: { "x-events-capped": String(LIST_CAP) } } : undefined);
 });
 
 export const POST = withErrorHandling(async (req: NextRequest) => {

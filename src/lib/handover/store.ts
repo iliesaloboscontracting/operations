@@ -1,6 +1,6 @@
 // "New jobs to set up" - the database and inbox side (rules in ./rules.ts, runbook docs/handover/HANDOVER-SYNC.md).
 // syncHandover() reads the one scan file the laptop puts in the inbox (HANDOVER_INBOX_DIR, default
-// /srv/operations/handover-inbox/handover-latest.json) when it has changed - from the instrumentation tick and when the
+// /srv/handover-inbox/handover-latest.json - root-owned, group operations, HO-001) when it has changed - from the instrumentation tick and when the
 // card is opened - and upserts a HandoverFolder per sub-folder. It only ever READS the inbox (never writes, moves or
 // deletes there) and never deletes a row. Decisions are conditional on the folder's status (409 if someone else just
 // decided it) and each one writes a HandoverFolderEvent in the same transaction.
@@ -17,8 +17,16 @@ const memo = globalThis as unknown as { __handoverSig?: string; __handoverRun?: 
 export type SyncResult = { ran: boolean; ok?: boolean; code?: string; accepted?: number; refused?: number; added?: number };
 const LAPTOP = "Laptop scan";
 
-async function record(o: { generatedAt?: Date | null; folders: number; accepted: number; refused: number; ok: boolean; note?: string }) {
-  await prisma.handoverScan.create({ data: { generatedAt: o.generatedAt ?? null, folders: o.folders, accepted: o.accepted, refused: o.refused, ok: o.ok, note: o.note ?? null } });
+async function record(o: {
+  generatedAt?: Date | null; folders: number; accepted: number; refused: number; ok: boolean; note?: string;
+  droppedNames?: number; folderTotal?: number | null; truncated?: boolean;
+}) {
+  await prisma.handoverScan.create({
+    data: {
+      generatedAt: o.generatedAt ?? null, folders: o.folders, accepted: o.accepted, refused: o.refused, ok: o.ok, note: o.note ?? null,
+      droppedNames: o.droppedNames ?? 0, folderTotal: o.folderTotal ?? null, truncated: o.truncated ?? false,
+    },
+  });
 }
 
 async function syncOnce(force: boolean): Promise<SyncResult> {
@@ -68,7 +76,10 @@ async function syncOnce(force: boolean): Promise<SyncResult> {
       }
     }
   }
-  await record({ generatedAt: scan.generatedAt, folders: scan.folders.length + scan.refused, accepted: scan.folders.length, refused: scan.refused, ok: true });
+  await record({
+    generatedAt: scan.generatedAt, folders: scan.folders.length + scan.refused, accepted: scan.folders.length, refused: scan.refused, ok: true,
+    droppedNames: scan.droppedNames, folderTotal: scan.folderTotal, truncated: scan.truncated,
+  });
   return { ran: true, ok: true, accepted: scan.folders.length, refused: scan.refused, added };
 }
 
@@ -126,6 +137,7 @@ export async function listHandover(o: { all: boolean }): Promise<{ folders: Hand
     ? {
         at: scan.at.toISOString(), generatedAt: scan.generatedAt?.toISOString() ?? null, folders: scan.folders, accepted: scan.accepted,
         refused: scan.refused, ok: scan.ok, note: scan.note, stale: scanIsStale(lastOk?.generatedAt ?? null, now),
+        droppedNames: scan.droppedNames, folderTotal: scan.folderTotal, truncated: scan.truncated,
       }
     : null;
   return { folders, counts, lastScan };

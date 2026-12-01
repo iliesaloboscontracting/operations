@@ -3558,6 +3558,9 @@ model HandoverScan {
   refused     Int
   ok          Boolean
   note        String?
+  droppedNames Int     @default(0) // file names left out (unsafe characters, a path, too long - HO-003)
+  folderTotal  Int? // how many sub-folders the laptop saw (HO-007)
+  truncated    Boolean @default(false) // the laptop cut the list at 500 (HO-007)
 
   @@index([at])
 }

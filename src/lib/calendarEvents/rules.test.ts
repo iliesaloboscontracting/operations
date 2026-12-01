@@ -57,6 +57,25 @@ test("lengths: title 2-120, address 200, note 1000", () => {
   assert.equal(checkEvent({ ...base, title: "Bad\u0007bell" }, TODAY).ok, false);
 });
 
+test("CE-001: hidden, control and direction characters are refused in every text box; emoji still work", () => {
+  const bad = [
+    "Site visit \u202Egnp.exe", // right-to-left override
+    "Meet \u2066at\u2069 gate", // bidi isolates
+    "Zero\u200Bwidth", "Word\u2060joiner", "Invisible\u2064plus", "Soft\u00ADhyphen",
+    "C1\u0085control", "Bell\u0007", "Tag \u{E0041}char", "Private \uE000use", "Unassigned \u{50000}",
+  ];
+  for (const s of bad) {
+    for (const k of ["title", "address", "note"]) {
+      const r = checkEvent({ ...base, [k]: `${s} text` }, TODAY);
+      assert.ok(!r.ok && /hidden or control/.test(r.error), `${k}: ${JSON.stringify(s)}`);
+    }
+    assert.equal(checkReason(`${s} rain`).ok, false, `reason: ${JSON.stringify(s)}`);
+  }
+  // Emoji with a joiner (U+200D) and the presentation selector (U+FE0F) are fine.
+  const ok = checkEvent({ ...base, title: "Toolbox talk 👷\u200D♂️ ⚠️ safety", note: "Bring PPE ✔️\n\tand water" }, TODAY);
+  assert.ok(ok.ok, JSON.stringify(ok));
+});
+
 test("no money in any box", () => {
   for (const s of ["Quote $5,000", "costs 500 dollars", "$ 20", "A$300 deposit", "paid 1.2k", "＄40"]) assert.equal(hasMoney(s), true, s);
   for (const s of ["Meet at gate 3", "Level 5 handover", "26_408 Prestons", "7am induction for 12 people"]) assert.equal(hasMoney(s), false, s);

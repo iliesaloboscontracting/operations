@@ -11,6 +11,7 @@
 import { assertNoMoney } from "../moneyGuard";
 import { stripMoney } from "../dailyLog/money";
 import { parseClock, TIME_TEXT_MAX } from "../shiftTimes";
+import { UNSAFE_TEXT } from "../unsafeText";
 
 export const EVENT_KINDS = ["SITE_VISIT", "DILAPIDATION", "INDUCTION", "MEETING", "DELIVERY", "INSPECTION", "OTHER"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
@@ -42,8 +43,10 @@ export const CREATES_PER_DAY = 300; // per login per Sydney day - a runaway scri
 const DOLLAR = /[$＄﹩]/;
 export const hasMoney = (s: string) => DOLLAR.test(s) || stripMoney(s).removed || !assertNoMoney(s);
 export const MONEY_REFUSED = "Leave prices and amounts off - the calendar is seen by the whole office and the coordinator.";
-// Control characters (a pasted tab or newline in a one-line box is tidied; anything else is refused).
-const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+// CE-001 (Ilies approved 1 Dec 2026): control, C1, zero-width, bidi and other invisible characters are refused before
+// anything is tidied (lib/unsafeText.ts - the joiner U+200D is allowed so emoji work). A pasted tab or newline in a
+// one-line box is tidied into a space.
+export const UNSAFE_REFUSED = (label: string) => `${label} has characters that can't be saved (hidden or control characters).`;
 
 export const isDay = (s: unknown): s is string =>
   typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
@@ -76,9 +79,9 @@ const fail = (error: string) => ({ ok: false as const, error });
 function oneLine(v: unknown, label: string, max: number, min = 0): Result<string | null> {
   if (v == null || v === "") return min > 0 ? fail(`${label} is needed.`) : { ok: true, value: null };
   if (typeof v !== "string") return fail(`${label} must be text.`);
+  if (UNSAFE_TEXT.test(v)) return fail(UNSAFE_REFUSED(label));
   const t = v.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
   if (!t) return min > 0 ? fail(`${label} is needed.`) : { ok: true, value: null };
-  if (CONTROL.test(t)) return fail(`${label} has characters that can't be saved.`);
   if (t.length < min) return fail(`${label} needs at least ${min} characters.`);
   if (t.length > max) return fail(`${label} is too long (${max} characters at most).`);
   if (hasMoney(t)) return fail(MONEY_REFUSED);
@@ -88,9 +91,9 @@ function oneLine(v: unknown, label: string, max: number, min = 0): Result<string
 function multiLine(v: unknown, label: string, max: number): Result<string | null> {
   if (v == null || v === "") return { ok: true, value: null };
   if (typeof v !== "string") return fail(`${label} must be text.`);
+  if (UNSAFE_TEXT.test(v)) return fail(UNSAFE_REFUSED(label));
   const t = v.replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").trim();
   if (!t) return { ok: true, value: null };
-  if (CONTROL.test(t.replace(/\t/g, " "))) return fail(`${label} has characters that can't be saved.`);
   if (t.length > max) return fail(`${label} is too long (${max} characters at most).`);
   if (hasMoney(t)) return fail(MONEY_REFUSED);
   return { ok: true, value: t };

@@ -92,6 +92,10 @@ export default function HandoverCard({
         ) : (
           <span className="font-semibold text-amber-300">No scan from the laptop yet</span>
         )}
+        {scan?.ok && scan.truncated && (
+          <span className="font-semibold text-amber-300">List cut at 500 - {scan.folderTotal ?? "more"} folders in total</span>
+        )}
+        {scan?.ok && scan.droppedNames > 0 && <span>{scan.droppedNames} file name{scan.droppedNames === 1 ? "" : "s"} couldn&apos;t be shown</span>}
         {!data.canDecide && <span>View only - a Manager or Admin sets these up.</span>}
         <button type="button" onClick={() => setAll((v) => !v)} className="text-gray-400 hover:underline">
           {all ? "Hide decided" : `Show decided (${decided})`}
@@ -171,13 +175,18 @@ function FolderRow({
           ))}
         </div>
       )}
-      <details className="mt-0.5 text-[11px] text-gray-500">
-        <summary className="cursor-pointer select-none">{f.fileCount} file{f.fileCount === 1 ? "" : "s"}</summary>
-        <ul className="mt-1 max-h-40 overflow-y-auto pl-3">
-          {f.files.map((n) => <li key={n} className="break-all">{n}</li>)}
-          {f.fileCount > f.files.length && <li>... and {f.fileCount - f.files.length} more</li>}
-        </ul>
-      </details>
+      {f.files.length === 0 ? (
+        // No names (an empty folder, or a reader who can't decide - HO-004): just how many.
+        <div className="mt-0.5 text-[11px] text-gray-500">{f.fileCount} file{f.fileCount === 1 ? "" : "s"}</div>
+      ) : (
+        <details className="mt-0.5 text-[11px] text-gray-500">
+          <summary className="cursor-pointer select-none">{f.fileCount} file{f.fileCount === 1 ? "" : "s"}</summary>
+          <ul className="mt-1 max-h-40 overflow-y-auto pl-3">
+            {f.files.map((n) => <li key={n} className="break-all">{n}</li>)}
+            {f.fileCount > f.files.length && <li>... and {f.fileCount - f.files.length} more</li>}
+          </ul>
+        </details>
+      )}
       {canDecide && f.status === "NEW" && (
         <div className="mt-1.5 flex flex-wrap items-center gap-2">
           <button type="button" disabled={busy} onClick={setUp} className="rounded-md bg-brand-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-brand-500 disabled:opacity-50">

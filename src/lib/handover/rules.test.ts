@@ -13,14 +13,17 @@ const scan = (folders: unknown[], o: Record<string, unknown> = {}) => JSON.strin
 test("kill switch and inbox folder", () => {
   assert.equal(handoverOn({}), true);
   assert.equal(handoverOn({ HANDOVER_SYNC: "OFF " }), false);
-  assert.equal(inboxDir({}), "/srv/operations/handover-inbox");
+  assert.equal(inboxDir({}), "/srv/handover-inbox", "HO-001: outside /srv/operations");
   assert.equal(inboxDir({ HANDOVER_INBOX_DIR: " /tmp/x " }), "/tmp/x");
 });
 
-test("who reads / decides", () => {
-  for (const r of ["ADMIN", "MANAGER"]) assert.ok(mayDecide(r) && mayReadHandover(r));
-  assert.ok(mayReadHandover("COORDINATOR") && !mayDecide("COORDINATOR"));
-  for (const r of ["VIEWER", "TIMESHEETS", "ACCOUNTS", "DIRECTOR", "YARD", "", null, "ROOT"]) assert.ok(!mayReadHandover(r as string) && !mayDecide(r as string), String(r));
+const AGENT = "agent@example.test";
+test("who reads / decides; HO-002: never the Building Agent login", () => {
+  for (const r of ["ADMIN", "MANAGER"]) assert.ok(mayDecide({ role: r, email: "someone@example.test" }, AGENT) && mayReadHandover(r));
+  assert.ok(mayReadHandover("COORDINATOR") && !mayDecide({ role: "COORDINATOR", email: "alex@example.test" }, AGENT));
+  for (const e of [AGENT, " Agent@Example.TEST "]) assert.equal(mayDecide({ role: "MANAGER", email: e }, AGENT), false, e);
+  for (const r of ["VIEWER", "TIMESHEETS", "ACCOUNTS", "DIRECTOR", "YARD", "", null, "ROOT"])
+    assert.ok(!mayReadHandover(r as string) && !mayDecide({ role: r as string, email: "x@example.test" }, AGENT), String(r));
 });
 
 test("the real folder names read as expected", () => {
@@ -51,6 +54,30 @@ test("file names: relative only, no ..", () => {
   assert.equal(cleanFileName("Lobos Contracting Quote 26_408 - Rev B.pdf"), "Lobos Contracting Quote 26_408 - Rev B.pdf");
   assert.equal(cleanFileName("Photos\\IMG_1.jpg"), "Photos/IMG_1.jpg");
   for (const bad of ["../secret", "/etc/passwd", "C:\\x.pdf", "a//b", "a/./b", "x".repeat(201), "a\u0007", "a|b", 5]) assert.equal(cleanFileName(bad), null, String(bad));
+});
+
+test("HO-003: a name with any invisible / format / private-use / unassigned character is refused before tidying", () => {
+  const bad = [
+    "Quote 26_408\u{E0041}.pdf", // a Unicode tag character
+    "Site\u2060Plan.pdf", // word joiner
+    "Demo\u00ADlition.pdf", // soft hyphen
+    "evil\u202Efdp.exe", "zero\u200Bwidth.pdf", "joiner\u200D.pdf", "private\uE000.pdf", "unassigned\u{50000}.pdf", "c1\u0085.pdf",
+  ];
+  for (const n of bad) {
+    assert.equal(cleanFileName(n), null, JSON.stringify(n));
+    assert.equal(cleanFolderName(n.replace(/\.pdf$|\.exe$/, "")), null, JSON.stringify(n));
+  }
+  const r = parseScan(scan([{ name: "Job A", files: ["ok.pdf", bad[0], bad[1], bad[2]] }]), NOW);
+  assert.ok(r.ok && r.folders[0].files.join() === "ok.pdf" && r.droppedNames === 3, "dropped and counted");
+});
+
+test("HO-007: the laptop's folder total and the cut-off are read when sent", () => {
+  const plain = parseScan(scan([{ name: "A" }, { name: "B" }]), NOW);
+  assert.ok(plain.ok && plain.folderTotal === 2 && plain.truncated === false);
+  const cut = parseScan(scan([{ name: "A" }], { folderTotal: 612, truncated: true }), NOW);
+  assert.ok(cut.ok && cut.folderTotal === 612 && cut.truncated === true);
+  const odd = parseScan(scan([{ name: "A" }, { name: "B" }], { folderTotal: 1, truncated: "yes" }), NOW);
+  assert.ok(odd.ok && odd.folderTotal === 2 && odd.truncated === false, "a total below the list, or a non-boolean, is ignored");
 });
 
 test("quote numbers from names: 2x_nnn, not drawing numbers or dates", () => {

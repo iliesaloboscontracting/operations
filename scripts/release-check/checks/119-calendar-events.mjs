@@ -77,6 +77,9 @@ export default {
         [{ title: `${tag} quote $4,500` }, "a $ figure in the title"],
         [{ note: "The builder will pay 500 dollars for this" }, "a money phrase in the note"],
         [{ address: "Pay A$300 at gate 2" }, "a $ figure in the address"],
+        [{ title: `${tag} \u202Eevil` }, "a right-to-left override in the title (CE-001)"],
+        [{ note: "Zero\u200Bwidth note" }, "a zero-width space in the note (CE-001)"],
+        [{ address: "Gate\u2066 3" }, "a bidi isolate in the address (CE-001)"],
       ];
       for (const [o, why] of bad) t.status((await post("MANAGER", o)).status, 400, `refused: ${why}`);
       const proj = await db.project.findFirst({ where: { archived: false }, select: { id: true, name: true } });
@@ -95,6 +98,7 @@ export default {
       const after = await ed.json().catch(() => null);
       t.status(await c.patch(`/api/calendar/events/${first.id}`, "MANAGER", { title: `${tag} again`, expectedUpdatedAt: one.updatedAt }), 409, "a second change from the same old copy (lost update refused)");
       t.status(await c.post(`/api/calendar/events/${first.id}/cancel`, "MANAGER", { expectedUpdatedAt: after?.updatedAt }), 400, "a cancel with no reason");
+      t.status(await c.post(`/api/calendar/events/${first.id}/cancel`, "MANAGER", { reason: "Rain\u202E out", expectedUpdatedAt: after?.updatedAt }), 400, "a cancel reason with a bidi override (CE-001)");
       const cn = await c.post(`/api/calendar/events/${first.id}/cancel`, "MANAGER", { reason: "Rained out", expectedUpdatedAt: after?.updatedAt });
       t.status(cn, 200, "cancel with a reason");
       const cancelled = await cn.json().catch(() => null);

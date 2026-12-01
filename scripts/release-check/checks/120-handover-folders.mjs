@@ -2,8 +2,9 @@
 // runbook docs/handover/HANDOVER-SYNC.md). The test server's inbox is a temp folder (HANDOVER_INBOX_DIR, written by
 // lib/setup.mjs) - never /srv. This check plays the laptop: it writes scan files there and reads the card.
 //   (1) Access, every login: GET /api/calendar/handover = Managers, Admins (the owner too), the Building Agent and the
-//       coordinator (read-only: canDecide false); Viewer, timesheets, accounts, director, yard 403; no login 401.
-//       Deciding (POST /api/calendar/handover/:id) = Managers and Admins only - the coordinator and the rest 403.
+//       coordinator (read-only: canDecide false, and no file names - only how many, HO-004); Viewer, timesheets,
+//       accounts, director, yard 403; no login 401. Deciding (POST /api/calendar/handover/:id) = Managers and Admins
+//       only - the Building Agent login (HO-002), the coordinator and the rest 403.
 //   (2) Taking a scan in: good folders appear as NEW with their file names and the quote number read from them; a
 //       folder with a path / bad characters is left out and counted; a project with the same quote number is offered
 //       as a hint; no "$" figure in the reply (a money-ish folder name is cleaned).
@@ -18,7 +19,6 @@ import path from "node:path";
 import { noMoney } from "../lib/context.mjs";
 
 const READERS = ["MANAGER", "MANAGER_DIRECTOR", "ADMIN", "ADMIN_PLAIN", "COORDINATOR", "OWNER", "OPS_AI"];
-const DECIDERS = ["MANAGER", "ADMIN", "OWNER", "OPS_AI"];
 const REFUSED = ["VIEWER", "TIMESHEETS", "ACCOUNTS", "DIRECTOR", "YARD"];
 
 export default {
@@ -46,22 +46,23 @@ export default {
       // ---- (2) a scan comes in ----
       project = await db.project.create({ data: { name: `${tag} Melito Court`, status: "ACTIVE", quoteNo: q } });
       write(scan([
-        { name: A, lastWriteTime: at(60), fileCount: 3, files: [`Lobos Contracting Quote ${q} - Rev B.pdf`, "Photos/IMG_1.jpg", "../../etc/passwd"] },
+        { name: A, lastWriteTime: at(60), fileCount: 3, files: [`Lobos Contracting Quote ${q} - Rev B.pdf`, "Photos/IMG_1.jpg", "../../etc/passwd", "Site\u2060Plan.pdf"] },
         { name: B, files: [] },
         { name: C, files: ["Site Plan.pdf"] },
         { name: "../escape", files: [] },
-        { name: `${tag} evil‮txt`, files: [] },
+        { name: `${tag} evil\u202Etxt`, files: [] },
         { name: `${tag} Job $5,000 extra`, files: ["Invoice $1,200.pdf"] },
       ]));
       const m = await get("MANAGER");
       t.status(m, 200, "the card as a Manager");
       const fa = find(m, A);
       t.ok(fa && fa.status === "NEW" && fa.workingName === `${tag} prestons` && fa.dateHint === "9 Oct", "a good folder is NEW, with its working name and folder date", JSON.stringify(fa && { s: fa.status, w: fa.workingName, d: fa.dateHint }));
-      t.ok(fa && fa.files.join("|") === `Lobos Contracting Quote ${q} - Rev B.pdf|Photos/IMG_1.jpg` && fa.fileCount === 3, "file names kept (a path with .. dropped), the count kept", JSON.stringify(fa?.files));
+      t.ok(fa && fa.files.join("|") === `Lobos Contracting Quote ${q} - Rev B.pdf|Photos/IMG_1.jpg` && fa.fileCount === 3, "file names kept (a path with .. and a name with U+2060 dropped - HO-003), the count kept", JSON.stringify(fa?.files));
       t.ok(fa && fa.quoteNos.join() === q, "the quote number is read from the file names", JSON.stringify(fa?.quoteNos));
       t.ok(fa && fa.hints.some((h) => h.projectId === project.id && /quote/.test(h.why)), "a project with the same quote number is offered as a hint", JSON.stringify(fa?.hints));
-      t.ok(!(m.body?.folders ?? []).some((f) => f.folderName.includes("escape") || f.folderName.includes("‮")), "a folder with a path or a direction-override character is left out");
+      t.ok(!(m.body?.folders ?? []).some((f) => f.folderName.includes("escape") || f.folderName.includes("\u202E")), "a folder with a path or a direction-override character is left out");
       t.ok((m.body?.lastScan?.refused ?? 0) >= 2 && m.body?.lastScan?.ok === true, "the scan is recorded, with the refused folders counted", JSON.stringify(m.body?.lastScan));
+      t.ok((m.body?.lastScan?.droppedNames ?? 0) >= 2, "the dropped file names are counted (HO-003)", JSON.stringify(m.body?.lastScan));
       const moneyish = (m.body?.folders ?? []).find((f) => f.folderName.startsWith(tag) && f.folderName.includes("Job"));
       t.ok(!moneyish || (!moneyish.folderName.includes("$") && moneyish.files.every((n) => !n.includes("$"))), "amounts are taken out of folder and file names", JSON.stringify(moneyish));
       t.ok(m.body?.canDecide === true, "a Manager may decide");
@@ -72,8 +73,13 @@ export default {
       t.status(await c.get("/api/calendar/handover", null), 401, "GET the card with no login");
       const co = await get("COORDINATOR");
       t.ok(co.body?.canDecide === false && !!find(co, A), "the coordinator sees the list, read-only");
+      t.ok(find(co, A)?.files?.length === 0 && find(co, A)?.fileCount === 3 && (co.body?.folders ?? []).every((f) => f.files.length === 0),
+        "HO-004: the coordinator gets no file names - only how many", JSON.stringify(find(co, A)));
+      const ai = await get("OPS_AI");
+      t.ok(ai.body?.canDecide === false && find(ai, A)?.files?.length === 0 && find(ai, A)?.fileCount === 3, "HO-002: the Building Agent login reads it, canDecide false, no file names");
+      t.ok(find(m, A)?.files?.length === 2, "a Manager still gets the file names");
       t.ok(noMoney(JSON.stringify(co.body)) && !/[$＄﹩]/.test(JSON.stringify(co.body)), "no $ in the coordinator's reply");
-      for (const k of ["COORDINATOR", ...REFUSED]) t.status(await c.post(`/api/calendar/handover/${fa.id}`, k, { action: "DISMISS", reason: "test", expectedStatus: "NEW" }), 403, `decide as ${k}`);
+      for (const k of ["COORDINATOR", "OPS_AI", ...REFUSED]) t.status(await c.post(`/api/calendar/handover/${fa.id}`, k, { action: "DISMISS", reason: "test", expectedStatus: "NEW" }), 403, `decide as ${k}`);
       for (const k of REFUSED) t.status(await c.get(`/api/calendar/handover/${fa.id}`, k), 403, `a folder's history as ${k}`);
 
       // ---- (3) decisions ----
@@ -81,7 +87,8 @@ export default {
       t.status(await c.post(`/api/calendar/handover/${fa.id}`, "MANAGER", { action: "LINK", expectedStatus: "NEW" }), 400, "LINK with no project");
       t.status(await c.post(`/api/calendar/handover/${fa.id}`, "MANAGER", { action: "LINK", projectId: "not-a-project", expectedStatus: "NEW" }), 400, "LINK to a project that doesn't exist");
       t.status(await c.post(`/api/calendar/handover/${fa.id}`, "MANAGER", { action: "DELETE", expectedStatus: "NEW" }), 400, "an unknown action");
-      t.status(await c.post(`/api/calendar/handover/${fa.id}`, "OPS_AI", { action: "LINK", projectId: project.id, expectedStatus: "NEW" }), 200, "the Building Agent links it to the project");
+      t.status(await c.post(`/api/calendar/handover/${fa.id}`, "OPS_AI", { action: "LINK", projectId: project.id, expectedStatus: "NEW" }), 403, "HO-002: the Building Agent can't link it");
+      t.status(await c.post(`/api/calendar/handover/${fa.id}`, "MANAGER", { action: "LINK", projectId: project.id, expectedStatus: "NEW" }), 200, "a Manager links it to the project");
       t.status(await c.post(`/api/calendar/handover/${fa.id}`, "ADMIN", { action: "LINK", projectId: project.id, expectedStatus: "NEW" }), 409, "a second decision from the same old view");
       t.status(await c.post(`/api/calendar/handover/${fb.id}`, "MANAGER", { action: "DISMISS", expectedStatus: "NEW" }), 400, "Not a job with no reason");
       t.status(await c.post(`/api/calendar/handover/${fb.id}`, "MANAGER", { action: "DISMISS", reason: "Quote was $9,000", expectedStatus: "NEW" }), 400, "Not a job with an amount in the reason");
@@ -111,9 +118,10 @@ export default {
       r = await get("MANAGER");
       t.ok(r.body?.lastScan?.note === "OLDER_THAN_LAST", "a scan older than the last one taken is refused", JSON.stringify(r.body?.lastScan));
       t.ok((await db.handoverFolder.count()) === before, "nothing was deleted by the bad files");
-      write(scan([{ name: A, files: [] }, { name: C, files: [] }], 1), " ".repeat(13));
+      write(scan([{ name: A, files: [] }, { name: C, files: [] }], 1, { folderTotal: 612, truncated: true }), " ".repeat(13));
       r = await get("MANAGER", true);
       t.ok(r.body?.lastScan?.ok === true && find(r, B)?.gone === true && find(r, A)?.gone === false, "a newer scan without B: B stays, marked no longer in the folder", JSON.stringify(find(r, B)));
+      t.ok(r.body?.lastScan?.truncated === true && r.body?.lastScan?.folderTotal === 612, "HO-007: a list cut at 500 is recorded with the laptop's total", JSON.stringify(r.body?.lastScan));
       t.ok(noMoney(JSON.stringify(r.body)), "no $ figure in the card's reply");
     } finally {
       if (project) await db.project.update({ where: { id: project.id }, data: { archived: true, status: "COMPLETED" } }).catch(() => {});

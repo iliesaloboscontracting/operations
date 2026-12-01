@@ -50,13 +50,19 @@ function toDTO(e: Row, names: Map<string, string>): CalendarEventDTO {
   };
 }
 
-export async function listEvents(from: string, to: string, includeCancelled: boolean): Promise<CalendarEventDTO[]> {
+// CE-002: the first LIST_CAP events of the range, earliest day first (then the order they were added, then id - a stable
+// order), so a capped list is always the start of the range; `capped` says there were more (the page says so).
+export const LIST_CAP = 2000;
+export async function listEvents(from: string, to: string, includeCancelled: boolean): Promise<{ events: CalendarEventDTO[]; capped: boolean }> {
   const rows = await prisma.calendarEvent.findMany({
     where: { date: { gte: dayDate(from), lte: dayDate(to) }, ...(includeCancelled ? {} : { cancelledAt: null }) },
-    take: 2000,
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+    take: LIST_CAP + 1,
   });
-  const names = await projectNames(rows.map((r) => r.projectId));
-  return sortEvents(rows.map((r) => toDTO(r, names)));
+  const capped = rows.length > LIST_CAP;
+  const kept = capped ? rows.slice(0, LIST_CAP) : rows;
+  const names = await projectNames(kept.map((r) => r.projectId));
+  return { events: sortEvents(kept.map((r) => toDTO(r, names))), capped };
 }
 
 const parse = (s: string | null) => {

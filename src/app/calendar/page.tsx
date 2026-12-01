@@ -158,6 +158,7 @@ export default function CalendarPage() {
   const [events, setEvents] = useState<CalendarEventDTO[]>([]);
   const [showEvents, setShowEvents] = useState(true);
   const [showCancelled, setShowCancelled] = useState(false);
+  const [eventsCapped, setEventsCapped] = useState<string | null>(null); // CE-002: the cap, when a range hits it
   const [openEvent, setOpenEvent] = useState<string | null>(null);
   const [addingEvent, setAddingEvent] = useState<string | null>(null); // the date the "Add event" form starts on
   // "Set up project" from the New jobs to set up card: the project form, prefilled (nothing is made until Save).
@@ -200,7 +201,10 @@ export default function CalendarPage() {
     const eventData: CalendarEventDTO[] | null = ev.ok ? await ev.json() : null;
     if (id !== req.current) return;
     if (jobsData) setJobs(jobsData);
-    if (eventData) setEvents(eventData);
+    if (eventData) {
+      setEvents(eventData);
+      setEventsCapped(ev.headers.get("x-events-capped"));
+    }
     if (projData) setProjects(projData);
     if (spanData) {
       setSpans(spanData.spans);
@@ -477,6 +481,10 @@ export default function CalendarPage() {
             <input type="checkbox" checked={showCancelled} onChange={(e) => setShowCancelled(e.target.checked)} />
             Cancelled events
           </label>
+        )}
+        {showEvents && eventsCapped && (
+          // CE-002: the range holds more events than one answer carries - the earliest ones are shown.
+          <span className="text-xs font-semibold text-amber-300">Showing the first {eventsCapped} events in this period - pick a shorter view to see the rest</span>
         )}
       </div>
       {view !== "day" && <TileLegend rows={orderedTiles} />}

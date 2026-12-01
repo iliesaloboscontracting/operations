@@ -14,10 +14,13 @@
 //   place word with the folder. A hint is never acted on by itself.
 import { nameWithoutAmounts } from "../dailyLog/money";
 import { assertNoMoney } from "../moneyGuard";
+import { UNSAFE_NAME } from "../unsafeText";
 
 export const SCAN_FORMAT = "handover-scan.v1";
 export const INBOX_FILE = "handover-latest.json";
-export const DEFAULT_INBOX_DIR = "/srv/operations/handover-inbox";
+// HO-001 (Ilies approved 1 Dec 2026): outside /srv/operations (which the app user may own), root-owned, mode 750, group
+// operations - the app can read the scan but never write, rename or delete in it.
+export const DEFAULT_INBOX_DIR = "/srv/handover-inbox";
 export const MAX_SCAN_BYTES = 512 * 1024;
 export const MAX_FOLDERS = 500;
 export const MAX_FILES_KEPT = 100; // names kept per folder (fileCount says how many there were)
@@ -32,11 +35,16 @@ export const handoverOn = (env: Record<string, string | undefined> = process.env
 export const OFF_MESSAGE = "The hand-over folder sync is switched off right now.";
 export const inboxDir = (env: Record<string, string | undefined> = process.env) => (env.HANDOVER_INBOX_DIR ?? "").trim() || DEFAULT_INBOX_DIR;
 
-// Who decides: Managers and Admins (the Building Agent is a MANAGER login). The coordinator reads the card only.
-export const mayDecide = (role: string | null | undefined) => role === "ADMIN" || role === "MANAGER";
+// Who decides: Managers and Admins - never the Building Agent login (Operations AI, a MANAGER login known by its email -
+// HO-002, Ilies approved 1 Dec 2026); it reads the card like the coordinator. The coordinator reads the card only.
+export const mayDecide = (u: { role: string | null | undefined; email?: string | null }, agentEmail: string) =>
+  (u.role === "ADMIN" || u.role === "MANAGER") && (u.email ?? "").trim().toLowerCase() !== agentEmail.trim().toLowerCase();
+export const AGENT_REFUSED = "The Building Agent login can read this list but not decide - a Manager or Admin does.";
 export const mayReadHandover = (role: string | null | undefined) => role === "ADMIN" || role === "MANAGER" || role === "COORDINATOR";
 
-const CONTROL = /[\u0000-\u001F\u007F-\u009F​-‏‪-‮⁦-⁩]/;
+// HO-003 (Ilies approved 1 Dec 2026): any control, C1, format (zero-width, bidi, U+2060-2064, soft hyphen, tag
+// characters), private-use or unassigned code point refuses the name before it is tidied (lib/unsafeText.ts).
+const CONTROL = UNSAFE_NAME;
 // A folder name: letters (any language), digits, spaces and . , _ - – ( ) & ' # + only - what Windows / SharePoint
 // folder names in this folder look like. No slashes, no leading dot, nothing else.
 const FOLDER_CHARS = /^[\p{L}\p{M}\p{N} .,_'()&#+\-–]+$/u;
@@ -107,7 +115,9 @@ export interface ScanFolder {
   quoteNos: string[];
 }
 export type ScanResult =
-  | { ok: true; generatedAt: Date; folders: ScanFolder[]; refused: number }
+  // droppedNames: file names left out (unsafe characters, a path, too long - HO-003); folderTotal / truncated: how many
+  // sub-folders the laptop saw when it had to stop at MAX_FOLDERS (HO-007).
+  | { ok: true; generatedAt: Date; folders: ScanFolder[]; refused: number; droppedNames: number; folderTotal: number; truncated: boolean }
   | { ok: false; code: string };
 
 const isoDate = (v: unknown): Date | null => {
@@ -121,7 +131,7 @@ const isoDate = (v: unknown): Date | null => {
 export function parseScan(text: string, now: Date): ScanResult {
   if (text.length > MAX_SCAN_BYTES) return { ok: false, code: "TOO_BIG" };
   let raw: unknown;
-  try { raw = JSON.parse(text.replace(/^﻿/, "")); } catch { return { ok: false, code: "NOT_JSON" }; }
+  try { raw = JSON.parse(text.replace(/^\uFEFF/, "")); } catch { return { ok: false, code: "NOT_JSON" }; }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, code: "NOT_OBJECT" };
   const o = raw as Record<string, unknown>;
   if (o.format !== SCAN_FORMAT) return { ok: false, code: "WRONG_FORMAT" };
@@ -132,7 +142,7 @@ export function parseScan(text: string, now: Date): ScanResult {
   if (o.folders.length > MAX_FOLDERS) return { ok: false, code: "TOO_MANY_FOLDERS" };
   const seen = new Set<string>();
   const folders: ScanFolder[] = [];
-  let refused = 0;
+  let refused = 0, droppedNames = 0;
   for (const f of o.folders) {
     if (!f || typeof f !== "object" || Array.isArray(f)) { refused++; continue; }
     const r = f as Record<string, unknown>;
@@ -144,14 +154,19 @@ export function parseScan(text: string, now: Date): ScanResult {
     const files: string[] = [];
     for (const x of rawFiles) {
       const c = cleanFileName(x);
-      if (c && files.length < MAX_FILES_KEPT && !files.includes(c)) files.push(c);
+      if (!c) { droppedNames++; continue; }
+      if (files.length < MAX_FILES_KEPT && !files.includes(c)) files.push(c);
     }
     const fc = r.fileCount;
     const fileCount = typeof fc === "number" && Number.isInteger(fc) && fc >= 0 && fc <= MAX_FILE_COUNT ? Math.max(fc, files.length) : rawFiles.length;
     seen.add(name.toLowerCase());
     folders.push({ name, lastWriteTime: isoDate(r.lastWriteTime), files, fileCount, quoteNos: quoteNosIn([name, ...files]) });
   }
-  return { ok: true, generatedAt, folders, refused };
+  // HO-007: optional - the laptop's own count of sub-folders, and whether it cut the list at MAX_FOLDERS.
+  const ft = o.folderTotal;
+  const folderTotal = typeof ft === "number" && Number.isInteger(ft) && ft >= o.folders.length && ft <= 100_000 ? ft : o.folders.length;
+  const truncated = o.truncated === true || folderTotal > o.folders.length;
+  return { ok: true, generatedAt, folders, refused, droppedNames, folderTotal, truncated };
 }
 
 // ---------- match hints ----------
@@ -233,6 +248,9 @@ export interface HandoverFolderDTO {
   dismissReason: string | null;
   hints: Hint[];
 }
-export interface HandoverScanDTO { at: string; generatedAt: string | null; folders: number; accepted: number; refused: number; ok: boolean; note: string | null; stale: boolean }
+export interface HandoverScanDTO {
+  at: string; generatedAt: string | null; folders: number; accepted: number; refused: number; ok: boolean; note: string | null; stale: boolean;
+  droppedNames: number; folderTotal: number | null; truncated: boolean;
+}
 
 export const scanIsStale = (generatedAt: Date | null, now: Date) => !generatedAt || now.getTime() - generatedAt.getTime() > STALE_SCAN_HOURS * 3600_000;
