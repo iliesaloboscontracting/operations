@@ -1,4 +1,11 @@
 {
+  "estimating": {
+    "seconds": 476.2,
+    "bytes": 5329184,
+    "sha256": "8ce9ba207dfc13502e294591c475479468d740a57fb9dd9831ff876b7066158e",
+    "source": "estimating.html",
+    "imported": "2026-12-01"
+  },
   "sign-in": {
     "seconds": 294.9,
     "bytes": 6258610,
@@ -18,6 +25,13 @@
     "bytes": 6383841,
     "sha256": "470b3bc17740c1cff271bf0915028a2783dcae5f5cf7a1bbdf77395570cc4809",
     "source": "variation-docket.html",
+    "imported": "2026-12-01"
+  },
+  "yard": {
+    "seconds": 237.7,
+    "bytes": 2946332,
+    "sha256": "44a8d6ecf3fca05abea2eede74b559de3c2708fed30c643cc1ecdca877715793",
+    "source": "yard.html",
     "imported": "2026-12-01"
   }
 }

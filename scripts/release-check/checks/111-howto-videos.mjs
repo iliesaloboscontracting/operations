@@ -37,7 +37,11 @@ export default {
 
     // (1) Source.
     const lib = read("src/lib/howtoVideos.ts");
-    const slugs = [...lib.matchAll(/^\s*slug: "([a-z0-9-]+)",$/gm)].map((m) => m[1]);
+    // 1 Dec 2026: an entry marked adminOnly (the Estimating video) is never public - it's checked on /howto below.
+    const entries = lib.split(/\n  \{\n/).slice(1);
+    const adminSlugs = entries.filter((e) => /adminOnly: true/.test(e)).map((e) => e.match(/slug: "([a-z0-9-]+)"/)?.[1]).filter(Boolean);
+    const slugs = [...lib.matchAll(/^\s*slug: "([a-z0-9-]+)",$/gm)].map((m) => m[1]).filter((x) => !adminSlugs.includes(x));
+    t.ok(adminSlugs.includes("estimating") && !slugs.includes("estimating"), "the Estimating video is marked Admins-only", adminSlugs.join(","));
     t.ok(slugs.length >= 3 && slugs.includes("sign-in") && slugs.includes("variation-docket") && slugs.includes("site-documents"), "lib/howtoVideos.ts lists sign-in, variation-docket and site-documents", slugs.join(","));
     t.ok(/slug: "site-documents",[\s\S]{0,400}?audience: \["supervisor"\],/.test(lib), "site-documents is for supervisor / hand-over links only (not drivers or the sign-in screen)");
     t.ok(!/slug: "[^"]*lci/i.test(lib), "the LCI explainer is not a crew video");
@@ -106,6 +110,28 @@ export default {
         const txt = await r.text();
         t.ok(r.status === 404 && !/data:audio\/mpeg/.test(txt) && !/"dependencies"|AUTH_SECRET|DATABASE_URL/.test(txt), `${bad} -> 404, nothing served`, r.status);
       }
+      // (4b) The Admins-only videos (1 Dec 2026): never on the public route; /howto/<slug> for Admins only, the same
+      // sealed CSP, never cached.
+      for (const s of adminSlugs) {
+        const pub = await c.get(`/site/videos/${s}`, null);
+        const pubText = await pub.text();
+        t.ok(pub.status === 404 && !/data:audio\/mpeg/.test(pubText), `/site/videos/${s} -> 404 (Admins-only, never public)`, pub.status);
+        const anon = await c.get(`/howto/${s}`, null);
+        const anonText = await anon.text();
+        t.ok(anon.status !== 200 && !/data:audio\/mpeg/.test(anonText), `/howto/${s} with no login: refused`, anon.status);
+        const mgr = await c.get(`/howto/${s}`, "MANAGER");
+        const mgrText = await mgr.text();
+        t.ok(mgr.status === 403 && !/data:audio\/mpeg/.test(mgrText), `/howto/${s} as a Manager: 403`, mgr.status);
+        const adm = await c.get(`/howto/${s}`, "ADMIN");
+        const admText = await adm.text();
+        t.status(adm, 200, `/howto/${s} as an Admin`);
+        t.ok(adm.headers.get("content-security-policy") === CSP, `${s}: the same sealed players' CSP`, adm.headers.get("content-security-policy"));
+        t.ok(adm.headers.get("cache-control") === "private, no-store", `${s}: never cached`, adm.headers.get("cache-control"));
+        t.ok(admText === read(`howto-videos/${s}.html`) && noMoney(stripData(admText)), `${s}: the bytes in howto-videos/${s}.html, no $ figure`);
+      }
+      const pubList = await (await c.get("/site/videos", null)).text();
+      t.ok(!pubList.includes("Lobos Estimating"), "the public list never shows the Admins-only video");
+
       const post = await c.req("POST", "/site/videos/sign-in", null, {});
       t.status(post, 405, "POST /site/videos/sign-in");
       const raw = await c.get("/howto-videos/sign-in.html", null);

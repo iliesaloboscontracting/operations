@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { HOWTO_VIDEOS, findHowtoVideo, howtoVideoCsp, howtoVideoHeaders, howtoVideoPath, howtoVideosFor, videoLength, HOWTO_LIST_PATH } from "./howtoVideos";
+import { HOWTO_VIDEOS, adminHowtoPath, findAdminHowtoVideo, findHowtoVideo, howtoVideoCsp, howtoVideoHeaders, howtoVideoPath, howtoVideosFor, videoLength, HOWTO_LIST_PATH } from "./howtoVideos";
 
 test("only the listed slugs are found - exact match, nothing normalised", () => {
   assert.equal(findHowtoVideo("sign-in")?.file, "sign-in.html");
@@ -47,9 +47,20 @@ test("the LCI explainer is never a crew video", () => {
 });
 
 test("who sees which: supervisors get the list, drivers and crew the sign-in video only", () => {
-  assert.deepEqual(howtoVideosFor("supervisor").map((v) => v.slug), ["sign-in", "variation-docket", "site-documents"]);
+  assert.deepEqual(howtoVideosFor("supervisor").map((v) => v.slug), ["sign-in", "variation-docket", "site-documents", "yard"]);
+  assert.deepEqual(howtoVideosFor("yard").map((v) => v.slug), ["yard"]);
   assert.deepEqual(howtoVideosFor("driver").map((v) => v.slug), ["sign-in"]);
   assert.deepEqual(howtoVideosFor("crew").map((v) => v.slug), ["sign-in"]);
+});
+
+test("the Estimating video is Admins-only: never on the public route or in any list", () => {
+  assert.equal(findHowtoVideo("estimating"), null, "the public /site/videos route never serves it");
+  assert.equal(findAdminHowtoVideo("estimating")?.file, "estimating.html");
+  assert.equal(findAdminHowtoVideo("sign-in"), null, "public videos aren't served on the Admin route");
+  for (const who of ["supervisor", "driver", "crew", "yard"] as const) assert.ok(!howtoVideosFor(who).some((v) => v.adminOnly), who);
+  assert.equal(adminHowtoPath("estimating"), "/howto/estimating");
+  assert.equal(howtoVideoHeaders('"x"', { adminOnly: true })["Cache-Control"], "private, no-store");
+  assert.equal(howtoVideoHeaders('"x"', { adminOnly: true })["Content-Security-Policy"], howtoVideoCsp(), "the same sealed player CSP");
 });
 
 test("addresses are token-free", () => {

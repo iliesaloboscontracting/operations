@@ -1087,6 +1087,11 @@ business, without becoming unnecessarily complicated.
   charset + viewport, adds the Back link to its top bar, refuses a $ figure, any outside address but Google Fonts or
   anything that would fetch / send; LF; length + sha256 into `howto-videos/manifest.json`), then commit; a NEW slug also
   needs its entry in `HOWTO_VIDEOS`. The LCI explainer is not served anywhere (Ilies 26 Nov 2026: "the lci no"). Release check `111-howto-videos`.
+  **1 Dec 2026** (Ilies: import and deploy the Video agent's five): the three site videos re-imported with the voice-sync
+  fix (VQ-014/016/017/025); **yard** ("Yard jobs on the yard computer", audience yard + supervisor) with a "Watch how-to
+  video" button on `/yard`; **estimating** is `adminOnly` - never on `/site/videos` (`findHowtoVideo` and the lists skip
+  it), served only at `/howto/estimating` (`src/app/howto/[slug]/route.ts`, ADMIN, not under /site so the photos tunnel
+  never reaches it, the same sealed player CSP, `private, no-store`), linked from Estimating's header ("How-to video").
 - **Bins** (23 Nov 2026, `src/lib/bins/`, `/bins` Managers / Admins + the coordinator view-only): bins delivered /
   picked up with a photo from SUPERVISOR and DRIVER links (`resolveBinLink`), client's bin / our bin, the register,
   tip docket suggested + Manager+ confirms, client's bin alert to the coordinator (`BIN_ALERTS`). Release check `99-bins`.

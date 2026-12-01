@@ -7,6 +7,7 @@ import PushToggle from "@/components/PushToggle";
 import YardJobs from "@/components/yard/YardJobs";
 import { useAuth } from "@/components/AuthProvider";
 import { isYardLogin } from "@/lib/yard/rules";
+import { howtoVideoPath } from "@/lib/howtoVideos";
 import { apiFetch } from "@/lib/apiFetch";
 
 // Yard jobs (Ilies, 4 Nov 2026): the yard's list on a desktop - the YARD login's home,
@@ -41,6 +42,8 @@ export default function YardPage() {
           {(yardLogin || isAdmin) && <PushToggle />}
           {/* Yard Stage B (4 Nov 2026): count the yard against the tool register. */}
           <Link href="/yard/stocktake" className="rounded-lg border border-brand-500 px-3 py-2 text-sm text-brand-300 hover:bg-brand-600/20">Stock take</Link>
+          {/* Ilies 1 Dec 2026: a "Watch how-to video" button on the yard computer. Opens in its own tab. */}
+          <a href={howtoVideoPath("yard")} target="_blank" rel="noopener" data-testid="yard-howto-video" className="rounded-lg border border-edge px-3 py-2 text-sm text-gray-300 hover:bg-panel2">Watch how-to video</a>
           <Link href={belowMin ? "/yard/inventory?below=1" : "/yard/inventory"} className="flex items-center gap-1.5 rounded-lg border border-edge px-3 py-2 text-sm text-gray-300 hover:bg-panel2">
             Consumables
             {belowMin > 0 && <span className="rounded-full bg-red-500 px-1.5 text-[11px] font-semibold text-white" title="Below minimum">{belowMin}</span>}

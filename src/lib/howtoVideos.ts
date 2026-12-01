@@ -10,7 +10,7 @@
 //
 // The LCI explainer is for the directors and the office, never the crews - it is deliberately not listed here.
 
-export type HowtoAudience = "supervisor" | "driver" | "crew";
+export type HowtoAudience = "supervisor" | "driver" | "crew" | "yard";
 export type HowtoVideo = {
   slug: string;
   /** File name in howto-videos/ - fixed here, never built from the request. */
@@ -21,6 +21,8 @@ export type HowtoVideo = {
   /** A couple of words for the supervisor tile's sub-line. */
   short: string;
   audience: readonly HowtoAudience[];
+  /** Admins only, behind the office login at /howto/<slug> - never on the public /site/videos route (1 Dec 2026). */
+  adminOnly?: boolean;
 };
 
 export const HOWTO_VIDEOS: readonly HowtoVideo[] = [
@@ -49,6 +51,27 @@ export const HOWTO_VIDEOS: readonly HowtoVideo[] = [
     short: "site documents",
     audience: ["supervisor"],
   },
+  {
+    // Ilies 1 Dec 2026: "import and deploy", a "Watch how-to video" button on /yard (the yard computer) - and in the
+    // supervisors' list, since they send the yard its jobs.
+    slug: "yard",
+    file: "yard.html",
+    title: "Yard jobs on the yard computer",
+    blurb: "Getting tools, materials and deliveries ready, the Ready photo, the stock take and consumables.",
+    short: "yard jobs",
+    audience: ["yard", "supervisor"],
+  },
+  {
+    // Ilies 1 Dec 2026: the Estimating video goes "Inside Estimating" - Admins only, behind the office login, never the
+    // public /site/videos route (it shows how pricing work is done). Served by src/app/howto/[slug]/route.ts.
+    slug: "estimating",
+    file: "estimating.html",
+    title: "Lobos Estimating",
+    blurb: "From tender to quote in Estimating.",
+    short: "estimating",
+    audience: [],
+    adminOnly: true,
+  },
 ] as const;
 
 /** The list page (token-free, so forwarding it gives nothing away). */
@@ -58,10 +81,18 @@ export const howtoVideoPath = (slug: string) => `${HOWTO_LIST_PATH}/${slug}`;
 /** The video for exactly this slug, or null. No trimming, decoding or case-folding: anything else is a 404. */
 export function findHowtoVideo(slug: unknown): HowtoVideo | null {
   if (typeof slug !== "string") return null;
-  return HOWTO_VIDEOS.find((v) => v.slug === slug) ?? null;
+  return HOWTO_VIDEOS.find((v) => v.slug === slug && !v.adminOnly) ?? null;
 }
 
-export const howtoVideosFor = (who: HowtoAudience) => HOWTO_VIDEOS.filter((v) => v.audience.includes(who));
+/** The Admins-only videos (behind the office login at /howto/<slug>) - the same exact-slug rule. */
+export function findAdminHowtoVideo(slug: unknown): HowtoVideo | null {
+  if (typeof slug !== "string") return null;
+  return HOWTO_VIDEOS.find((v) => v.slug === slug && v.adminOnly) ?? null;
+}
+export const ADMIN_HOWTO_PATH = "/howto";
+export const adminHowtoPath = (slug: string) => `${ADMIN_HOWTO_PATH}/${slug}`;
+
+export const howtoVideosFor = (who: HowtoAudience) => HOWTO_VIDEOS.filter((v) => !v.adminOnly && v.audience.includes(who));
 
 /** "4:54" from seconds - the length the player itself shows (worked out by the import script). */
 export function videoLength(seconds: number | null | undefined): string | null {
@@ -99,12 +130,13 @@ export function howtoVideoCsp(): string {
  *  within the day without them downloading ~6 MB on every open. */
 export const HOWTO_CACHE_CONTROL = "public, max-age=21600, must-revalidate";
 
-export function howtoVideoHeaders(etag: string): Record<string, string> {
+export function howtoVideoHeaders(etag: string, opts: { adminOnly?: boolean } = {}): Record<string, string> {
   return {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Security-Policy": howtoVideoCsp(),
     "X-Content-Type-Options": "nosniff",
-    "Cache-Control": HOWTO_CACHE_CONTROL,
+    // An Admins-only video is never kept by a shared cache or the browser.
+    "Cache-Control": opts.adminOnly ? "private, no-store" : HOWTO_CACHE_CONTROL,
     ETag: etag,
     "Referrer-Policy": "same-origin",
     "X-Robots-Tag": "noindex",
