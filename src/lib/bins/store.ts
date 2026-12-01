@@ -17,7 +17,7 @@ import type { BinLink } from "../siteLinks";
 import { pushToUsers } from "../push";
 import { clientLoadCounts, tipperLoadsOn } from "./tipperRules";
 import {
-  BIN_CONTENTS, BIN_SIZES, BIN_USES, CONFIRM_WINDOW, binAlertsOn, clientBinAlert, clientBinCounts, LIMITS, STATUS_LABEL, binLabel, canMove, chooseBin, contentsLabel, dayText, daysOut, daysText,
+  BIN_CONTENTS, BIN_JOB_STATUSES, BIN_SIZES, BIN_USES, CONFIRM_WINDOW, binAlertsOn, clientBinAlert, clientBinCounts, LIMITS, STATUS_LABEL, binLabel, canMove, chooseBin, contentsLabel, dayText, daysOut, daysText,
   defaultLabel, inWindow, isBinSize, overFleet, parseCorrection, parseDelivery, parsePickup, rejectedOf, sizeLabel, tidy, tipCandidates, useLabel,
   type BinLinkOptionsDTO, type BinLinkRowDTO, type BinStatus, type FleetWarning,
 } from "./rules";
@@ -45,11 +45,11 @@ export const NO_AMOUNT_REASON = "Leave amounts out of the reason.";
 
 // ---------- the link (SUPERVISOR / DRIVER) ----------
 
-// Active projects only, like the other site-link pickers - the person's jobs today (and last night's night shift) first.
+// Active and Inactive projects (1 Dec 2026, Ilies: an Inactive job can still have bins on site - Myer), never Completed / archived - the person's jobs today (and last night's night shift) first.
 export async function linkProjects(personId: string) {
   const { today, yesterday } = signinDates();
   const [projects, mine] = await Promise.all([
-    prisma.project.findMany({ where: { status: "ACTIVE", archived: false }, select: { id: true, name: true }, orderBy: { name: "asc" }, take: 300 }),
+    prisma.project.findMany({ where: { status: { in: [...BIN_JOB_STATUSES] }, archived: false }, select: { id: true, name: true }, orderBy: { name: "asc" }, take: 300 }),
     prisma.job.findMany({
       where: { cancelledAt: null, assignments: { some: { resourceId: personId } }, OR: [{ date: new Date(today + "T00:00:00.000Z") }, { date: new Date(yesterday + "T00:00:00.000Z"), shift: "NIGHT" }] },
       select: { projectId: true },
@@ -137,7 +137,7 @@ export async function deliverBin(link: BinLink, body: Record<string, unknown>): 
   if ("error" in input) return { error: input.error, status: 400 };
   if ((await movesToday(link.id)) >= LIMITS.movesPerLinkPerDay) return { error: MOVES_CAP, status: 429 };
   if (!(await ownPhotos(link.id, input.photoIds))) return { error: "A photo didn't upload - take it again.", status: 400 };
-  const project = await prisma.project.findFirst({ where: { id: input.projectId, status: "ACTIVE", archived: false }, select: { id: true } });
+  const project = await prisma.project.findFirst({ where: { id: input.projectId, status: { in: [...BIN_JOB_STATUSES] }, archived: false }, select: { id: true } });
   if (!project) return { error: "Pick the job from the list - call the office if it isn't there.", status: 400 };
   const [bins, onSite] = await Promise.all([activeBins(), onSiteRows()]);
   const out = new Set(onSite.map((m) => m.binId).filter(Boolean));

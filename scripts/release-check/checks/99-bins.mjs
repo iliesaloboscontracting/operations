@@ -86,6 +86,7 @@ async function checks(t, c) {
     const S = await mk("RC Bins super S", { category: "Site Manager", role: "Supervisor" }), D = await mk("RC Bins driver D"), O = await mk("RC Bins office O");
     const P = await db.project.create({ data: { name: `RC Bins job ${tag}`, status: "ACTIVE" } });
     const Q = await db.project.create({ data: { name: `RC Bins done ${tag}`, status: "COMPLETED" } });
+    const I = await db.project.create({ data: { name: `RC Bins inactive ${tag}`, status: "INACTIVE" } }); // 1 Dec 2026: an Inactive job still takes bins
     const J = await db.job.create({ data: { projectId: P.id, title: P.name, date: new Date(`${c.today}T00:00:00.000Z`), shift: "DAY", status: "ACTIVE", startTime: "7am", endTime: "3:30pm" } });
     await db.assignment.create({ data: { jobId: J.id, resourceId: S.id, role: "Supervisor" } });
     const tomorrow = new Date(Date.now() + 36 * 3_600_000);
@@ -157,6 +158,11 @@ async function checks(t, c) {
     t.status(await c.post(c.site(L.sup, "/bins/photos"), null, { dataUrl: "data:text/plain;base64,aGVsbG8=" }), 400, "a photo that isn't an image");
     t.status(await c.post(c.site(L.sup, "/bins"), null, { ...base, binId: undefined, photoIds: [await photo(L.sup)] }), 409, "two 15s free and none picked -> which one?");
     t.status(await c.post(c.site(L.sup, "/bins"), null, { ...base, projectId: Q.id, photoIds: [await photo(L.sup)] }), 400, "a completed job isn't on the link's list");
+    {
+      const r = await c.post(c.site(L.sup, "/bins"), null, { ...base, projectId: I.id, contents: "OTHER", photoIds: [await photo(L.sup)] });
+      const b = await r.json().catch(() => ({}));
+      t.ok(r.status === 400 && !/Pick the job/.test(b.error ?? ""), "an Inactive job is accepted (only the missing note is refused) - 1 Dec 2026", `${r.status} ${b.error}`);
+    }
     t.status(await c.post(c.site(L.sup, "/bins"), null, { ...base, contents: "OTHER", photoIds: [await photo(L.sup)] }), 400, "Other with no note");
 
     // (5) Deliver; no double delivery of a bin while it's out.

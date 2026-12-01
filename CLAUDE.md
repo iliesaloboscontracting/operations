@@ -1142,6 +1142,8 @@ business, without becoming unnecessarily complicated.
 - **Bins** (23 Nov 2026, `src/lib/bins/`, `/bins` Managers / Admins + the coordinator view-only): bins delivered /
   picked up with a photo from SUPERVISOR and DRIVER links (`resolveBinLink`), client's bin / our bin, the register,
   tip docket suggested + Manager+ confirms, client's bin alert to the coordinator (`BIN_ALERTS`). Release check `99-bins`.
+  Jobs offered / accepted for a bin or a tipper load: Active **and Inactive** (`BIN_JOB_STATUSES`, 1 Dec 2026, Ilies "Both" -
+  Myer was set Inactive and Arvin couldn't record a delivery); never Completed or archived.
   - **Tipper loads** (27 Nov 2026, Ilies: "please build into the bins for the driver sections a option for the tippers
     we have within our fleet.. this allows the drivers to log waste collected in the tippers also"; per load "Tipper,
     job, waste type, photo"; charging "Yes - client's or ours"; tip docket "Suggest it, office confirms";

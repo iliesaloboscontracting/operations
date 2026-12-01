@@ -50,6 +50,9 @@ export const STATUS_LABEL: Record<BinStatus, string> = { ON_SITE: "On site", PIC
 const MOVES: Record<BinStatus, readonly BinStatus[]> = { ON_SITE: ["PICKED_UP", "CANCELLED"], PICKED_UP: ["ON_SITE", "CANCELLED"], CANCELLED: [] };
 export const canMove = (from: string, to: string) => (MOVES[from as BinStatus] ?? []).includes(to as BinStatus);
 
+// Which jobs can take a bin / tipper load on a link (1 Dec 2026, Ilies: "Both" - Myer was set Inactive and Arvin could
+// not record a delivery): Active and Inactive - an Inactive job can still have bins on site. Never Completed or archived.
+export const BIN_JOB_STATUSES = ["ACTIVE", "INACTIVE"] as const;
 export const LIMITS = { photosPerMove: 2, photosPerLinkPerDay: 40, movesPerLinkPerDay: 40 };
 
 const ID = /^[a-z0-9]{20,40}$/;

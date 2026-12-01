@@ -56,6 +56,7 @@ export default {
     const T1 = await veh("Tipper - RC1"), T2 = await veh("RC Hook Truck", { category: "Hook" }), T3 = await veh("Tipper - RC hired", { ownership: "HIRED" }), T4 = await veh("RC 7 Seater");
     const P = await db.project.create({ data: { name: `RC Tip job ${tag}`, status: "ACTIVE" } });
     const Q = await db.project.create({ data: { name: `RC Tip done ${tag}`, status: "COMPLETED" } });
+    const I = await db.project.create({ data: { name: `RC Tip inactive ${tag}`, status: "INACTIVE" } }); // 1 Dec 2026
     const J = await db.job.create({ data: { projectId: P.id, title: P.name, date: new Date(`${c.today}T00:00:00.000Z`), shift: "DAY", status: "ACTIVE", startTime: "7am", endTime: "3:30pm" } });
     await db.assignment.create({ data: { jobId: J.id, resourceId: D.id, role: "Truck Driver" } });
     // D signed in on the tipper's truck QR this morning (a sign-in point: place VEHICLE, no job).
@@ -93,6 +94,7 @@ export default {
     t.ok(o?.prefill === T1.id, "the tipper is prefilled from today's truck sign-in");
     t.ok(o?.projects?.[0]?.id === P.id && o.projects[0].mine === true, "the driver's job today is first on the list");
     t.ok(!o?.projects?.some((p) => p.id === Q.id), "a completed job isn't on the list");
+    t.ok(o?.projects?.some((p) => p.id === I.id), "an Inactive job is on the list (1 Dec 2026)");
     t.ok(noMoney(opt.text) && !MONEYISH.test(opt.text), "no money in the options reply");
     const o2 = (await c.json(c.site(L.drv2, "/tipper-loads"), null)).body?.options;
     t.ok(o2 && o2.prefill === null, "a driver with no truck sign-in today gets no prefill (they pick)");
