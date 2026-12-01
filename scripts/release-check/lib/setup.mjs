@@ -47,7 +47,7 @@ export function refusals(p, { snapshot, port }) {
 }
 
 export function writeEnv(p, port) {
-  for (const d of ["tool-photos", "invoice-files", "receipt-files", "compliance-files", "purchase-files", "sitedoc-files", "media-fake"]) mkdirSync(path.join(p.files, d), { recursive: true });
+  for (const d of ["tool-photos", "invoice-files", "receipt-files", "compliance-files", "purchase-files", "sitedoc-files", "media-fake", "handover-inbox"]) mkdirSync(path.join(p.files, d), { recursive: true });
   const f = (d) => JSON.stringify(path.join(p.files, d).split(path.sep).join("/"));
   const lines = [
     ENV_MARKER,
@@ -59,6 +59,7 @@ export function writeEnv(p, port) {
     `RECEIPT_FILE_DIR=${f("receipt-files")}`, `COMPLIANCE_FILE_DIR=${f("compliance-files")}`,
     `PURCHASE_FILE_DIR=${f("purchase-files")}`, // suppliers' quote files (2 Nov 2026)
     `SITE_DOC_FILE_DIR=${f("sitedoc-files")}`, // site documents: plans, SWMS versions, topic PDFs (25 Nov 2026)
+    `HANDOVER_INBOX_DIR=${f("handover-inbox")}`, // the hand-over folder scan inbox (1 Dec 2026) - never /srv; checks/120-handover-folders.mjs
     "RECEIPT_READING=off", "DAILY_LOG_REMINDER=off",
     // The backup failure alert (30 Nov 2026) never reads a server folder or pushes from a test server.
     "BACKUP_ALERTS=off",

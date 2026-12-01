@@ -3460,3 +3460,104 @@ model PhoneBindingEvent {
   @@index([deviceId, at])
   @@index([attendanceId])
 }
+
+// Calendar events (Ilies approved 1 Dec 2026: "i need to be able to manually enter jobs in the calender or events" ->
+// "Events that aren't jobs"; src/lib/calendarEvents/). A site visit, dilapidation, induction, meeting, delivery,
+// inspection or other appointment on a day - no crew, no cost, never on the board, a day sheet, Day Review, sign-ins
+// or Tracking. Added and changed by Managers, Admins and the coordinator; everyone who reads the calendar sees them.
+// Never deleted: cancel with a reason (and restore). Every change is a CalendarEventChange row. Plain ids (no Prisma
+// relation) so nothing existing changes. No dollar figure in any box (refused on save).
+model CalendarEvent {
+  id            String    @id @default(cuid())
+  date          DateTime // the Sydney day at 00:00Z, like Job.date
+  startTime     String? // "7am", "3:30pm" - the board's words, a clear time (lib/shiftTimes.ts parseClock)
+  endTime       String?
+  kind          String // SITE_VISIT | DILAPIDATION | INDUCTION | MEETING | DELIVERY | INSPECTION | OTHER
+  title         String
+  projectId     String? // optional link to a project
+  address       String?
+  note          String?
+  createdById   String
+  createdByName String
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  cancelledAt   DateTime?
+  cancelledById String?
+  cancelledByName String?
+  cancelReason  String?
+
+  @@index([date])
+  @@index([projectId])
+}
+
+// Append-only history of a calendar event - nothing updates or deletes a row. action CREATED | EDITED | CANCELLED |
+// RESTORED; before / after are JSON text of the fields that changed (CREATED: after only).
+model CalendarEventChange {
+  id      String   @id @default(cuid())
+  eventId String
+  at      DateTime @default(now())
+  byId    String
+  byName  String
+  action  String
+  before  String?
+  after   String?
+  reason  String?
+
+  @@index([eventId, at])
+}
+
+// "New jobs to set up" (Ilies approved 1 Dec 2026: "the calender should also be in sync with the projects folder" ->
+// the SharePoint folder "Hand over (Operations ready)", by a laptop daily task; src/lib/handover/, runbook
+// docs/handover/HANDOVER-SYNC.md). The laptop sends the folder's sub-folder names and file NAMES only (never a file's
+// contents) to the server's inbox; the app turns each sub-folder into one row. Never deleted - a folder that leaves
+// SharePoint just stops updating lastSeenAt. A person decides: LINKED (set up as / already a project) or DISMISSED
+// ("Not a job", with a reason); every decision is a HandoverFolderEvent. Names are untrusted text, shown as data.
+model HandoverFolder {
+  id            String    @id @default(cuid())
+  folderName    String    @unique
+  firstSeenAt   DateTime  @default(now())
+  lastSeenAt    DateTime
+  lastWriteTime DateTime? // the folder's own last-change time on the laptop
+  files         String // JSON text: file names only (relative, capped)
+  fileCount     Int       @default(0) // how many files the laptop saw (the list above is capped)
+  quoteNos      String // JSON text: quote numbers found in the folder and file names, e.g. ["26_408"]
+  status        String    @default("NEW") // NEW | LINKED | DISMISSED
+  projectId     String?
+  decidedById   String?
+  decidedByName String?
+  decidedAt     DateTime?
+  dismissReason String?
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status])
+}
+
+// Append-only: SEEN (first time in a scan), SET_UP (a new project made from it), LINKED (an existing project),
+// DISMISSED (not a job, with why), REOPENED (back to the list). Nothing updates or deletes a row.
+model HandoverFolderEvent {
+  id        String   @id @default(cuid())
+  folderId  String
+  at        DateTime @default(now())
+  action    String
+  byId      String?
+  byName    String
+  projectId String?
+  reason    String?
+
+  @@index([folderId, at])
+}
+
+// One row per scan file the app took in (append-only): when the laptop made it, how many folders it listed, how many
+// were taken / refused. Shown on the card as "Last sync from the laptop".
+model HandoverScan {
+  id          String   @id @default(cuid())
+  at          DateTime @default(now())
+  generatedAt DateTime?
+  folders     Int
+  accepted    Int
+  refused     Int
+  ok          Boolean
+  note        String?
+
+  @@index([at])
+}

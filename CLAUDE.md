@@ -850,6 +850,37 @@ business, without becoming unnecessarily complicated.
   (including the OFFICE link's purchases) stay active-only. A new job on a
   still-Completed or Inactive project keeps the date-check warning. Release
   check `67-project-pickers`.
+- **Calendar events** (1 Dec 2026, Ilies: "i need to be able to manually enter jobs in the calender or events" ->
+  "Events that aren't jobs", "Managers, Admins + Alex"; `src/lib/calendarEvents/`): site visits, dilapidations,
+  inductions, meetings, deliveries, inspections, other - any number a day, on `CalendarEvent` (plain ids; date stored
+  like `Job.date`; times in the board's words, clear ones only - `parseClock`). No crew, no cost: never on the board, a
+  day sheet, Day Review, sign-ins or Tracking. `GET /api/calendar/events` = the calendar's own access
+  (`guardOrCoordinator("VIEWER")`); add (`POST`), change (`PATCH /:id`), cancel (`/:id/cancel`, reason) and restore
+  (`/:id/restore`) = ADMIN / MANAGER / COORDINATOR only (`guardEventEditor`, `mayEditEvents` - the Building Agent is a
+  MANAGER login), each conditional on the `updatedAt` the person saw (409 "This event just changed"). Never deleted;
+  every change is an append-only `CalendarEventChange` (CREATED / EDITED with before / after of just what changed /
+  CANCELLED with why / RESTORED). Checked on the server: a real day from a year back to two years ahead, title 2-120,
+  address 200, note 1000, a project that exists; any "$" or money phrase refused (Viewers and the coordinator read
+  it); 300 adds per login per Sydney day. UI: "+ Add event", blue pills with a kind icon on their day (month / week
+  grid, phone agenda, day view; listed above the 3-month timeline), an Events tick (and Cancelled events for editors),
+  a panel with the details, history, Change or cancel, Restore. Release check `119-calendar-events`.
+- **New jobs to set up** (1 Dec 2026, Ilies: "the calender should also be in sync with the projects folder" -> the
+  SharePoint folder "Hand over (Operations ready)", by a "Laptop daily task"; `src/lib/handover/`, runbook
+  `docs/handover/HANDOVER-SYNC.md`): `scripts/laptop/handover-scan.ps1` (task "Operations Hand-over Scan", as Ilies,
+  6am + every 2 h) lists the folder's sub-folders and their file NAMES only (never contents; read-only on OneDrive) and
+  puts one JSON file (`handover-scan.v1`, <= 512 KB) in `/srv/operations/handover-inbox/handover-latest.json` over the
+  existing ssh key (`sudo install -o operations -m 600 /dev/stdin` + `mv`) - no new secret, public address or outbound
+  connection. The app reads it when it changes (instrumentation tick, and on opening the card; read-only on the inbox,
+  `HANDOVER_INBOX_DIR`), checks it strictly (shape, sizes, folder-name characters, no paths / control / bidi
+  characters, amounts taken out, max 500 folders / 100 names each; a bad file refused whole and recorded in
+  `HandoverScan`, an older scan never taken) and upserts `HandoverFolder` (NEW / LINKED / DISMISSED; a folder that
+  leaves SharePoint is never deleted - "no longer in the folder"). Quote numbers come from the names (`2x_nnn`);
+  hints are plain code (same quote / job number, or a shared place word). The calendar's "New jobs to set up (N)"
+  card: Managers / Admins decide - Set up project (the normal project form prefilled with the working name and a
+  single quote number; nothing is made until Create), Already set up (link a project), Not a job (reason), Put back
+  on the list - each conditional on the status seen (409) and an append-only `HandoverFolderEvent`; the coordinator
+  reads it; everyone else 403. Folder / file names are untrusted text - shown as data, never followed. Kill switch
+  `HANDOVER_SYNC=off`. Release check `120-handover-folders`.
 - **Production benchmarks** (LCI 5b + Estimating 5c, live 27 Oct;
   `src/lib/production/`, `/production` Manager+, hours only): labour hours
   per unit per activity code from the daily logs against the approved budget

@@ -216,6 +216,7 @@ export function TileGrid({
   order,
   tall,
   onOpen,
+  dayExtra,
 }: {
   weeks: string[][];
   from: string;
@@ -225,6 +226,8 @@ export function TileGrid({
   order: string[];
   tall: boolean;
   onOpen: OnOpen;
+  // Calendar events (1 Dec 2026): what goes in a day's box under its number, above the bars (null = nothing).
+  dayExtra?: (date: string) => ReactNode;
 }) {
   const byKey = new Map(rows.map((r) => [r.key, r]));
   const layout = layoutRows(
@@ -243,12 +246,15 @@ export function TileGrid({
       </div>
       {layout.map((w) => {
         const lanes = w.lanes;
-        const allRows = lanes + 2;
+        const extras = dayExtra ? w.days.map((d) => (d >= from && d <= to ? dayExtra(d) : null)) : [];
+        const hasExtra = extras.some((x) => x != null);
+        const first = hasExtra ? 3 : 2; // the bars' first grid row
+        const allRows = lanes + first;
         return (
           <div
             key={w.days[0]}
             className="relative grid grid-cols-7 gap-y-[2px] border-t border-edge"
-            style={{ gridTemplateRows: `22px repeat(${lanes}, auto) ${tall ? "28px" : "10px"}` }}
+            style={{ gridTemplateRows: `22px${hasExtra ? " auto" : ""}${lanes ? ` repeat(${lanes}, auto)` : ""} ${tall ? "28px" : "10px"}` }}
           >
             {w.days.map((d, i) => {
               const inRange = d >= from && d <= to;
@@ -280,6 +286,14 @@ export function TileGrid({
                 </div>
               );
             })}
+            {hasExtra &&
+              extras.map((x, i) =>
+                x == null ? null : (
+                  <div key={`e${w.days[i]}`} className="relative z-[2] min-w-0 px-[3px]" style={{ gridColumn: i + 1, gridRow: 2 }}>
+                    {x}
+                  </div>
+                )
+              )}
             {w.segments.map((s) => {
               const row = byKey.get(s.bar.key);
               if (!row) return null;
@@ -290,7 +304,7 @@ export function TileGrid({
                   seg={s}
                   tall={tall}
                   onOpen={onOpen}
-                  style={{ gridColumn: `${s.col + 1} / span ${s.span}`, gridRow: s.lane + 2, zIndex: 1 }}
+                  style={{ gridColumn: `${s.col + 1} / span ${s.span}`, gridRow: s.lane + first, zIndex: 1 }}
                 />
               );
             })}
@@ -455,12 +469,15 @@ export function TileAgenda({
   rows,
   order,
   onOpen,
+  dayExtra,
 }: {
   days: string[];
   today: string;
   rows: TileRow[];
   order: string[];
   onOpen: OnOpen;
+  // Calendar events (1 Dec 2026): shown at the top of their day; a day with events but no project still shows.
+  dayExtra?: (date: string) => ReactNode;
 }) {
   const byKey = new Map(rows.map((r) => [r.key, r]));
   // A full line: something on the board that day, its first or last day, outside the plan or past the expected finish.
@@ -470,17 +487,20 @@ export function TileAgenda({
     rows.flatMap((r) => r.bars),
     days,
     order
-  ).filter((x) => x.entries.length > 0);
+  )
+    .map((x) => ({ ...x, extra: dayExtra ? dayExtra(x.date) : null }))
+    .filter((x) => x.entries.length > 0 || x.extra != null);
   if (list.length === 0) return <div className="py-10 text-center text-sm text-gray-600">Nothing scheduled in this period.</div>;
   return (
     <div className="space-y-3">
-      {list.map(({ date, entries }) => (
+      {list.map(({ date, entries, extra }) => (
         <section key={date} className="rounded-lg border border-edge bg-panel">
           <h3 className={`flex items-center gap-2 border-b border-edge px-3 py-1.5 text-xs font-semibold ${date === today ? "text-blue-200" : "text-gray-300"}`}>
             {fmtDay(date, { weekday: "long", day: "numeric", month: "short" })}
             {date === today && <span className="rounded-full bg-brand-600 px-1.5 text-[10px] uppercase text-white">Today</span>}
             {isWeekend(date) && <span className="text-[10px] font-normal text-gray-500">weekend</span>}
           </h3>
+          {extra != null && <div className="border-b border-edge px-3 py-2 last:border-b-0">{extra}</div>}
           <ul>
             {entries.filter((e) => isFull(e, date)).map((e) => {
               const row = byKey.get(e.key);

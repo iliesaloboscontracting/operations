@@ -26,6 +26,7 @@ export async function register() {
     const { abortStaleMultipart } = await import("./lib/media/protocol");
     const { watchBucketUsage } = await import("./lib/media/usage");
     const { backupWatchTick } = await import("./lib/backupWatchTick");
+    const { handoverTick } = await import("./lib/handover/store");
     setInterval(() => {
       // Xero (read-only, G3): once a day from 2am Sydney, after the backup. Does nothing until set up and connected.
       nightlyXeroSync().catch((e) => console.error("xero nightly", e instanceof Error ? e.message : "failed"));
@@ -73,6 +74,9 @@ export async function register() {
       // Backup failure alert (30 Nov 2026): from 7am Sydney, once a day, the nightly backups' status files - missing,
       // not ok or over 26 h old pushes the owner only, once a day per backup. BACKUP_ALERTS=off stops it.
       backupWatchTick().catch((e) => console.error("backup watch", e instanceof Error ? e.message : "failed"));
+      // New jobs to set up (1 Dec 2026): the laptop task drops the hand-over folder scan in the inbox; read it again only
+      // when the file changed (a stat a minute). Read-only on the inbox. HANDOVER_SYNC=off stops it.
+      handoverTick().catch((e) => console.error("handover sync", e instanceof Error ? e.message : "failed"));
     }, 60_000);
   }
 }

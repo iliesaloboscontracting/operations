@@ -34,8 +34,10 @@ export const MAY_ANSWER = {
   // + Message at sign-in (/api/attendance/messages, 23 Nov 2026 - he writes them, as "Not in today"; checks/102-signin-messages.mjs).
   // + the Sign-ins page's Phones list, view only (/api/attendance/phones GET, 30 Nov 2026 - the Sign-ins page's own guard;
   //   releasing a phone is Manager / Admin only; checks/117-phone-lock.mjs).
+  // + calendar events (/api/calendar/events, 1 Dec 2026 - he adds and changes them; checks/119-calendar-events.mjs) and "New
+  //   jobs to set up" read-only (/api/calendar/handover, 1 Dec 2026; checks/120-handover-folders.mjs).
   COORDINATOR: [/^\/api\/auth\//, /^\/api\/timesheets$/, /^\/api\/timesheets\/labour-hire(\/export)?$/, /^\/api\/attendance(\/messages|\/phones)?$/, /^\/api\/day-review$/, /^\/api\/day-review\/dockets$/,
-    /^\/api\/day-review\/site-logs(\/photo|\/before-after)?$/, /^\/api\/calendar(\/spans)?$/, /^\/api\/projects$/, /^\/api\/resources$/,
+    /^\/api\/day-review\/site-logs(\/photo|\/before-after)?$/, /^\/api\/calendar(\/spans|\/events|\/handover)?$/, /^\/api\/projects$/, /^\/api\/resources$/,
     /^\/api\/hire-(alerts|checks)$/, /^\/api\/tools$/, /^\/api\/toolboxes$/, /^\/api\/tool-issues$/, /^\/api\/stock-takes$/, /^\/api\/purchases$/,
     /^\/api\/messages(\/|$)/, /^\/api\/documents(\/|$)/, /^\/api\/queries$/, /^\/api\/inventory$/,
     /^\/api\/bins$/, // bins out and picked up, view only (23 Nov 2026, guardOrCoordinator; checks/99-bins.mjs)

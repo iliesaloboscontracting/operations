@@ -10,13 +10,18 @@ import { ShiftBadge } from "@/components/ShiftBadge";
 import { CalendarJobDTO, ProjectDTO } from "@/lib/types";
 import { localISODate } from "@/lib/resource";
 import { useAutoRefresh } from "@/lib/useAutoRefresh";
-import { apiFetch } from "@/lib/apiFetch";
+import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
+import FormModal from "@/components/FormModal";
+import { PROJECT_FORM_FIELDS } from "@/lib/projectFormFields";
 import { useAuth } from "@/components/AuthProvider";
 import { coordinatorHref } from "@/lib/roles";
 import { PROJECT_STATUS_LABEL, statusLabel } from "@/lib/projectLists";
 import { CalendarSpanDTO, CalendarSpansResponse, NoDatesDTO, spanDays, spanWords } from "@/lib/calendarSpans";
 import { assignColours, buildBars, dayMarks, NEUTRAL_TILE, rollingEnd, rollingRows, weekRows } from "@/lib/calendarTiles";
 import { TileAgenda, TileGrid, TileLegend, TileTimeline, type TileRow } from "@/components/calendar/CalendarTiles";
+import { DayEvents, EventForm, EventPanel, EventsList } from "@/components/calendar/CalendarEvents";
+import HandoverCard from "@/components/calendar/HandoverCard";
+import { mayEditEvents, type CalendarEventDTO } from "@/lib/calendarEvents/rules";
 import {
   addDays,
   endOfMonth,
@@ -147,7 +152,16 @@ export default function CalendarPage() {
   const [projects, setProjects] = useState<ProjectDTO[]>([]);
   const [spans, setSpans] = useState<CalendarSpanDTO[]>([]);
   const [noDates, setNoDates] = useState<NoDatesDTO[]>([]);
-  const { coordinatorOnly } = useAuth();
+  const { coordinatorOnly, user } = useAuth();
+  // Calendar events (Ilies approved 1 Dec 2026): things on a day that aren't jobs - lib/calendarEvents/rules.ts.
+  const canEditEvents = mayEditEvents(user?.role);
+  const [events, setEvents] = useState<CalendarEventDTO[]>([]);
+  const [showEvents, setShowEvents] = useState(true);
+  const [showCancelled, setShowCancelled] = useState(false);
+  const [openEvent, setOpenEvent] = useState<string | null>(null);
+  const [addingEvent, setAddingEvent] = useState<string | null>(null); // the date the "Add event" form starts on
+  // "Set up project" from the New jobs to set up card: the project form, prefilled (nothing is made until Save).
+  const [settingUp, setSettingUp] = useState<{ initial: Record<string, unknown>; onDone: (projectId: string) => Promise<void> } | null>(null);
   const [loading, setLoading] = useState(true);
   // Which project/day's details panel is open (null = closed).
   const [detail, setDetail] = useState<{
@@ -174,23 +188,26 @@ export default function CalendarPage() {
   const req = useRef(0);
   const load = useCallback(async () => {
     const id = ++req.current;
-    const [j, p, s] = await Promise.all([
+    const [j, p, s, ev] = await Promise.all([
       apiFetch(`/api/calendar?from=${from}&to=${to}`),
       apiFetch(`/api/projects?date=${today}`),
       apiFetch(`/api/calendar/spans?from=${from}&to=${to}`),
+      apiFetch(`/api/calendar/events?from=${from}&to=${to}${showCancelled ? "&cancelled=1" : ""}`),
     ]);
     const jobsData = j.ok ? await j.json() : null;
     const projData = p.ok ? await p.json() : null;
     const spanData: CalendarSpansResponse | null = s.ok ? await s.json() : null;
+    const eventData: CalendarEventDTO[] | null = ev.ok ? await ev.json() : null;
     if (id !== req.current) return;
     if (jobsData) setJobs(jobsData);
+    if (eventData) setEvents(eventData);
     if (projData) setProjects(projData);
     if (spanData) {
       setSpans(spanData.spans);
       setNoDates(spanData.noDates);
     }
     setLoading(false);
-  }, [from, to, today]);
+  }, [from, to, today, showCancelled]);
 
   useEffect(() => {
     setLoading(true);
@@ -298,6 +315,25 @@ export default function CalendarPage() {
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [jobs, projects, spans, from, to, search, attentionOnly, shift]);
 
+  // Events shown (the Events tick, and the search box: title, kind, project, address).
+  const shownEvents = useMemo(() => {
+    if (!showEvents) return [];
+    const q = search.trim().toLowerCase();
+    return events.filter((e) => !q || `${e.title} ${e.kindLabel} ${e.projectName ?? ""} ${e.address ?? ""}`.toLowerCase().includes(q));
+  }, [events, showEvents, search]);
+  const eventsByDay = useMemo(() => {
+    const m = new Map<string, CalendarEventDTO[]>();
+    for (const e of shownEvents) m.set(e.date, [...(m.get(e.date) ?? []), e]);
+    return m;
+  }, [shownEvents]);
+  const dayEvents = useCallback(
+    (d: string, wide = false) => {
+      const list = eventsByDay.get(d);
+      return list?.length ? <DayEvents list={list} onOpen={setOpenEvent} wide={wide} /> : null;
+    },
+    [eventsByDay]
+  );
+
   const noDatesShown = useMemo(() => {
     const q = search.trim().toLowerCase();
     return noDates.filter((p) => !q || `${p.name} ${p.jobNo ?? ""}`.toLowerCase().includes(q));
@@ -352,10 +388,26 @@ export default function CalendarPage() {
   return (
     <PageShell
       title="Calendar"
-      subtitle="What's planned day by day. Click any day to see the job and its details."
+      subtitle="What's planned day by day. Click any day to see the job and its details. Events (site visits, meetings, inspections...) show as blue pills."
+      actions={
+        canEditEvents ? (
+          <button
+            type="button"
+            onClick={() => setAddingEvent(view === "day" ? from : anchor >= today ? anchor : today)}
+            className="rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-500"
+          >
+            + Add event
+          </button>
+        ) : undefined
+      }
     >
       <UpcomingAlerts
         onSelect={(a) => openDetail(a.projectId, a.name, a.jobNo, a.startDate, a.startDate)}
+      />
+      <HandoverCard
+        projects={projects}
+        onSetUp={(initial, onDone) => setSettingUp({ initial, onDone })}
+        onProjectsChanged={() => load()}
       />
 
       {/* Controls */}
@@ -415,6 +467,17 @@ export default function CalendarPage() {
             Show past days
           </label>
         )}
+        <label className="flex items-center gap-1.5 text-xs text-gray-400">
+          <input type="checkbox" checked={showEvents} onChange={(e) => setShowEvents(e.target.checked)} />
+          <span className="inline-block h-2.5 w-2.5 rounded-sm border-l-[3px] border-l-sky-400 bg-sky-500/30" aria-hidden />
+          Events{events.length ? ` (${events.filter((e) => !e.cancelled).length})` : ""}
+        </label>
+        {canEditEvents && showEvents && (
+          <label className="flex items-center gap-1.5 text-xs text-gray-400">
+            <input type="checkbox" checked={showCancelled} onChange={(e) => setShowCancelled(e.target.checked)} />
+            Cancelled events
+          </label>
+        )}
       </div>
       {view !== "day" && <TileLegend rows={orderedTiles} />}
 
@@ -423,6 +486,8 @@ export default function CalendarPage() {
       ) : view === "day" ? (
         <DayView
           day={from}
+          events={eventsByDay.get(from) ?? []}
+          onOpenEvent={setOpenEvent}
           jobs={jobs}
           projects={projects}
           today={today}
@@ -431,12 +496,14 @@ export default function CalendarPage() {
             openDetail(j.projectId ?? `t:${j.title}`, p?.name ?? j.title, p?.jobNo ?? j.siteCode, p?.startDate ?? null, j.date);
           }}
         />
-      ) : orderedTiles.length === 0 ? (
+      ) : orderedTiles.length === 0 && shownEvents.length === 0 ? (
         <div className="py-10 text-center text-sm text-gray-600">Nothing scheduled in this period.</div>
       ) : view === "quarter" ? (
         // 3 months: a timeline, one row per project, each a thick labelled tile (it scrolls inside its own box on a
-        // phone, never the page).
-        <TileTimeline
+        // phone, never the page). Events have no day boxes here - they're listed above it by day.
+        <>
+        <EventsList list={shownEvents} onOpen={setOpenEvent} />
+        {orderedTiles.length > 0 && <TileTimeline
           days={days}
           today={today}
           rows={orderedTiles}
@@ -449,15 +516,16 @@ export default function CalendarPage() {
               {r.span && <SpanTags span={r.span} />}
             </div>
           )}
-        />
+        />}
+        </>
       ) : (
         <>
           {/* Phones: a month / week grid is unreadable - a list by day instead. */}
           <div className="sm:hidden">
-            <TileAgenda days={days} today={today} rows={orderedTiles} order={order} onOpen={openTile} />
+            <TileAgenda days={days} today={today} rows={orderedTiles} order={order} onOpen={openTile} dayExtra={(d) => dayEvents(d, true)} />
           </div>
           <div className="hidden sm:block">
-            <TileGrid weeks={weeks} from={from} to={to} today={today} rows={orderedTiles} order={order} tall={view === "week"} onOpen={openTile} />
+            <TileGrid weeks={weeks} from={from} to={to} today={today} rows={orderedTiles} order={order} tall={view === "week"} onOpen={openTile} dayExtra={(d) => dayEvents(d, view === "week")} />
           </div>
         </>
       )}
@@ -527,6 +595,46 @@ export default function CalendarPage() {
         />
       )}
 
+      {openEvent && (
+        <EventPanel
+          id={openEvent}
+          canEdit={canEditEvents}
+          projects={projects}
+          onClose={() => setOpenEvent(null)}
+          onChanged={() => load()}
+          onProjectReactivated={() => load()}
+        />
+      )}
+      {addingEvent && (
+        <EventForm
+          defaultDate={addingEvent}
+          projects={projects}
+          onSaved={(ev) => {
+            load();
+            setOpenEvent(ev.id);
+          }}
+          onClose={() => setAddingEvent(null)}
+          onProjectReactivated={() => load()}
+        />
+      )}
+      {settingUp && (
+        <FormModal
+          title="Set up project from the hand-over folder"
+          fields={PROJECT_FORM_FIELDS}
+          initial={settingUp.initial}
+          onSave={async (values) => {
+            const res = await apiFetch("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(values) });
+            if (!res.ok) throw new Error(await serverErrorMessage(res, "Couldn't save the project"));
+            const created = await res.json();
+            await settingUp.onDone(created.id);
+            await load();
+          }}
+          onClose={() => setSettingUp(null)}
+          extra={<p className="mt-3 text-[11px] text-gray-500">Check the name, client, job number and start date against the hand-over documents before saving - nothing is filled in from inside the files.</p>}
+          submitLabel="Create project"
+        />
+      )}
+
       {addingJob && (
         <JobFormModal
           editing="new"
@@ -547,12 +655,16 @@ export default function CalendarPage() {
 
 function DayView({
   day,
+  events,
+  onOpenEvent,
   jobs,
   projects,
   today,
   onOpen,
 }: {
   day: string;
+  events: CalendarEventDTO[];
+  onOpenEvent: (id: string) => void;
   jobs: CalendarJobDTO[];
   projects: ProjectDTO[];
   today: string;
@@ -571,7 +683,15 @@ function DayView({
           ▶ <b>{p.name}</b> starts {day === today ? "today" : "this day"}
         </div>
       ))}
-      {ordered.length === 0 && (
+      {events.length > 0 && (
+        <div className="mb-3 rounded-lg border border-sky-400/30 bg-panel px-3 py-2">
+          <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-sky-300">Events ({events.length})</div>
+          <div className="max-w-xl">
+            <DayEvents list={events} onOpen={onOpenEvent} wide max={50} />
+          </div>
+        </div>
+      )}
+      {ordered.length === 0 && events.length === 0 && (
         <div className="py-10 text-center text-sm text-gray-600">Nothing scheduled for this day.</div>
       )}
       <div className="grid gap-3 lg:grid-cols-2">
