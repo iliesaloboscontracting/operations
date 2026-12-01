@@ -1440,14 +1440,24 @@ dialog.list::backdrop{background:rgba(0,0,0,.5)}
   var RS = [], RT = 0;
   durs.forEach(function(d, i){ RS.push(RT); RT += d * fac[i]; });
   var AE = HAS_REC ? new Audio() : null, aScene = -1, aSeek = 0;
-  if (AE){ AE.preload = 'auto'; AE.addEventListener('loadedmetadata', function(){ try { AE.currentTime = aSeek; } catch(e){} }); }
-  function audioStop(){ if (AE){ try { AE.pause(); } catch(e){} } }
+  // VQ-014 (30 Nov 2026): the picture keeps time with the recording. aLive = the recording is really playing; until
+  // it is, the picture waits - at most HOLD_MAX seconds, then it runs on without the voice, as before.
+  // aBlocked (VQ-016): the browser refused to play the voice - don't wait for it again until it really plays.
+  var aLive = false, aBlocked = false, holdT = 0, HOLD_MAX = 1.5;
+  if (AE){
+    AE.preload = 'auto';
+    AE.addEventListener('loadedmetadata', function(){ try { AE.currentTime = aSeek; } catch(e){} });
+    AE.addEventListener('playing', function(){ aBlocked = false; aLive = aScene === cur && !AE.paused; });
+    ['waiting', 'pause', 'ended', 'error', 'emptied'].forEach(function(ev){ AE.addEventListener(ev, function(){ aLive = false; }); });
+  }
+  function audioStop(){ aLive = false; holdT = 0; if (AE){ try { AE.pause(); } catch(e){} } }
   function audioSync(){
     if (!AE || !voiceOn || !playing) return;
     var pos = t * fac[cur];
     if (pos >= RDUR[cur] - 0.15) return;
-    if (aScene !== cur){ aScene = cur; aSeek = pos; AE.src = REC[cur]; var p = AE.play(); if (p && p.catch) p.catch(function(){}); return; }
-    if (AE.paused){ if (Math.abs(AE.currentTime - pos) > 0.4){ try { AE.currentTime = pos; } catch(e){} } var q = AE.play(); if (q && q.catch) q.catch(function(){}); }
+    if (aScene !== cur){ aScene = cur; aSeek = pos; aLive = false; holdT = 0; AE.src = REC[cur]; var p = AE.play(); if (p && p.catch) p.catch(function(e){ if (e && e.name === 'NotAllowedError') aBlocked = true; }); return; }
+    if (AE.ended && pos >= AE.duration - 0.25) return;
+    if (AE.paused){ if (Math.abs(AE.currentTime - pos) > 0.1){ try { AE.currentTime = pos; } catch(e){} } var q = AE.play(); if (q && q.catch) q.catch(function(e){ if (e && e.name === 'NotAllowedError') aBlocked = true; }); }
   }
 
   // cache timed elements per scene
@@ -1668,6 +1678,11 @@ dialog.list::backdrop{background:rgba(0,0,0,.5)}
     if (playing){
       if (speaking && now - speakT0 > speakEst) speaking = false; // safety if a voice never reports its end
       var nt = t + dt / fac[cur], L = CAPS[cur], k = curLine();
+      // VQ-014: with the recording on, wait for it to start, then follow it (never backwards).
+      if (HAS_REC && voiceOn && t * fac[cur] < RDUR[cur] - 0.15){
+        if (aLive && aScene === cur){ nt = Math.max(t, Math.min(AE.currentTime / fac[cur], t + 0.25)); holdT = 0; }
+        else if (!aBlocked && !AE.ended && holdT < HOLD_MAX){ holdT += dt; nt = t; } // VQ-016, VQ-017
+      }
       if (voiceOn && speaking){
         var nextB = (k + 1 < L.length) ? L[k + 1][0] : durs[cur];
         if (nt >= nextB) nt = Math.max(t, nextB - 0.001); // hold the picture until the voice finishes the line
