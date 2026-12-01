@@ -29,10 +29,20 @@ export default {
       t.status(await add(who, addr("x")), 403, `adding refused for ${who}`);
       t.status(await c.post(API, who, { action: "remove", id: "x" }), 403, `removing refused for ${who}`);
     }
-    // SE-002: the Building Agent login (Operations AI) is a Manager, but never reads or changes the list.
+    // SE-002: the Building Agent login (Operations AI) is a Manager, but never reads the list or removes an address.
+    // 1 Dec 2026 (Ilies: "AI can add, you get an alert"): it may ADD - the owner is pushed every time.
     t.status(await c.get(API, "OPS_AI"), 403, "the list refused for Operations AI");
-    t.status(await add("OPS_AI", addr("ai")), 403, "adding refused for Operations AI");
-    t.ok((await db.sheetEmailRecipient.count({ where: { email: addr("ai") } })) === 0, "nothing was stored by Operations AI's add");
+    const aiAddr = `rcai-${tag}@example.com`;
+    const aiAdd = await add("OPS_AI", aiAddr);
+    const aiBody = await aiAdd.json().catch(() => ({}));
+    t.ok(aiAdd.status === 200 && aiBody.added === 1 && Array.isArray(aiBody.addedEmails) && aiBody.addedEmails[0] === aiAddr && !("active" in aiBody),
+      "Operations AI can add an address (it gets back only what it added, never the list)", `${aiAdd.status} ${JSON.stringify(aiBody).slice(0, 160)}`);
+    const aiRow = await db.sheetEmailRecipient.findFirst({ where: { email: aiAddr, active: true } });
+    t.ok(!!aiRow && !!aiRow.addedBy, "...stored, with who added it", aiRow?.addedBy);
+    const routeSrc = (() => { try { return readFileSync(path.join(c.p.appDir, "src/app/api/sheet-emails/route.ts"), "utf8"); } catch { return ""; } })();
+    t.ok(/byAgent && r\.addedEmails\.length\) void alertOwnerAgentAdd\(/.test(routeSrc) && /findFirst\(\{ where: \{ email: OWNER_EMAIL, active: true \}/.test(routeSrc),
+      "...and every add by Operations AI pushes the owner (only the owner)");
+    t.status(await c.post(API, "MANAGER", { action: "remove", id: aiRow?.id, reason: "release check tidy" }), 200, "a Manager takes the release check's address off again");
     t.status(await c.get(API, null), 401, "the list refused with no login");
     t.status(await add(null, addr("x")), 401, "adding refused with no login");
     t.ok((await db.sheetEmailRecipient.count({ where: { email: addr("x") } })) === 0, "nothing was stored by a refused add");

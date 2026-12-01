@@ -52,7 +52,7 @@ export async function addSheetEmails(text: unknown, by: Who) {
         data: { email: e.email, activeEmail: e.email, label: e.label, addedBy: byName(by), addedById: by?.id ?? null },
       });
     }
-    return { added: plan.toAdd.length, already: plan.already, invalid: parsed.invalid, total: plan.total };
+    return { added: plan.toAdd.length, addedEmails: plan.toAdd.map((e) => e.email), already: plan.already, invalid: parsed.invalid, total: plan.total };
   });
 }
 
