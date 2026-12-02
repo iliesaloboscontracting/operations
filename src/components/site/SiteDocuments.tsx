@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, BookOpen, Check, ChevronLeft, ClipboardCheck, FileText, HardHat, Image as ImageIcon, Loader2, Megaphone, Truck } from "lucide-react";
 import { serverErrorMessage } from "@/lib/apiFetch";
-import { CrewPicker, SignOnPanel, card, h2, primary, secondary } from "./CrewSignOn";
+import { AddByNameButton, AddByNameForm, CrewPicker, SignOnPanel, card, h2, primary, secondary, subbieText, type Subbie } from "./CrewSignOn";
 import { MeetingForm, SentRecord } from "./MeetingForm";
 import IncidentForm from "./IncidentForm";
 import { openDoc } from "./openDoc";
@@ -137,24 +137,29 @@ function Plans({ api, job, onBack }: { api: string; job: LinkJobDTO; onBack: () 
 }
 
 function Swms({ api, job, onBack, onChanged }: { api: string; job: LinkJobDTO; onBack: () => void; onChanged: () => void }) {
-  const [signing, setSigning] = useState<{ id: string | null; name: string } | null>(null);
+  // signing: a crew member (id), the supervisor (no id, no sub) or a subcontractor added by name (sub, 3 Dec 2026).
+  const [signing, setSigning] = useState<{ id: string | null; name: string; sub?: Subbie } | null>(null);
+  const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const sw = job.swms;
   const open = async () => { if (sw) setError(await openDoc(api, "files", sw.id)); };
+  if (sw && adding && !signing) {
+    return <AddByNameForm onCancel={() => setAdding(false)} onNext={(sub) => { setError(null); setSigning({ id: null, name: subbieText(sub), sub }); window.scrollTo(0, 0); }} />;
+  }
   if (sw && signing) {
     return (
-      <SignOnPanel who={signing.name} tickText="I've read and understand this SWMS." busy={busy} error={error} onCancel={() => { setSigning(null); setError(null); }}
+      <SignOnPanel who={signing.name} tickText="I've read and understand this SWMS." busy={busy} error={error} onCancel={() => { setSigning(null); setAdding(false); setError(null); }}
         onSave={async (png) => {
           setBusy(true); setError(null);
-          const body = { jobId: job.id, fileId: sw.id, ...(signing.id ? { attendanceId: signing.id } : { supervisor: true }), understood: true, signature: png };
+          const body = { jobId: job.id, fileId: sw.id, ...(signing.sub ? { subcontractor: signing.sub } : signing.id ? { attendanceId: signing.id } : { supervisor: true }), understood: true, signature: png };
           const r = await fetch(`${api}/documents/swms`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
           setBusy(false);
           if (!r) return setError("Couldn't save - no signal? Try again.");
           if (!r.ok) return setError(await serverErrorMessage(r, "Couldn't save - try again."));
           setFlash(`${signing.name} signed v${sw.version}.`);
-          setSigning(null);
+          setSigning(null); setAdding(false);
           onChanged();
         }}>
         <div className={card}>
@@ -183,6 +188,12 @@ function Swms({ api, job, onBack, onChanged }: { api: string; job: LinkJobDTO; o
             <h2 className={`${h2} flex items-center gap-2`}><HardHat size={18} /> Crew sign on</h2>
             <p className="mb-2 text-sm text-gray-400">Each person taps their name, reads the SWMS, ticks and signs. Only people signed in on this job today are listed.</p>
             <CrewPicker crew={job.crew} done={new Set(job.crew.filter((c) => c.swmsSigned).map((c) => c.id))} onPick={(c) => { setFlash(null); setSigning({ id: c.id, name: c.name }); window.scrollTo(0, 0); }} />
+          </section>
+          <section className={card}>
+            <h2 className={h2}>Subcontractors not signed in</h2>
+            <p className="mb-1 text-sm text-gray-400">Part of the works but not on our sign-in? Add them by name - they read, tick and sign here. No sign-in is made.</p>
+            {sw.subbies.length > 0 && <ul className="mb-1 space-y-1 text-sm text-emerald-300">{sw.subbies.map((n, i) => <li key={i} className="flex items-center gap-2"><Check size={16} /> {n}</li>)}</ul>}
+            <AddByNameButton onClick={() => { setFlash(null); setError(null); setAdding(true); window.scrollTo(0, 0); }} />
           </section>
           <section className={card}>
             <h2 className={h2}>Supervisor</h2>

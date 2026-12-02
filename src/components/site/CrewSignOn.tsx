@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, ChevronLeft, PenLine } from "lucide-react";
+import { Check, ChevronLeft, PenLine, UserPlus } from "lucide-react";
 import SignaturePad from "./SignaturePad";
 import type { LinkCrewDTO } from "@/lib/siteDocs/store";
 
@@ -33,6 +33,45 @@ export function CrewPicker({ crew, done, onPick, empty }: { crew: LinkCrewDTO[];
           </button>
         );
       })}
+    </div>
+  );
+}
+
+// A subcontractor added by name (Ilies, 3 Dec 2026: "Add by name" - SWMS, Pre-start, Toolbox talk): someone who is
+// part of the works but never signs in on our QR. The supervisor types name + company (+ trade), then hands the phone
+// over and they read, tick and sign like crew. No sign-in is made. Lobos staff are refused by the server (sign them in).
+export type Subbie = { name: string; company: string; trade: string };
+export const subbieText = (s: Subbie) => `${s.name.trim()} (${s.company.trim()}${s.trade.trim() ? `, ${s.trade.trim()}` : ""})`;
+const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+export const sameSubbie = (a: Subbie, b: Subbie) => norm(a.name) === norm(b.name) && norm(a.company) === norm(b.company);
+
+export function AddByNameButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
+  return (
+    <button type="button" disabled={disabled} onClick={onClick} className={`${secondary} mt-2 disabled:opacity-40`}>
+      <UserPlus size={18} /> Add someone not signed in (subcontractor)
+    </button>
+  );
+}
+
+export function AddByNameForm({ onNext, onCancel, error }: { onNext: (s: Subbie) => void; onCancel: () => void; error?: string | null }) {
+  const [s, setS] = useState<Subbie>({ name: "", company: "", trade: "" });
+  const missing = s.name.trim().length < 2 ? "Type their full name." : s.company.trim().length < 2 ? "Type their company." : /[$＄﹩]/.test(`${s.name}${s.company}${s.trade}`) ? "Leave prices and amounts off." : null;
+  return (
+    <div className="space-y-4">
+      <button onClick={onCancel} className="flex items-center gap-1 py-2 text-sm text-gray-400"><ChevronLeft size={16} /> Back - nobody added</button>
+      <h1 className="text-xl font-semibold text-gray-100">Add someone not signed in</h1>
+      <p className="text-sm text-gray-400">For a subcontractor or anyone else working on site who doesn&apos;t sign in on our QR. Lobos staff sign in first and pick their name from the crew list.</p>
+      <div className={`${card} space-y-3`}>
+        <label className="block"><span className="mb-1 block text-sm text-gray-300">Full name</span>
+          <input className={input} maxLength={80} autoComplete="off" value={s.name} onChange={(e) => setS({ ...s, name: e.target.value })} /></label>
+        <label className="block"><span className="mb-1 block text-sm text-gray-300">Company</span>
+          <input className={input} maxLength={80} autoComplete="off" value={s.company} onChange={(e) => setS({ ...s, company: e.target.value })} /></label>
+        <label className="block"><span className="mb-1 block text-sm text-gray-300">Trade (optional)</span>
+          <input className={input} maxLength={40} autoComplete="off" placeholder="e.g. Electrician" value={s.trade} onChange={(e) => setS({ ...s, trade: e.target.value })} /></label>
+      </div>
+      {error && <div className="rounded-xl bg-red-900/30 px-4 py-3 text-sm text-red-300">{error}</div>}
+      <button className={primary} disabled={!!missing} onClick={() => onNext({ name: s.name.trim(), company: s.company.trim(), trade: s.trade.trim() })}>Next - hand them the phone</button>
+      {missing && <p className="text-center text-xs text-amber-300">{missing}</p>}
     </div>
   );
 }

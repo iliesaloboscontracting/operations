@@ -13,6 +13,10 @@
 //   (5) Pre-start: crew + supervisor signatures, 201 "Pre-start"; a second is "Pre-start 2"; another job's crew, the same
 //       signature twice, a $ amount 400; a late arrival signs on (late), again 409; the record otherwise unchanged.
 //       Toolbox talk: the coordinator sets the topic of the week (with a PDF), the link sees it, runs it, the tile says done.
+//  (5b) Subcontractors added by name (3 Dec 2026, Ilies: "Add by name"): a SWMS sign-on, a pre-start, a toolbox talk and a
+//       late sign-on with { subcontractor: name, company, trade } - stored SUBCONTRACTOR with no sign-in; the same person
+//       again (S: or the hire worker's W: key) 409; a staff name, the supervisor's own name, "$", hidden characters 400;
+//       no SiteAttendance and no phone binding made; the office register / record / list show them.
 //   (6) Incident: sent (201) -> the link gets number, date and type ONLY, never the words again; notifiable without the
 //       prompt / answer 400, with it 201 (recorded); its photo through the fake bucket is readable on the link only until
 //       it's sent; the access matrix - the owner and DIRECTOR 200; MANAGER, ADMIN (with the director tick), ADMIN_PLAIN,
@@ -323,6 +327,68 @@ export default {
       const rd = (await c.json(`/api/site-documents/records/${tb.body?.record?.id}`, "MANAGER")).body?.record;
       t.ok(rd?.toolbox?.source === "OFFICE" && rd.toolbox.officePoints?.length === 2 && rd.signatures?.length === 2, "the office's record: the topic, its points and the signatures");
       t.status(await c.get(`/site-documents/records/${pid}`, "COORDINATOR"), 200, "the printable record page loads");
+
+      // ---- (5b) subcontractors added by name (Ilies, 3 Dec 2026: "Add by name" - SWMS, Pre-start, Toolbox talk) ----
+      const subbie = { name: `RC Sparky Sam ${tag}`, company: "RC Volt Electrical", trade: "Electrician" };
+      const attBefore = await db.siteAttendance.count();
+      const bindBefore = await db.phoneBinding.count().catch(() => -1);
+      const swV3 = (body) => call("POST", L.sup, "/documents/swms", { jobId: J.id, fileId: v3?.id, understood: true, signature: sig(), ...body });
+      const nSub = await db.swmsSignature.count();
+      for (const [name, body] of [
+        ["a Lobos staff name (active Labour register)", { subcontractor: { name: W2.name, company: "Some Co" } }],
+        ["the supervisor's own name", { subcontractor: { name: S.name, company: "Some Co" } }],
+        ["a $ in the company", { subcontractor: { ...subbie, company: "Volt $500" } }],
+        ["a zero-width character in the name", { subcontractor: { ...subbie, name: `RC Sp​arky ${tag}` } }],
+        ["a bidi override in the trade", { subcontractor: { ...subbie, trade: "Elec‮trician" } }],
+        ["no company", { subcontractor: { name: subbie.name, company: "" } }],
+        ["a name over 80", { subcontractor: { ...subbie, name: "x".repeat(81) } }],
+        ["a sign-in and a name together", { subcontractor: subbie, attendanceId: a1.id }],
+        ["not ticked", { subcontractor: subbie, understood: false }],
+      ]) t.status((await swV3(body)).status, 400, `SWMS add-by-name refused: ${name}`);
+      const staffRefusal = await swV3({ subcontractor: { name: W2.name, company: "Some Co" } });
+      t.ok(/is Lobos staff - sign them in on the QR first/.test(staffRefusal.body?.error ?? ""), "...a staff name says to sign them in on the QR first", staffRefusal.body?.error);
+      t.ok((await db.swmsSignature.count()) === nSub, "nothing saved by any refused add-by-name");
+      const sb1 = await swV3({ subcontractor: subbie });
+      t.ok(sb1.status === 201 && /RC Sparky Sam/.test(sb1.body?.signed?.name ?? ""), "a subcontractor added by name signs the SWMS (v3)", `${sb1.status} ${sb1.body?.error ?? ""}`);
+      const sbRow = await db.swmsSignature.findFirst({ where: { fileId: v3?.id, role: "SUBCONTRACTOR" }, select: { attendanceId: true, resourceId: true, personKey: true, company: true, trade: true } });
+      t.ok(!!sbRow && sbRow.attendanceId === null && sbRow.resourceId === null && sbRow.personKey.startsWith("S:") && sbRow.company === subbie.company && sbRow.trade === "Electrician",
+        "stored with no sign-in: role SUBCONTRACTOR, attendanceId / resourceId null, S: key, company and trade", JSON.stringify(sbRow));
+      const again = await swV3({ subcontractor: { name: subbie.name.toUpperCase(), company: ` ${subbie.company.toLowerCase()} ` } });
+      t.ok(again.status === 409 && /has already signed/.test(again.body?.error ?? ""), "the same person again (case / spaces differ) 409 \"has already signed\"", `${again.status} ${again.body?.error}`);
+      t.status((await swV3({ attendanceId: aHire.id })).status, 201, "the hire worker signs v3 from the crew list");
+      t.status((await swV3({ subcontractor: { name: aHire.workerName, company: "Advanced Labour Hire" } })).status, 409, "...then typing the hire worker's name + company is refused (W: key, already signed)");
+      const vSub = (await call("GET", L.sup, "/documents")).body?.jobs?.find?.((j) => j.id === J.id);
+      t.ok(vSub?.swms?.subbies?.some?.((n) => /RC Sparky Sam/.test(n) && /subcontractor/.test(n)), "the link lists the subcontractor as signed this version", JSON.stringify(vSub?.swms?.subbies));
+      const reg3 = (await c.json(`/api/site-documents/swms/${v3?.id}`, "MANAGER")).body;
+      const regSub = reg3?.signatures?.find?.((s) => s.subcontractor === true);
+      t.ok(regSub?.name === subbie.name && regSub.company === subbie.company && regSub.trade === "Electrician", "the office SWMS register shows the subcontractor with company and trade", JSON.stringify(regSub));
+      t.ok(!(reg3?.notSigned ?? []).some((x) => /RC Sparky Sam/.test(x.name)), "\"on site today and not signed\" never lists them (not on sign-ins)");
+      const sheetSrc = (() => { try { return readFileSync(path.join(c.p.appDir, "src/app/site-documents/swms/[id]/page.tsx"), "utf8") + readFileSync(path.join(c.p.appDir, "src/app/site-documents/records/[id]/page.tsx"), "utf8"); } catch { return ""; } })();
+      t.ok((sheetSrc.match(/SUBBIE_LABEL/g) ?? []).length >= 4, "the A4 sign-on sheet and the record page show the \"Subcontractor - not signed in\" label (source)");
+      // A pre-start and a toolbox talk with a subcontractor in the crew list.
+      const subP = { name: `RC Plumber Pat ${tag}`, company: "RC Pipe Co", trade: "" };
+      const ps = await rec(L.sup, pre({ crew: [{ attendanceId: a1.id, understood: true, signature: sig() }, { subcontractor: subP, understood: true, signature: sig() }] }));
+      t.ok(ps.status === 201 && ps.body?.record?.signed?.some?.((s) => /RC Plumber Pat/.test(s.name) && /subcontractor/.test(s.name)), "a pre-start with a crew member and a subcontractor added by name", `${ps.status} ${ps.body?.error ?? ""}`);
+      t.status((await rec(L.sup, pre({ crew: [{ subcontractor: { name: W1.name, company: "X Co" }, understood: true, signature: sig() }] }))).status, 400, "a pre-start with a staff name typed in is refused");
+      t.status((await rec(L.sup, pre({ crew: [{ subcontractor: subP, understood: true, signature: sig() }, { subcontractor: { name: subP.name.toLowerCase(), company: subP.company }, understood: true, signature: sig() }] }))).status, 400, "the same subcontractor twice in one send");
+      t.status((await rec(L.sup, pre({ crew: [{ subcontractor: { ...subP, trade: "$45 an hour" }, understood: true, signature: sig() }] }))).status, 400, "a $ in the trade on a pre-start");
+      const tbs = await rec(L.sup, { kind: "TOOLBOX", jobId: J.id, source: "OWN", title: "Working near live services", points: "Isolations confirmed", crew: [{ subcontractor: subbie, understood: true, signature: sig() }], supervisorSignature: sig() });
+      t.ok(tbs.status === 201 && tbs.body?.record?.signed?.some?.((s) => /RC Sparky Sam/.test(s.name)), "a toolbox talk with a subcontractor added by name", `${tbs.status} ${tbs.body?.error ?? ""}`);
+      // Late sign-ons by name on the earlier pre-start.
+      const lateSub = await call("POST", L.sup, `/documents/records/${pid}/sign`, { subcontractor: subbie, understood: true, signature: sig() });
+      t.ok(lateSub.status === 201 && lateSub.body?.record?.signed?.some?.((s) => s.late && /RC Sparky Sam/.test(s.name)), "a subcontractor signs on late (added by name, marked late)", `${lateSub.status} ${lateSub.body?.error ?? ""}`);
+      t.status((await call("POST", L.sup, `/documents/records/${pid}/sign`, { subcontractor: subbie, understood: true, signature: sig() })).status, 409, "...once");
+      t.status((await call("POST", L.sup, `/documents/records/${pid}/sign`, { subcontractor: { name: aHire.workerName, company: "Advanced Labour Hire" }, understood: true, signature: sig() })).status, 409, "the hire worker (already on it late) can't be typed in again");
+      t.status((await call("POST", L.sup, `/documents/records/${pid}/sign`, { subcontractor: { name: W2.name, company: "X Co" }, understood: true, signature: sig() })).status, 400, "a late sign-on with a staff name typed in");
+      const rdS = (await c.json(`/api/site-documents/records/${ps.body?.record?.id}`, "MANAGER")).body?.record;
+      const rdSub = rdS?.signatures?.find?.((s) => s.subcontractor === true);
+      t.ok(rdSub?.name === subP.name && rdSub.company === subP.company && rdSub.trade === null, "the office record shows the subcontractor (company, no trade)", JSON.stringify(rdSub));
+      const lst = (await c.json(`/api/site-documents?projectId=${P.id}`, "MANAGER")).body?.records?.find?.((r) => r.id === ps.body?.record?.id);
+      t.ok(lst?.subbies === 1 && lst.crew === 1, "the office list counts crew and subcontractors apart", JSON.stringify(lst));
+      t.ok((await db.siteAttendance.count()) === attBefore, "no SiteAttendance row was made by any add-by-name sign-on");
+      t.ok((await db.phoneBinding.count().catch(() => -1)) === bindBefore, "phone binding untouched");
+      const subRows = await db.siteDocSignature.count({ where: { role: "SUBCONTRACTOR", siteLinkId: L.sup.id } }) + await db.swmsSignature.count({ where: { role: "SUBCONTRACTOR", siteLinkId: L.sup.id } });
+      t.ok(subRows === 4, "four people added by name on this link today (SWMS, pre-start, toolbox talk, late sign-on)", String(subRows));
 
       // ---- (6) incidents ----
       const inc = (link, x = {}) => call("POST", link, "/documents/incident", {

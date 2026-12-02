@@ -11,6 +11,7 @@ import {
   fileHeaders, incidentAlert, incidentEvent, incidentNo, incidentStatus, isNotifiable, linkMayUse, linkSafe, mayReadIncidents, mayReadSiteDocs, mondayOf,
   parseArchive, parseFileMeta, parseIncident, parseRecord, parseSignOn, parseTopic, personKey, pickCrew, pickable, safeFileName, siteDocsOn, weekOf,
   lateSignOnJobs, newSwmsAlert, newSwmsRecipients, scrubbedError, signedAfterSignOut,
+  MONEY_REFUSED, SUBBIE_LABEL, SUBBIE_ROLE, alreadySigned, isStaffName, overSubbieCap, parseSubbie, signerKeys, subbieAlreadySigned, subbieKey, subbieKeys, subbieRefusal,
   type CrewRow,
 } from "./rules";
 import { checkUpload, readSignature, sniffFile } from "./checks";
@@ -559,4 +560,101 @@ test("new SWMS alert: the supervisors booked on the project today + 7 days and t
   assert.match(office, /date: \{ gte: new Date\(`\$\{today\}T00:00:00\.000Z`\), lte: until \}/);
   assert.match(office, /pushToSiteLinks\(to, msg/);
   assert.match(office, /where: liveLinks\(/, "live links only");
+});
+// ---------- subcontractors added by name (Ilies, 3 Dec 2026: "Add by name" - SWMS, Pre-start, Toolbox talk) ----------
+
+test("subcontractor by name: the key is S:<name>|<company>, normalised like a hire worker's W: key", () => {
+  assert.equal(subbieKey({ name: "  Joe  BLOGGS ", company: "Sparky Co." }), "S:joe bloggs|sparky co");
+  assert.equal(subbieKey({ name: "Joe Bloggs", company: "Sparky Co" }), subbieKey({ name: "joe-bloggs", company: "SPARKY  CO" }));
+  assert.deepEqual(subbieKeys({ name: "Joe Bloggs", company: "Sparky Co" }), ["S:joe bloggs|sparky co", personKey({ resourceId: null, workerName: "Joe Bloggs", company: "Sparky Co" })]);
+  assert.deepEqual(signerKeys("W:a|b"), ["W:a|b", "S:a|b"]);
+  assert.deepEqual(signerKeys("S:a|b"), ["S:a|b", "W:a|b"]);
+  assert.deepEqual(signerKeys(`R:${id(1)}`), [`R:${id(1)}`]);
+});
+
+test("subcontractor by name: already signed = the same S: key or the W: key of the same name + company (either way round)", () => {
+  const s = { name: "Joe Bloggs", company: "Sparky Co" };
+  assert.ok(subbieAlreadySigned([subbieKey(s)], s));
+  assert.ok(subbieAlreadySigned([personKey({ resourceId: null, workerName: "joe bloggs", company: "SPARKY CO" })], s), "a hire worker who signed from the crew list");
+  assert.ok(!subbieAlreadySigned([subbieKey({ name: "Joe Bloggs", company: "Other Co" })], s), "same name, another company = another person");
+  assert.ok(alreadySigned([subbieKey(s)], personKey({ resourceId: null, workerName: "Joe Bloggs", company: "Sparky Co" })), "then picked from the crew - refused too");
+  assert.equal(subbieRefusal({ ...s, trade: null }, { staffNames: [], selfName: "Sam Super", signedKeys: [subbieKey(s)] }), "Joe Bloggs has already signed");
+});
+
+test("subcontractor by name: Lobos staff (active Labour register) and the supervisor themselves are refused", () => {
+  const staff = ["Mo Haddad", "Sam Super"];
+  assert.ok(isStaffName("mo  HADDAD", staff));
+  assert.ok(!isStaffName("Mo Haddad Jr", staff));
+  assert.equal(
+    subbieRefusal({ name: "Mo Haddad", company: "Sparky Co", trade: null }, { staffNames: staff, selfName: "Other", signedKeys: [] }),
+    "Mo Haddad is Lobos staff - sign them in on the QR first, then pick them from the crew list.",
+  );
+  assert.match(subbieRefusal({ name: "sam super", company: "Sparky Co", trade: null }, { staffNames: [], selfName: "Sam Super", signedKeys: [] })!, /supervisor/);
+  assert.equal(subbieRefusal({ name: "Joe Bloggs", company: "Sparky Co", trade: null }, { staffNames: staff, selfName: "Sam Super", signedKeys: [] }), null);
+});
+
+test("subcontractor by name: fields - name and company 2-80, trade up to 40, no amounts, no hidden characters", () => {
+  assert.deepEqual(parseSubbie({ name: " Joe  Bloggs ", company: "Sparky Co", trade: "" }), { name: "Joe Bloggs", company: "Sparky Co", trade: null });
+  assert.deepEqual(parseSubbie({ name: "Joe Bloggs", company: "Sparky Co", trade: "Electrician" }), { name: "Joe Bloggs", company: "Sparky Co", trade: "Electrician" });
+  assert.ok(err(parseSubbie({ name: "J", company: "Sparky Co" })), "name too short");
+  assert.ok(err(parseSubbie({ name: "Joe", company: "" })), "company required");
+  assert.ok(err(parseSubbie({ name: "--", company: "Sparky Co" })), "no letters");
+  assert.ok(err(parseSubbie({ name: "x".repeat(81), company: "Sparky Co" })));
+  assert.ok(err(parseSubbie({ name: "Joe", company: "y".repeat(81) })));
+  assert.ok(err(parseSubbie({ name: "Joe", company: "Sparky Co", trade: "z".repeat(41) })));
+  assert.ok(!err(parseSubbie({ name: "x".repeat(80), company: "y".repeat(80), trade: "z".repeat(40) })));
+  for (const bad of [{ name: "Joe $50", company: "Sparky" }, { name: "Joe", company: "Sparky ＄" }, { name: "Joe", company: "Sparky", trade: "$300 a day" }]) {
+    assert.equal(err(parseSubbie(bad)), MONEY_REFUSED);
+  }
+  for (const ch of ["​", "‮", "⁦", "\u0007", "\u0085", ""]) {
+    const hex = ch.codePointAt(0)!.toString(16);
+    assert.ok(err(parseSubbie({ name: `Jo${ch}e`, company: "Sparky Co" })), `name with U+${hex}`);
+    assert.ok(err(parseSubbie({ name: "Joe", company: `Spar${ch}ky` })), `company with U+${hex}`);
+    assert.ok(err(parseSubbie({ name: "Joe", company: "Sparky", trade: `Ele${ch}c` })), `trade with U+${hex}`);
+  }
+  assert.ok(err(parseSubbie(null)));
+  assert.ok(err(parseSubbie("Joe")));
+});
+
+test("subcontractor by name: a sign-on and a meeting's crew list take { subcontractor } instead of a sign-in", () => {
+  const sub = { name: "Joe Bloggs", company: "Sparky Co", trade: "Electrician" };
+  const so = parseSignOn({ subcontractor: sub, understood: true, signature: PNG }, { allowSupervisor: false }) as { attendanceId: string | null; sub: unknown; supervisor: boolean };
+  assert.equal(so.attendanceId, null);
+  assert.deepEqual(so.sub, sub);
+  assert.equal(so.supervisor, false);
+  assert.ok(!err(parseSignOn({ subcontractor: sub, understood: true, signature: PNG }, { allowSupervisor: true })), "SWMS too");
+  assert.ok(err(parseSignOn({ subcontractor: sub, attendanceId: id(5), understood: true, signature: PNG }, { allowSupervisor: false })), "not both");
+  assert.ok(err(parseSignOn({ subcontractor: sub, supervisor: true, understood: true, signature: PNG }, { allowSupervisor: true })), "not both");
+  assert.ok(err(parseSignOn({ subcontractor: sub, understood: false, signature: PNG }, { allowSupervisor: false })), "ticks first");
+  assert.equal(err(parseSignOn({ subcontractor: { ...sub, company: "$5" }, understood: true, signature: PNG }, { allowSupervisor: false })), MONEY_REFUSED);
+  const ok = parseRecord(prestart({ crew: [sign(10), { subcontractor: sub, understood: true, signature: PNG }] })) as { crew: { attendanceId: string | null; sub: unknown }[] };
+  assert.equal(ok.crew.length, 2);
+  assert.equal(ok.crew[1].attendanceId, null);
+  assert.deepEqual(ok.crew[1].sub, sub);
+  assert.ok(!err(parseRecord(toolbox({ crew: [{ subcontractor: sub, understood: true, signature: PNG }] }))));
+  const twice = [{ subcontractor: sub, understood: true, signature: PNG }, { subcontractor: { name: "joe bloggs", company: "SPARKY CO" }, understood: true, signature: PNG2 }];
+  assert.match(err(parseRecord(prestart({ crew: twice })))!, /twice/);
+  // The 30-a-send cap counts crew and people added by name together.
+  const many = Array.from({ length: LIMITS.crewPerSend + 1 }, (_, i) => ({ subcontractor: { name: `Sub ${i} Person`, company: "Sparky Co" }, understood: true, signature: PNG }));
+  assert.ok(err(parseRecord(prestart({ crew: many }))));
+});
+
+test("subcontractor by name: at most 60 a link a Sydney day, on top of the existing caps", () => {
+  assert.equal(LIMITS.perLinkDay.subbies, 60);
+  assert.ok(!overSubbieCap(0, 1));
+  assert.ok(!overSubbieCap(59, 1));
+  assert.ok(overSubbieCap(60, 1));
+  assert.ok(overSubbieCap(55, 6));
+  assert.ok(!overSubbieCap(60, 0), "a send with nobody added by name is not stopped");
+  assert.equal(SUBBIE_ROLE, "SUBCONTRACTOR");
+  assert.equal(SUBBIE_LABEL, "Subcontractor - not signed in");
+});
+
+test("subcontractor by name: the store makes no sign-in and never touches phone binding; trade is a new nullable column", () => {
+  const store = readFileSync(path.join(__dirname, "store.ts"), "utf8");
+  assert.doesNotMatch(store, /phoneLock|PhoneBinding|phoneBinding/);
+  assert.doesNotMatch(store, /prisma\.siteAttendance\.(create|update|upsert|createMany)/);
+  const schema = readFileSync(path.join(__dirname, "..", "..", "..", "prisma", "schema.prisma"), "utf8");
+  assert.match(schema, /model SwmsSignature \{[^}]*?\n\s+trade\s+String\?/);
+  assert.match(schema, /model SiteDocSignature \{[^}]*?\n\s+trade\s+String\?/);
 });

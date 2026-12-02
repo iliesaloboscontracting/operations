@@ -3247,12 +3247,13 @@ model SwmsSignature {
   fileId       String // the SWMS version (SiteDocFile kind SWMS)
   projectId    String
   version      Int
-  role         String // CREW | SUPERVISOR
-  personKey    String
+  role         String // CREW | SUPERVISOR | SUBCONTRACTOR (added by name, no sign-in - 3 Dec 2026)
+  personKey    String // R:<resourceId> | W:<name>|<company> | S:<name>|<company> (a subcontractor added by name)
   resourceId   String?
-  attendanceId String? // CREW: the sign-in it was picked from
+  attendanceId String? // CREW: the sign-in it was picked from (null for SUPERVISOR / SUBCONTRACTOR)
   name         String
   company      String?
+  trade        String? // SUBCONTRACTOR: the trade the supervisor typed (optional)
   understood   Boolean
   png          Bytes
   bytes        Int
@@ -3305,12 +3306,13 @@ model SiteDocSignature {
   id           String        @id @default(cuid())
   recordId     String
   record       SiteDocRecord @relation(fields: [recordId], references: [id], onDelete: Restrict)
-  role         String // CREW | SUPERVISOR
-  personKey    String
+  role         String // CREW | SUPERVISOR | SUBCONTRACTOR (added by name, no sign-in - 3 Dec 2026)
+  personKey    String // R:<resourceId> | W:<name>|<company> | S:<name>|<company> (a subcontractor added by name)
   resourceId   String?
   attendanceId String?
   name         String
   company      String?
+  trade        String? // SUBCONTRACTOR: the trade the supervisor typed (optional)
   understood   Boolean
   late         Boolean       @default(false)
   png          Bytes

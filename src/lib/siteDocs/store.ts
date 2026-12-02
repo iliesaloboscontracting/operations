@@ -5,6 +5,8 @@
 // Nothing here updates or deletes a file, a record, a signature or a version - there is no such path (siteDocs.test.ts
 // scans for one). Sign-ins are only READ (to list the crew): nothing touches sign-ins, timesheets, JobActual or costs.
 // Every typed word is untrusted data - stored and shown as text, never acted on. No price anywhere.
+// Subcontractors added by name (3 Dec 2026, Ilies: "Add by name") sign the SWMS, a pre-start or a toolbox talk with no
+// sign-in: a SUBCONTRACTOR signature row and nothing else - no SiteAttendance, no hours, no phone binding.
 import { prisma } from "../prisma";
 import { resolveLink, type ResolvedLink } from "../siteLinks";
 import { loggableJobs } from "../dailyLog/store";
@@ -15,8 +17,9 @@ import { MEDIA_LIMITS } from "../media/rules";
 import { readSiteDocFile } from "./files";
 import { readSignature, type Signature } from "./checks";
 import {
-  LIMITS, SAME_SIGNATURE, allDifferent, allocateNumber, crewList, currentSwms, lateSignOnJobs, linkMayUse, mondayOf, parseRecord, parseSignOn, personKey, pickCrew,
-  recordLabel, sydneyDay, topicLabel, type CrewRow, type PrestartInput, type ToolboxInput,
+  LIMITS, SAME_SIGNATURE, SUBBIE_CAP, SUBBIE_DONE, SUBBIE_ROLE, allDifferent, allocateNumber, alreadySigned, crewList, currentSwms, lateSignOnJobs, linkMayUse, mondayOf,
+  overSubbieCap, parseRecord, parseSignOn, personKey, pickCrew, recordLabel, signerKeys, subbieKey, subbieRefusal, sydneyDay, topicLabel,
+  type CrewRow, type PrestartInput, type SubbieInput, type ToolboxInput,
 } from "./rules";
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
@@ -68,6 +71,27 @@ export async function crewOf(jobId: string, selfId: string | null): Promise<Crew
 const crewName = (c: { workerName: string }) => nameWithoutAmounts(c.workerName) || "Crew member";
 const crewCompany = (c: { resourceId: string | null; company: string | null }) => (c.resourceId ? null : c.company ? nameWithoutAmounts(c.company) || null : null);
 
+// ---------- subcontractors added by name (3 Dec 2026) ----------
+
+// The ACTIVE Labour-register people's names - a typed name that matches one is refused (staff sign in on the QR).
+async function staffNames(): Promise<string[]> {
+  return (await prisma.resource.findMany({ where: { type: "PERSONNEL", active: true }, select: { name: true }, take: 5000 })).map((r) => r.name);
+}
+// People this link added by name today (Sydney), across SWMS sign-ons and pre-start / toolbox talk signatures.
+async function subbiesToday(linkId: string, now: Date) {
+  const since = { gte: sydneyMidnight(sydneyDay(now)) };
+  const [a, b] = await Promise.all([
+    prisma.swmsSignature.count({ where: { siteLinkId: linkId, role: SUBBIE_ROLE, createdAt: since } }),
+    prisma.siteDocSignature.count({ where: { siteLinkId: linkId, role: SUBBIE_ROLE, createdAt: since } }),
+  ]);
+  return a + b;
+}
+// The row fields for a subcontractor added by name: no sign-in, no resource - nothing else in Operations is touched.
+const subbieFields = (s: SubbieInput) => ({
+  role: SUBBIE_ROLE, personKey: subbieKey(s), resourceId: null, attendanceId: null,
+  name: s.name.slice(0, LIMITS.subbieName), company: s.company.slice(0, LIMITS.subbieCompany), trade: s.trade?.slice(0, LIMITS.subbieTrade) ?? null,
+});
+
 // ---------- the SWMS / plans for a project ----------
 
 async function archivedIds(ids: string[]): Promise<Set<string>> {
@@ -99,7 +123,8 @@ export type LinkJobDTO = {
   id: string; label: string; day: string; night: boolean; projectName: string; jobNo: string | null; hasProject: boolean;
   crew: LinkCrewDTO[];
   plans: { id: string; title: string; kind: "pdf" | "image" }[];
-  swms: { id: string; title: string; version: number; supervisorSigned: boolean; signedCount: number } | null;
+  // subbies: the subcontractors added by name who have signed this version ("<name> (<company> - subcontractor)").
+  swms: { id: string; title: string; version: number; supervisorSigned: boolean; signedCount: number; subbies: string[] } | null;
   prestarts: LinkRecordDTO[]; toolboxes: LinkRecordDTO[]; toolboxDone: boolean;
 };
 export type LinkViewDTO = {
@@ -112,18 +137,24 @@ export type LinkViewDTO = {
 
 const RECORD_SELECT = {
   id: true, kind: true, seq: true, day: true, createdAt: true, topicTitle: true, content: true, jobId: true, projectId: true, week: true,
-  signatures: { select: { name: true, late: true, attendanceId: true, role: true, personKey: true }, orderBy: { createdAt: "asc" } },
+  signatures: { select: { name: true, company: true, late: true, attendanceId: true, role: true, personKey: true }, orderBy: { createdAt: "asc" } },
 } as const;
-type RecRow = { id: string; kind: string; seq: number; day: string; createdAt: Date; topicTitle: string | null; content: string; signatures: { name: string; late: boolean; attendanceId: string | null; role: string; personKey: string }[] };
-// signedCrew: the ids of the crew list (today's sign-ins on the job) of the people already on it - matched by person.
+type RecRow = { id: string; kind: string; seq: number; day: string; createdAt: Date; topicTitle: string | null; content: string; signatures: { name: string; company: string | null; late: boolean; attendanceId: string | null; role: string; personKey: string }[] };
+// How a signer reads on the link: "<name> (supervisor)", "<name> (<company> - subcontractor)", or the crew member's name.
+const signerLabel = (s: { role: string; name: string; company: string | null }) =>
+  s.role === "SUPERVISOR" ? `${linkLabel(s.name, "Supervisor")} (supervisor)`
+    : s.role === SUBBIE_ROLE ? `${linkLabel(s.name, "Subcontractor")} (${s.company ? `${linkLabel(s.company, "")} - ` : ""}subcontractor)`
+      : linkLabel(s.name, "Crew member");
+// signedCrew: the ids of the crew list (today's sign-ins on the job) of the people already on it - matched by person
+// (a hire worker who already signed by name as a subcontractor counts as on it).
 function linkRecord(r: RecRow, crew: CrewRow[]): LinkRecordDTO {
-  const keys = new Set(r.signatures.map((s) => s.personKey));
+  const keys = r.signatures.map((s) => s.personKey);
   let title: string | null = null;
   if (r.kind === "TOOLBOX") { try { title = (JSON.parse(r.content) as { title?: string }).title ?? r.topicTitle; } catch { title = r.topicTitle; } }
   return {
     id: r.id, kind: r.kind, label: recordLabel(r.kind, r.seq), day: r.day, sentAt: r.createdAt.toISOString(), title: title ? linkLabel(title, "Toolbox talk") : null,
-    signed: r.signatures.map((s) => ({ name: s.role === "SUPERVISOR" ? `${linkLabel(s.name, "Supervisor")} (supervisor)` : linkLabel(s.name, "Crew member"), late: s.late })),
-    signedCrew: crew.filter((c) => keys.has(personKey(c))).map((c) => c.id),
+    signed: r.signatures.map((s) => ({ name: signerLabel(s), late: s.late })),
+    signedCrew: crew.filter((c) => alreadySigned(keys, personKey(c))).map((c) => c.id),
   };
 }
 
@@ -144,8 +175,8 @@ export async function linkView(link: ResolvedLink, now = new Date()): Promise<Li
   for (const j of jobs) {
     const crew = await crewOf(j.id, link.person.id);
     const sw = j.projectId ? swmsBy.get(j.projectId)?.current ?? null : null;
-    const signed = sw ? await prisma.swmsSignature.findMany({ where: { fileId: sw.id }, select: { personKey: true, role: true } }) : [];
-    const signedKeys = new Set(signed.map((s) => s.personKey));
+    const signed = sw ? await prisma.swmsSignature.findMany({ where: { fileId: sw.id }, select: { personKey: true, role: true, name: true, company: true }, orderBy: { createdAt: "asc" } }) : [];
+    const signedKeys = new Set(signed.flatMap((s) => signerKeys(s.personKey)));
     // Today's pre-starts on this job; this week's toolbox talks on its project (or this job, with no project).
     const [pre, tbx] = await Promise.all([
       prisma.siteDocRecord.findMany({ where: { jobId: j.id, kind: "PRESTART" }, select: RECORD_SELECT, orderBy: { seq: "asc" }, take: 10 }),
@@ -156,7 +187,7 @@ export async function linkView(link: ResolvedLink, now = new Date()): Promise<Li
       projectName: linkLabel(j.projectName, "Job"), jobNo: j.jobNo ? linkLabel(j.jobNo, "") || null : null, hasProject: !!j.projectId,
       crew: crew.map((c) => ({ id: c.id, name: crewName(c), company: crewCompany(c), staff: !!c.resourceId, in: clock(c.signInAt), out: clock(c.signOutAt), swmsSigned: signedKeys.has(personKey(c)) })),
       plans: plans.filter((p) => p.projectId === j.projectId).map((p) => ({ id: p.id, title: linkLabel(p.title, "Plan"), kind: p.mime === "application/pdf" ? "pdf" : "image" })),
-      swms: sw ? { id: sw.id, title: linkLabel(sw.title, "SWMS"), version: sw.version ?? 1, supervisorSigned: !!link.person.id && signedKeys.has(`R:${link.person.id}`), signedCount: signed.length } : null,
+      swms: sw ? { id: sw.id, title: linkLabel(sw.title, "SWMS"), version: sw.version ?? 1, supervisorSigned: !!link.person.id && signedKeys.has(`R:${link.person.id}`), signedCount: signed.length, subbies: signed.filter((s) => s.role === SUBBIE_ROLE).map(signerLabel) } : null,
       prestarts: pre.map((r) => linkRecord(r, crew)), toolboxes: tbx.map((r) => linkRecord(r, crew)), toolboxDone: tbx.length > 0,
     });
   }
@@ -222,7 +253,8 @@ export async function linkMayOpen(link: ResolvedLink, kind: "F" | "T", id: strin
 }
 // ---------- caps ----------
 
-async function todayCount(kind: "swms" | "records" | "lateSignOns" | "incidents", linkId: string, now: Date) {
+async function todayCount(kind: keyof typeof LIMITS.perLinkDay, linkId: string, now: Date) {
+  if (kind === "subbies") return subbiesToday(linkId, now);
   const since = { gte: sydneyMidnight(sydneyDay(now)) };
   if (kind === "swms") return prisma.swmsSignature.count({ where: { siteLinkId: linkId, createdAt: since } });
   if (kind === "records") return prisma.siteDocRecord.count({ where: { siteLinkId: linkId, createdAt: since } });
@@ -248,25 +280,32 @@ export async function signSwms(link: ResolvedLink, body: Record<string, unknown>
   if (!sw || sw.id !== body.fileId) return { error: "That isn't the current SWMS any more - go back and open it again.", status: 409 };
   const p = parseSignOn(body, { allowSupervisor: true });
   if ("error" in p) return { error: p.error, status: 400 };
-  let who: { key: string; resourceId: string | null; attendanceId: string | null; name: string; company: string | null; role: "CREW" | "SUPERVISOR" };
-  if (p.supervisor) who = { key: `R:${link.person.id}`, resourceId: link.person.id, attendanceId: null, name: link.person.name, company: null, role: "SUPERVISOR" };
-  else {
+  let who: { key: string; resourceId: string | null; attendanceId: string | null; name: string; company: string | null; trade: string | null; role: "CREW" | "SUPERVISOR" | typeof SUBBIE_ROLE };
+  if (p.supervisor) who = { key: `R:${link.person.id}`, resourceId: link.person.id, attendanceId: null, name: link.person.name, company: null, trade: null, role: "SUPERVISOR" };
+  else if (p.sub) {
+    // A subcontractor added by name (3 Dec 2026): not staff, not this link's own person - no sign-in is made.
+    const no = subbieRefusal(p.sub, { staffNames: await staffNames(), selfName: link.person.name, signedKeys: [] });
+    if (no) return { error: no, status: 400 };
+    const f = subbieFields(p.sub);
+    who = { key: f.personKey, resourceId: null, attendanceId: null, name: f.name, company: f.company, trade: f.trade, role: SUBBIE_ROLE };
+  } else {
     const c = pickCrew(await crewOf(job.id, link.person.id), p.attendanceId);
     if ("error" in c) return { error: c.error, status: 400 };
-    who = { key: personKey(c), resourceId: c.resourceId, attendanceId: c.id, name: crewName(c), company: crewCompany(c), role: "CREW" };
+    who = { key: personKey(c), resourceId: c.resourceId, attendanceId: c.id, name: crewName(c), company: crewCompany(c), trade: null, role: "CREW" };
   }
   const sig = readSignature(p.signature, who.name);
   if ("error" in sig) return { error: sig.error, status: 400 };
   return serial(async () => {
     if (await overCap("swms", link.id, now)) return { error: CAP_MESSAGE, status: 429 };
+    if (who.role === SUBBIE_ROLE && overSubbieCap(await subbiesToday(link.id, now), 1)) return { error: SUBBIE_CAP, status: 429 };
     const already = await prisma.swmsSignature.findMany({ where: { fileId: sw.id }, select: { personKey: true, sha256: true } });
-    if (already.some((a) => a.personKey === who.key)) return { error: `${who.name} has already signed this version.`, status: 409 };
+    if (alreadySigned(already.map((a) => a.personKey), who.key)) return { error: who.role === SUBBIE_ROLE ? SUBBIE_DONE(who.name) : `${who.name} has already signed this version.`, status: 409 };
     if (already.some((a) => a.sha256 === sig.sha256)) return { error: SAME_SIGNATURE, status: 400 };
     try {
       await prisma.swmsSignature.create({
         data: {
           fileId: sw.id, projectId: job.projectId!, version: sw.version ?? 1, role: who.role, personKey: who.key, resourceId: who.resourceId, attendanceId: who.attendanceId,
-          name: who.name.slice(0, 80), company: who.company?.slice(0, 80) ?? null, understood: true, png: sig.png, bytes: sig.bytes, sha256: sig.sha256,
+          name: who.name.slice(0, 80), company: who.company?.slice(0, 80) ?? null, trade: who.trade, understood: true, png: sig.png, bytes: sig.bytes, sha256: sig.sha256,
           jobId: job.id, siteLinkId: link.id, linkKind: link.kind, runBy: link.person.name.slice(0, 80),
         },
       });
@@ -280,18 +319,35 @@ export async function signSwms(link: ResolvedLink, body: Record<string, unknown>
 
 // ---------- a pre-start meeting / toolbox talk ----------
 
-type CheckedCrew = { c: Crew; sig: Signature };
-async function checkCrewSigs(jobId: string, selfId: string | null, list: { attendanceId: string; signature: string }[]): Promise<CheckedCrew[] | { error: string }> {
-  const crew = await crewOf(jobId, selfId);
+// A crew member picked from today's sign-ins (c), or a subcontractor added by name (sub, 3 Dec 2026) - and the signature.
+type CheckedCrew = { c: Crew; sub: null; sig: Signature } | { c: null; sub: SubbieInput; sig: Signature };
+const checkedKey = (x: CheckedCrew) => (x.c ? personKey(x.c) : subbieKey(x.sub));
+async function checkCrewSigs(jobId: string, self: { id: string | null; name: string }, list: { attendanceId: string | null; sub: SubbieInput | null; signature: string }[]): Promise<CheckedCrew[] | { error: string }> {
+  const crew = await crewOf(jobId, self.id);
+  const staff = list.some((x) => x.sub) ? await staffNames() : [];
   const out: CheckedCrew[] = [];
   for (const x of list) {
+    if (x.sub) {
+      const no = subbieRefusal(x.sub, { staffNames: staff, selfName: self.name, signedKeys: [] });
+      if (no) return { error: no };
+      const sig = readSignature(x.signature, x.sub.name);
+      if ("error" in sig) return sig;
+      out.push({ c: null, sub: x.sub, sig });
+      continue;
+    }
     const c = pickCrew(crew, x.attendanceId);
     if ("error" in c) return c;
     const sig = readSignature(x.signature, crewName(c));
     if ("error" in sig) return sig;
-    out.push({ c, sig });
+    out.push({ c, sub: null, sig });
   }
-  if (new Set(out.map((x) => personKey(x.c))).size !== out.length) return { error: "Someone is on the list twice." };
+  // Once a person: a hire worker picked from the crew and the same name + company added by name are one person.
+  const seen = new Set<string>();
+  for (const x of out) {
+    const ks = signerKeys(checkedKey(x));
+    if (ks.some((k) => seen.has(k))) return { error: "Someone is on the list twice." };
+    ks.forEach((k) => seen.add(k));
+  }
   return out;
 }
 
@@ -305,7 +361,7 @@ export async function sendRecord(link: ResolvedLink, body: Record<string, unknow
   if ("error" in p) return { error: p.error, status: 400 };
   const job = await docJob(link, p.jobId, now);
   if (!job) return { error: "That job isn't one of yours today.", status: 403 };
-  const crew = await checkCrewSigs(job.id, link.person.id, p.crew);
+  const crew = await checkCrewSigs(job.id, { id: link.person.id, name: link.person.name }, p.crew);
   if ("error" in crew) return { error: crew.error, status: 400 };
   const sup = readSignature(p.supervisorSignature, "Supervisor");
   if ("error" in sup) return { error: sup.error, status: 400 };
@@ -326,6 +382,8 @@ export async function sendRecord(link: ResolvedLink, body: Record<string, unknow
   }
   const made = await serial(async (): Promise<{ id: string } | Fail> => {
     if (await overCap("records", link.id, now)) return { error: CAP_MESSAGE, status: 429 };
+    const subs = crew.filter((x) => x.sub).length;
+    if (subs && overSubbieCap(await subbiesToday(link.id, now), subs)) return { error: SUBBIE_CAP, status: 429 };
     const { row } = await allocateNumber(
       async () => (await prisma.siteDocRecord.aggregate({ where: { jobId: job.id, kind: p.kind }, _max: { seq: true } }))._max.seq ?? 0,
       (seq) => prisma.siteDocRecord.create({
@@ -335,7 +393,12 @@ export async function sendRecord(link: ResolvedLink, body: Record<string, unknow
           siteLinkId: link.id, linkKind: link.kind,
           signatures: {
             create: [
-              ...crew.map(({ c, sig }) => ({ role: "CREW", personKey: personKey(c), resourceId: c.resourceId, attendanceId: c.id, name: crewName(c).slice(0, 80), company: crewCompany(c)?.slice(0, 80) ?? null, understood: true, late: false, png: sig.png, bytes: sig.bytes, sha256: sig.sha256, siteLinkId: link.id })),
+              ...crew.map(({ c, sub, sig }) => ({
+                ...(c
+                  ? { role: "CREW", personKey: personKey(c), resourceId: c.resourceId, attendanceId: c.id, name: crewName(c).slice(0, 80), company: crewCompany(c)?.slice(0, 80) ?? null, trade: null }
+                  : subbieFields(sub!)),
+                understood: true, late: false, png: sig.png, bytes: sig.bytes, sha256: sig.sha256, siteLinkId: link.id,
+              })),
               { role: "SUPERVISOR", personKey: `R:${link.person.id}`, resourceId: link.person.id, attendanceId: null, name: link.person.name.slice(0, 80), company: null, understood: true, late: false, png: sup.png, bytes: sup.bytes, sha256: sup.sha256, siteLinkId: link.id },
             ],
           },
@@ -364,26 +427,37 @@ export async function lateSignOn(link: ResolvedLink, recordId: string, body: Rec
   const p = parseSignOn(body, { allowSupervisor: false });
   if ("error" in p) return { error: p.error, status: 400 };
   let job = jobs[0];
-  let c: Awaited<ReturnType<typeof crewOf>>[number] | { error: string } = { error: "Pick the person from today's crew." };
-  for (const j of jobs) {
-    c = pickCrew(await crewOf(j.id, link.person.id), p.attendanceId);
-    if (!("error" in c)) { job = j; break; }
+  // Who: one of the crew on one of those jobs - or a subcontractor added by name (3 Dec 2026; no sign-in is made).
+  let fields: { role: string; personKey: string; resourceId: string | null; attendanceId: string | null; name: string; company: string | null; trade: string | null };
+  if (p.sub) {
+    const no = subbieRefusal(p.sub, { staffNames: await staffNames(), selfName: link.person.name, signedKeys: [] });
+    if (no) return { error: no, status: 400 };
+    fields = subbieFields(p.sub);
+  } else {
+    let c: Awaited<ReturnType<typeof crewOf>>[number] | { error: string } = { error: "Pick the person from today's crew." };
+    for (const j of jobs) {
+      c = pickCrew(await crewOf(j.id, link.person.id), p.attendanceId);
+      if (!("error" in c)) { job = j; break; }
+    }
+    if ("error" in c) return { error: c.error, status: 400 };
+    fields = { role: "CREW", personKey: personKey(c), resourceId: c.resourceId, attendanceId: c.id, name: crewName(c).slice(0, 80), company: crewCompany(c)?.slice(0, 80) ?? null, trade: null };
   }
-  if ("error" in c) return { error: c.error, status: 400 };
-  const sig = readSignature(p.signature, crewName(c));
+  const sig = readSignature(p.signature, fields.name);
   if ("error" in sig) return { error: sig.error, status: 400 };
-  const key = personKey(c);
+  const isSub = fields.role === SUBBIE_ROLE;
+  const twice = isSub ? SUBBIE_DONE(fields.name) : `${fields.name} has already signed on.`;
   const done = await serial(async (): Promise<true | Fail> => {
     if (await overCap("lateSignOns", link.id, now)) return { error: CAP_MESSAGE, status: 429 };
+    if (isSub && overSubbieCap(await subbiesToday(link.id, now), 1)) return { error: SUBBIE_CAP, status: 429 };
     const on = await prisma.siteDocSignature.findMany({ where: { recordId: rec.id }, select: { personKey: true, sha256: true } });
-    if (on.some((s) => s.personKey === key)) return { error: `${crewName(c)} has already signed on.`, status: 409 };
+    if (alreadySigned(on.map((s) => s.personKey), fields.personKey)) return { error: twice, status: 409 };
     if (on.some((s) => s.sha256 === sig.sha256)) return { error: SAME_SIGNATURE, status: 400 };
     try {
       await prisma.siteDocSignature.create({
-        data: { recordId: rec.id, role: "CREW", personKey: key, resourceId: c.resourceId, attendanceId: c.id, name: crewName(c).slice(0, 80), company: crewCompany(c)?.slice(0, 80) ?? null, understood: true, late: true, png: sig.png, bytes: sig.bytes, sha256: sig.sha256, siteLinkId: link.id },
+        data: { recordId: rec.id, ...fields, understood: true, late: true, png: sig.png, bytes: sig.bytes, sha256: sig.sha256, siteLinkId: link.id },
       });
     } catch (e) {
-      if (isClash(e)) return { error: `${crewName(c)} has already signed on.`, status: 409 };
+      if (isClash(e)) return { error: twice, status: 409 };
       throw e;
     }
     return true;

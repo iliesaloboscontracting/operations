@@ -5,7 +5,7 @@ import { Check, ChevronLeft, Loader2, Send, UserPlus } from "lucide-react";
 import { serverErrorMessage } from "@/lib/apiFetch";
 import SignaturePad from "./SignaturePad";
 import { openDoc } from "./openDoc";
-import { CrewPicker, SignOnPanel, card, h2, input, primary, secondary } from "./CrewSignOn";
+import { AddByNameButton, AddByNameForm, CrewPicker, SignOnPanel, card, h2, input, primary, sameSubbie, secondary, subbieText, type Subbie } from "./CrewSignOn";
 import { LIMITS, PRESTART_TOPICS } from "@/lib/siteDocs/rules";
 import type { LinkJobDTO, LinkRecordDTO, LinkViewDTO } from "@/lib/siteDocs/store";
 
@@ -14,7 +14,9 @@ import type { LinkJobDTO, LinkRecordDTO, LinkViewDTO } from "@/lib/siteDocs/stor
 // signs; then the supervisor signs; then Send. Locked once sent - a late arrival signs on afterwards (LateSignOn).
 
 type Kind = "PRESTART" | "TOOLBOX";
-type Signed = { attendanceId: string; name: string; signature: string };
+// A crew member from today's sign-ins (attendanceId), or a subcontractor added by name (sub, 3 Dec 2026).
+type Signed = { attendanceId: string | null; sub: Subbie | null; name: string; signature: string };
+type Signing = { id: string | null; name: string; sub?: Subbie };
 
 export function MeetingForm({ api, view, job, kind, onCancel, onSent }: { api: string; view: LinkViewDTO; job: LinkJobDTO; kind: Kind; onCancel: () => void; onSent: (r: LinkRecordDTO) => void }) {
   const [ticks, setTicks] = useState<Record<string, string>>({});
@@ -24,12 +26,13 @@ export function MeetingForm({ api, view, job, kind, onCancel, onSent }: { api: s
   const [points, setPoints] = useState("");
   const [sitePoints, setSitePoints] = useState("");
   const [signed, setSigned] = useState<Signed[]>([]);
-  const [signing, setSigning] = useState<{ id: string; name: string } | null>(null);
+  const [signing, setSigning] = useState<Signing | null>(null);
+  const [adding, setAdding] = useState(false);
   const [supSig, setSupSig] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const toolbox = kind === "TOOLBOX";
-  const done = new Set(signed.map((s) => s.attendanceId));
+  const done = new Set(signed.map((s) => s.attendanceId).filter((x): x is string => !!x));
   const n = job.prestarts.length;
 
   const missing = !toolbox
@@ -57,11 +60,17 @@ export function MeetingForm({ api, view, job, kind, onCancel, onSent }: { api: s
     </div>
   );
 
+  if (adding && !signing) {
+    return <AddByNameForm error={error} onCancel={() => { setAdding(false); setError(null); }} onNext={(sub) => {
+      if (signed.some((s) => s.sub && sameSubbie(s.sub, sub))) return setError(`${sub.name} has already signed`);
+      setError(null); setSigning({ id: null, name: subbieText(sub), sub }); window.scrollTo(0, 0);
+    }} />;
+  }
   if (signing) {
     return (
       <SignOnPanel who={signing.name} tickText={toolbox ? "I was at this toolbox talk and I understand it." : "I was at this pre-start and I understand it."}
-        onCancel={() => setSigning(null)}
-        onSave={(png) => { setSigned((xs) => [...xs, { attendanceId: signing.id, name: signing.name, signature: png }]); setSigning(null); window.scrollTo(0, 0); }}>
+        onCancel={() => { setSigning(null); setAdding(false); }}
+        onSave={(png) => { setSigned((xs) => [...xs, { attendanceId: signing.sub ? null : signing.id, sub: signing.sub ?? null, name: signing.name, signature: png }]); setSigning(null); setAdding(false); window.scrollTo(0, 0); }}>
         {summary}
       </SignOnPanel>
     );
@@ -73,7 +82,7 @@ export function MeetingForm({ api, view, job, kind, onCancel, onSent }: { api: s
     const body = {
       kind, jobId: job.id, notes,
       ...(toolbox ? { source, topicId: source === "OFFICE" ? view.topic?.id : null, title, points, sitePoints } : { topics: Object.entries(ticks).map(([key, v]) => ({ key, notes: v })) }),
-      crew: signed.map((s) => ({ attendanceId: s.attendanceId, understood: true, signature: s.signature })), supervisorSignature: supSig,
+      crew: signed.map((s) => (s.sub ? { subcontractor: s.sub, understood: true, signature: s.signature } : { attendanceId: s.attendanceId, understood: true, signature: s.signature })), supervisorSignature: supSig,
     };
     const r = await fetch(`${api}/documents/records`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
     setBusy(false);
@@ -149,7 +158,10 @@ export function MeetingForm({ api, view, job, kind, onCancel, onSent }: { api: s
         <h2 className={h2}>3. Crew sign on</h2>
         <p className="mb-2 text-sm text-gray-400">Each person taps their name, reads it, ticks and signs. Only people signed in on this job today are listed.</p>
         {missing ? <p className="text-sm text-amber-300">{missing} Then the crew can sign.</p> : (
-          <CrewPicker crew={job.crew} done={done} onPick={(c) => { if (signed.length >= view.limits.crewPerSend) return setError(`Send it with ${view.limits.crewPerSend}, then the rest sign on after.`); setSigning({ id: c.id, name: c.name }); window.scrollTo(0, 0); }} />
+          <>
+            <CrewPicker crew={job.crew} done={done} onPick={(c) => { if (signed.length >= view.limits.crewPerSend) return setError(`Send it with ${view.limits.crewPerSend}, then the rest sign on after.`); setSigning({ id: c.id, name: c.name }); window.scrollTo(0, 0); }} />
+            <AddByNameButton onClick={() => { if (signed.length >= view.limits.crewPerSend) return setError(`Send it with ${view.limits.crewPerSend}, then the rest sign on after.`); setError(null); setAdding(true); window.scrollTo(0, 0); }} />
+          </>
         )}
         {signed.length > 0 && <p className="mt-2 text-sm text-emerald-300">{signed.length} signed: {signed.map((s) => s.name).join(", ")}</p>}
         {signed.length > 0 && <button type="button" className="mt-2 text-xs text-gray-400 underline" onClick={() => setSigned((xs) => xs.slice(0, -1))}>Take off the last one ({signed[signed.length - 1].name})</button>}
@@ -172,25 +184,30 @@ export function MeetingForm({ api, view, job, kind, onCancel, onSent }: { api: s
 
 // A sent pre-start / toolbox talk: who signed, and "Late arrival signs on" for anyone on today's crew who hasn't.
 export function SentRecord({ api, job, rec, onBack, onChanged }: { api: string; job: LinkJobDTO; rec: LinkRecordDTO; onBack: () => void; onChanged: (r: LinkRecordDTO) => void }) {
-  const [signing, setSigning] = useState<{ id: string; name: string } | null>(null);
+  const [signing, setSigning] = useState<Signing | null>(null);
+  const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   // Who's already on it (the server matches by person, not by the sign-in row).
   const onIt = new Set(rec.signedCrew);
+  if (adding && !signing) {
+    return <AddByNameForm onCancel={() => setAdding(false)} onNext={(sub) => { setError(null); setSigning({ id: null, name: subbieText(sub), sub }); window.scrollTo(0, 0); }} />;
+  }
   if (signing) {
     return (
       <SignOnPanel who={signing.name} tickText={`I've been told what was covered at this ${rec.kind === "TOOLBOX" ? "toolbox talk" : "pre-start"} and I understand it.`} busy={busy} error={error}
-        onCancel={() => { setSigning(null); setError(null); }}
+        onCancel={() => { setSigning(null); setAdding(false); setError(null); }}
         onSave={async (png) => {
           setBusy(true); setError(null);
-          const r = await fetch(`${api}/documents/records/${rec.id}/sign`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ attendanceId: signing.id, understood: true, signature: png }) }).catch(() => null);
+          const who = signing.sub ? { subcontractor: signing.sub } : { attendanceId: signing.id };
+          const r = await fetch(`${api}/documents/records/${rec.id}/sign`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...who, understood: true, signature: png }) }).catch(() => null);
           setBusy(false);
           if (!r) return setError("Couldn't save - no signal? Try again.");
           if (!r.ok) return setError(await serverErrorMessage(r, "Couldn't save - try again."));
           onChanged((await r.json()).record as LinkRecordDTO);
           setFlash(`${signing.name} signed on.`);
-          setSigning(null);
+          setSigning(null); setAdding(false);
         }} />
     );
   }
@@ -207,6 +224,7 @@ export function SentRecord({ api, job, rec, onBack, onChanged }: { api: string; 
       <section className={card}>
         <h2 className={`${h2} flex items-center gap-2`}><UserPlus size={18} /> Late arrival signs on</h2>
         <CrewPicker crew={job.crew} done={onIt} onPick={(c) => setSigning({ id: c.id, name: c.name })} empty="Nobody else is signed in on this job." />
+        <AddByNameButton onClick={() => { setFlash(null); setError(null); setAdding(true); window.scrollTo(0, 0); }} />
       </section>
       <button className={secondary} onClick={onBack}><ChevronLeft size={18} /> Back</button>
     </div>

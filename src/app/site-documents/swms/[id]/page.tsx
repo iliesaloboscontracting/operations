@@ -10,6 +10,7 @@ import { Printer } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
 import { PRINT_CSS } from "@/lib/siteDocs/browser";
+import { SUBBIE_LABEL } from "@/lib/siteDocs/rules";
 import type { swmsRegister } from "@/lib/siteDocs/office";
 import { siteDocumentsHref } from "@/lib/documentsTabs"; // back to the Documents page's Site documents (26 Nov 2026)
 
@@ -55,16 +56,16 @@ export default function SwmsSheetPage({ params: paramsP }: { params: Promise<{ i
           <tr><th className={th}>Address</th><td className={td}>{r.project?.address ?? ""}</td></tr>
           <tr><th className={th}>Issued</th><td className={td}>{when(r.file.uploadedAt)} by {r.file.uploadedBy}</td></tr>
         </tbody></table>
-        <p className="keep mb-2 text-xs text-gray-700">Each person below ticked &quot;I&apos;ve read and understand this SWMS&quot; and signed on the supervisor&apos;s phone.</p>
+        <p className="keep mb-2 text-xs text-gray-700">Each person below ticked &quot;I&apos;ve read and understand this SWMS&quot; and signed on the supervisor&apos;s phone. &quot;{SUBBIE_LABEL}&quot; = added by name by the supervisor (no sign-in on our QR).</p>
         <table className="w-full border-collapse">
-          <thead><tr><th className={`${th} w-8`}>#</th><th className={th}>Name</th><th className={th}>Company</th><th className={`${th} w-48`}>Signature</th><th className={`${th} w-36`}>Date and time</th></tr></thead>
+          <thead><tr><th className={`${th} w-8`}>#</th><th className={th}>Name</th><th className={th}>Company / trade</th><th className={`${th} w-48`}>Signature</th><th className={`${th} w-36`}>Date and time</th></tr></thead>
           <tbody>
             {r.signatures.length === 0 && <tr><td className={td} colSpan={5}>Nobody has signed this version yet.</td></tr>}
             {r.signatures.map((s, i) => (
               <tr key={s.id}>
                 <td className={td}>{i + 1}</td>
-                <td className={td}>{s.name}{s.role === "SUPERVISOR" ? " (supervisor)" : ""}{s.afterSignOut ? <span className="block text-[10px] font-semibold text-red-700">Signed after they signed out</span> : null}</td>
-                <td className={td}>{s.company ?? (s.role === "SUPERVISOR" ? "Lobos" : "")}</td>
+                <td className={td}>{s.name}{s.role === "SUPERVISOR" ? " (supervisor)" : ""}{s.subcontractor ? <span className="block text-[10px] font-semibold text-gray-700">{SUBBIE_LABEL}</span> : null}{s.afterSignOut ? <span className="block text-[10px] font-semibold text-red-700">Signed after they signed out</span> : null}</td>
+                <td className={td}>{s.company ?? (s.role === "SUPERVISOR" ? "Lobos" : "")}{s.trade ? <span className="block text-xs text-gray-600">{s.trade}</span> : null}</td>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <td className={td}>{r.signaturesHidden ? <span className="italic text-gray-500">Signature hidden</span> : <img src={`/api/site-documents/swms/signature/${s.id}`} alt={`${s.name} signature`} className="h-12 w-auto max-w-full object-contain" />}</td>
                 <td className={td}>{when(s.at)}</td>
