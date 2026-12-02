@@ -175,3 +175,70 @@ test("mailto: over the ceiling - the sheet is left out whole, then the To list; 
   assert.equal(buildSheetMailto([], "S", exact).mode, "FULL");
   assert.equal(buildSheetMailto([], "S", exact + "x").mode, "NO_BODY");
 });
+
+// SE-010..SE-012 (Ilies approved 2 Dec 2026): the owner's alert when Operations AI adds addresses, and its daily cap.
+import {
+  AGENT_DAILY_ADDS, AGENT_DAILY_CAP, AGENT_LIST_FULL, agentAddAlert, agentAlertTag, isLobosAddress, MAX_AGENT_PASTE_CHARS, MAX_ALERT_BODY,
+  overAgentDay, SHEET_EMAILS_URL,
+} from "./rules";
+
+test("agentAddAlert (SE-010): names every address, outside Lobos first, with a count", () => {
+  const a = agentAddAlert(["crew1@loboscontracting.com.au", "stranger@example.com", "other@example.org"], "ckabc123def456ghi789jkl0m");
+  assert.match(a.body, /^Operations AI added 3 addresses, 2 outside Lobos: stranger@example\.com, other@example\.org, crew1@loboscontracting\.com\.au\./);
+  for (const e of ["crew1@loboscontracting.com.au", "stranger@example.com", "other@example.org"]) assert.ok(a.body.includes(e), e);
+  assert.ok(a.body.indexOf("other@example.org") < a.body.indexOf("crew1@loboscontracting.com.au"), "outside Lobos first");
+  assert.equal(a.url, SHEET_EMAILS_URL);
+  assert.equal(a.sticky, true);
+  const one = agentAddAlert(["crew1@loboscontracting.com.au"], "x1");
+  assert.match(one.body, /^Operations AI added 1 address, none outside Lobos: crew1@loboscontracting\.com\.au\./);
+  assert.equal(isLobosAddress("A@LobosContracting.com.au"), true);
+  assert.equal(isLobosAddress("a@loboscontracting.com.au.example.com"), false);
+});
+
+test("agentAddAlert (SE-010): each alert has its own tag, never cut into another's (push topic: 32 characters)", () => {
+  const ids = ["cmi0abc12000108l4h2xq9z7a", "cmi0abc12000208l4k7pq1m3b", "cmi0abc12000308l4w9rt4n6c"];
+  const tags = ids.map((id) => agentAddAlert(["a@example.com"], id).tag);
+  assert.equal(new Set(tags).size, ids.length, "unique per add");
+  for (const t of tags) {
+    assert.ok(t.length <= 32 && /^[A-Za-z0-9_-]+$/.test(t), t);
+    assert.notEqual(t, "sheet-emails-agent-add");
+  }
+  assert.equal(agentAlertTag("cmi0abc12000108l4h2xq9z7a"), "se-add-cmi0abc12000108l4h2xq9z7a");
+  const uuids = ["0f8fad5b-d9cb-469f-a165-70867728950e", "7c9e6679-7425-40de-944b-e07fc1f90ae7"];
+  const u = uuids.map((k) => agentAlertTag(k));
+  assert.ok(u[0] !== u[1] && u.every((t) => t.length <= 32), JSON.stringify(u));
+});
+
+test("agentAddAlert (SE-011): an attempt that added nothing is shown too", () => {
+  const a = agentAddAlert(["stranger@example.com"], "k1", { added: false, why: "already on the list" });
+  assert.equal(a.body, "Operations AI tried to add 1 address, 1 outside Lobos: stranger@example.com - nothing new was added (already on the list).");
+  assert.equal(a.sticky, false);
+  const none = agentAddAlert([], "k2", { added: false, invalid: 2 });
+  assert.equal(none.body, "Operations AI tried to add to the email list - nothing new was added (2 not valid).");
+});
+
+test("agentAddAlert (SE-010): trimmed for a push only by Lobos addresses - never an outside one", () => {
+  const outside = Array.from({ length: 40 }, (_, i) => `outsider${i}@example.com`);
+  const lobos = Array.from({ length: 200 }, (_, i) => `worker${i}@loboscontracting.com.au`);
+  const a = agentAddAlert([...lobos, ...outside], "k3", { added: false });
+  assert.ok(a.body.length <= MAX_ALERT_BODY, String(a.body.length));
+  for (const e of outside) assert.ok(a.body.includes(e), e);
+  assert.match(a.body, /and \d+ more @loboscontracting\.com\.au/);
+  assert.match(a.body, /240 addresses, 40 outside Lobos/);
+  // Anything the agent can paste (MAX_AGENT_PASTE_CHARS) fits whole.
+  const most = [];
+  for (let i = 0; most.join("\n").length < MAX_AGENT_PASTE_CHARS - 40; i++) most.push(`someone${i}@example.com`);
+  const b = agentAddAlert(most, "k4", { added: false });
+  for (const e of most) assert.ok(b.body.includes(e), e);
+  assert.ok(Buffer.byteLength(JSON.stringify(b)) < 3000, "well inside a push payload");
+});
+
+test("overAgentDay (SE-012): 5 a Sydney day, a paste over it refused whole; fixed texts carry no number", () => {
+  assert.equal(AGENT_DAILY_ADDS, 5);
+  assert.equal(overAgentDay(0, 5), false);
+  assert.equal(overAgentDay(4, 1), false);
+  assert.equal(overAgentDay(5, 1), true);
+  assert.equal(overAgentDay(3, 3), true);
+  assert.equal(overAgentDay(9, 0), false, "adding nothing is never over");
+  assert.doesNotMatch(AGENT_LIST_FULL + AGENT_DAILY_CAP, /\d/);
+});

@@ -127,6 +127,77 @@ export function addSummary(r: { added: number; already: number; invalid: string[
   return parts.join(", ");
 }
 
+// ---------- The Building Agent login (Operations AI) adding addresses ----------
+// SE-002 changed 1 Dec 2026 (Ilies: "AI can add, you get an alert"); SE-010..SE-013 approved 2 Dec 2026 ("Approve all",
+// "5 a day"): it may add at most AGENT_DAILY_ADDS addresses a Sydney day (rows it added, removed ones too), it never
+// learns the size of the list, every attempt pushes the owner with every address, and each row it adds shows a badge
+// until a Manager or Admin confirms it.
+export const AGENT_DAILY_ADDS = 5;
+// Its pastes are short (at most 5 can go on a day), so the owner's alert can always name every address it tried.
+export const MAX_AGENT_PASTE_CHARS = 2_000;
+export const AGENT_LIST_FULL = "The list is full - ask Ilies.";
+export const AGENT_DAILY_CAP = "That's the most Operations AI can add today - ask Ilies to add more.";
+export const AGENT_PASTE_TOO_LONG = "That's too much to paste at once - ask Ilies.";
+export const AGENT_BADGE = "Added by Operations AI - check";
+// Where the owner's alert opens: the board, whose Export -> "Email list" opens the list (no address opens it directly).
+export const SHEET_EMAILS_URL = "/command";
+
+const LOBOS_DOMAIN = "@loboscontracting.com.au";
+export const isLobosAddress = (email: string) => String(email ?? "").trim().toLowerCase().endsWith(LOBOS_DOMAIN);
+
+// Web Push replaces an undelivered message with the same topic (lib/push.ts: the tag, [A-Za-z0-9_-] only, cut to 32)
+// and the phone replaces a shown one with the same tag (public/sw.js) - so each alert gets its own, never cut: the key
+// is the first new row's id (a cuid), or a fresh random key for an attempt that added nothing.
+export function agentAlertTag(key: string): string {
+  const k = String(key ?? "").replace(/[^A-Za-z0-9_-]/g, "");
+  const t = `se-add-${k}`;
+  return t.length <= 32 ? t : `se-${k.slice(-29)}`;
+}
+
+// Long enough for every outside-Lobos address of an agent paste (MAX_AGENT_PASTE_CHARS), short enough for a push.
+export const MAX_ALERT_BODY = 2_800;
+
+export type AgentAlert = { title: string; body: string; url: string; tag: string; sticky: boolean };
+
+// The owner's alert for one add by Operations AI. EVERY address is named - outside @loboscontracting.com.au first, with a
+// count ("3 addresses, 2 outside Lobos: ..."). Only if the text would be too long for a push are Lobos addresses (never
+// an outside one) left off the end as "and N more @loboscontracting.com.au". `added: false` = an attempt that put
+// nothing on the list (already there, refused, not valid) - shown too, so a probe can't go unseen.
+export function agentAddAlert(
+  emails: string[], key: string, opts: { added?: boolean; why?: string | null; invalid?: number } = {},
+): AgentAlert {
+  const added = opts.added !== false;
+  const all = [...new Set(emails.map((e) => String(e ?? "").trim().toLowerCase()).filter(Boolean))];
+  const outside = all.filter((e) => !isLobosAddress(e));
+  const lobos = all.filter((e) => isLobosAddress(e));
+  const n = all.length;
+  const count = `${n} address${n === 1 ? "" : "es"}, ${outside.length || "none"} outside Lobos`;
+  const extra = [opts.why, opts.invalid ? `${opts.invalid} not valid` : null].filter(Boolean).join("; ");
+  const make = (shownLobos: string[]) => {
+    const rest = lobos.length - shownLobos.length;
+    const list = [...outside, ...shownLobos].join(", ") + (rest ? ` and ${rest} more ${LOBOS_DOMAIN}` : "");
+    if (added) return `Operations AI added ${count}: ${list}. Check them on the board (Export > Email list) and remove any you didn't ask for.`;
+    const what = n ? `${count}: ${list}` : "to the email list";
+    return `Operations AI tried to add ${what} - nothing new was added${extra ? ` (${extra})` : ""}.`;
+  };
+  let shown = lobos;
+  let body = make(shown);
+  while (body.length > MAX_ALERT_BODY && shown.length) {
+    shown = shown.slice(0, -1);
+    body = make(shown);
+  }
+  return {
+    title: added ? "Operations AI added to the email list" : "Operations AI tried the email list",
+    body,
+    url: SHEET_EMAILS_URL,
+    tag: agentAlertTag(key),
+    sticky: added,
+  };
+}
+
+// Whether `toAdd` more would take the agent over its day (already = rows it added since Sydney midnight, removed too).
+export const overAgentDay = (already: number, toAdd: number) => toAdd > 0 && already + toAdd > AGENT_DAILY_ADDS;
+
 // One address in a mailto: To - percent-encoded, with the @ left as it is (RFC 6068 allows it, and some mail apps
 // split on a literal @). The strict rule above means nothing else in an address needs care.
 export const encodeAddress = (email: string) => encodeURIComponent(email).replace(/%40/g, "@");

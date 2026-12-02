@@ -20,6 +20,7 @@ export default {
     const db = c.db, tag = Date.now().toString(36);
     if (!db.sheetEmailRecipient) return t.block("the copy's Prisma client has no SheetEmailRecipient (schema not pushed)");
     const addr = (n) => `rc-${tag}-${n}@example.com`;
+    const aiA = (n) => `rcai-${tag}-${n}@example.com`; // the agent part's own (tidied at the end too)
     const add = (who, text) => c.post(API, who, { action: "add", text });
     const list = async (who = "MANAGER") => (await c.json(API, who)).body;
 
@@ -32,17 +33,66 @@ export default {
     // SE-002: the Building Agent login (Operations AI) is a Manager, but never reads the list or removes an address.
     // 1 Dec 2026 (Ilies: "AI can add, you get an alert"): it may ADD - the owner is pushed every time.
     t.status(await c.get(API, "OPS_AI"), 403, "the list refused for Operations AI");
-    const aiAddr = `rcai-${tag}@example.com`;
+    const aiAddr = aiA("ai0");
     const aiAdd = await add("OPS_AI", aiAddr);
     const aiBody = await aiAdd.json().catch(() => ({}));
     t.ok(aiAdd.status === 200 && aiBody.added === 1 && Array.isArray(aiBody.addedEmails) && aiBody.addedEmails[0] === aiAddr && !("active" in aiBody),
       "Operations AI can add an address (it gets back only what it added, never the list)", `${aiAdd.status} ${JSON.stringify(aiBody).slice(0, 160)}`);
+    // SE-011 (2 Dec 2026): just { ok, added, addedEmails, invalid, message: "Added N" } - no total, already or list size.
+    t.ok(!("total" in aiBody) && !("already" in aiBody) && !("max" in aiBody) && aiBody.message === "Added 1"
+      && Object.keys(aiBody).sort().join(",") === "added,addedEmails,invalid,message,ok",
+      "SE-011: the agent's add reply has no total, already or list size", Object.keys(aiBody).join(","));
+    const aiAgain = await (await add("OPS_AI", aiAddr)).json().catch(() => ({}));
+    t.ok(aiAgain.added === 0 && !("already" in aiAgain) && !("total" in aiAgain) && aiAgain.message === "Added 0",
+      "SE-011: re-adding one already on the list tells the agent nothing about the list", JSON.stringify(aiAgain).slice(0, 160));
     const aiRow = await db.sheetEmailRecipient.findFirst({ where: { email: aiAddr, active: true } });
-    t.ok(!!aiRow && !!aiRow.addedBy, "...stored, with who added it", aiRow?.addedBy);
+    t.ok(!!aiRow && !!aiRow.addedBy && !!aiRow.addedById && aiRow.confirmedAt === null, "...stored, with who added it, not yet confirmed", aiRow?.addedBy);
     const routeSrc = (() => { try { return readFileSync(path.join(c.p.appDir, "src/app/api/sheet-emails/route.ts"), "utf8"); } catch { return ""; } })();
-    t.ok(/byAgent && r\.addedEmails\.length\) void alertOwnerAgentAdd\(/.test(routeSrc) && /findFirst\(\{ where: \{ email: OWNER_EMAIL, active: true \}/.test(routeSrc),
-      "...and every add by Operations AI pushes the owner (only the owner)");
+    t.ok(/alertOwner\(agentAddAlert\(r\.addedEmails, r\.addedIds\[0\]\)\)/.test(routeSrc) && /findFirst\(\{ where: \{ email: OWNER_EMAIL, active: true \}/.test(routeSrc)
+      && /pushToUsers\(\[owner\.id\], alert, "high"\)/.test(routeSrc),
+      "SE-010: every add by Operations AI pushes the owner (only the owner), through agentAddAlert, tagged by the first new row");
+    t.ok((routeSrc.match(/alertOwner\(agentAddAlert\(/g) ?? []).length >= 3 && /added: false/.test(routeSrc),
+      "SE-011: an agent add that adds nothing (already on it, refused) pushes the owner too");
+
+    // SE-013: the badge field is in the list for Managers (never the user id); the agent can't confirm; a Manager can, once.
+    const lb = await list("MANAGER");
+    const badge = lb.active?.find((r) => r.email === aiAddr);
+    t.ok(badge?.addedByAgent === true && badge.confirmedAt === null && !("addedById" in badge), "SE-013: a Manager's list marks the agent's address (badge until confirmed), no user id sent", JSON.stringify(badge ?? null).slice(0, 200));
+    t.status(await c.post(API, "OPS_AI", { action: "confirm", id: aiRow?.id }), 403, "SE-013: Operations AI can't confirm its own address");
+    t.ok((await db.sheetEmailRecipient.findUnique({ where: { id: aiRow?.id ?? "-" } }))?.confirmedAt === null, "...still unconfirmed");
+    t.status(await c.post(API, "MANAGER", { action: "confirm", id: aiRow?.id }), 200, "SE-013: a Manager confirms it");
+    const conf = await db.sheetEmailRecipient.findUnique({ where: { id: aiRow?.id ?? "-" } });
+    t.ok(!!conf?.confirmedAt && !!conf.confirmedBy && !!conf.confirmedById && conf.active === true, "...who and when kept on the row, still on the list", conf?.confirmedBy);
+    t.status(await c.post(API, "ADMIN", { action: "confirm", id: aiRow?.id }), 409, "...confirming it twice -> 409");
+    const lb2 = (await list("MANAGER")).active?.find((r) => r.email === aiAddr);
+    t.ok(lb2?.addedByAgent === true && !!lb2.confirmedAt, "...and the list shows it confirmed (badge off)");
+    const modalSrc0 = (() => { try { return readFileSync(path.join(c.p.appDir, "src/components/SheetEmailListModal.tsx"), "utf8"); } catch { return ""; } })();
+    t.ok(/r\.addedByAgent && !r\.confirmedAt/.test(modalSrc0) && /AGENT_BADGE/.test(modalSrc0), "the list screen shows the \"Added by Operations AI - check\" badge until confirmed");
     t.status(await c.post(API, "MANAGER", { action: "remove", id: aiRow?.id, reason: "release check tidy" }), 200, "a Manager takes the release check's address off again");
+
+    // SE-012: at most 5 a Sydney day by the agent - counting rows since removed - a paste over it refused whole (429).
+    const sydMidnight = (() => {
+      const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney" }).format(new Date());
+      const guess = new Date(`${day}T00:00:00Z`);
+      const off = (d) => { const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "Australia/Sydney", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(d).map((x) => [x.type, x.value])); return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - d.getTime(); };
+      return new Date(guess.getTime() - off(guess));
+    })();
+    const usedToday = await db.sheetEmailRecipient.count({ where: { addedById: aiRow?.addedById ?? "-", addedAt: { gte: sydMidnight } } });
+    t.ok(usedToday >= 1, "the agent's removed address still counts for today", usedToday);
+    const room5 = Math.max(0, 5 - usedToday);
+    if (room5 > 0) {
+      const fill = await (await add("OPS_AI", Array.from({ length: room5 }, (_, i) => aiA(`ai${i + 1}`)).join("\n"))).json().catch(() => ({}));
+      t.ok(fill.added === room5, `the agent adds ${room5} more (5 today, the removed one included)`, JSON.stringify(fill).slice(0, 160));
+    } else t.note(`the agent had already added ${usedToday} today on this copy`);
+    const sixth = await add("OPS_AI", aiA("ai6"));
+    const sixthBody = await sixth.json().catch(() => ({}));
+    t.status(sixth, 429, "SE-012: the 6th address of the day is refused (429)");
+    t.ok(/most Operations AI can add today/.test(sixthBody.error ?? "") && !/\d/.test(sixthBody.error ?? ""), "...with a fixed message, no number in it", sixthBody.error);
+    t.ok((await db.sheetEmailRecipient.count({ where: { email: aiA("ai6") } })) === 0, "...and nothing is stored");
+    const two429 = await add("OPS_AI", `${aiA("ai7")}\n${aiA("ai8")}`);
+    t.status(two429, 429, "SE-012: a paste that would go over is refused whole");
+    t.ok((await db.sheetEmailRecipient.count({ where: { email: { in: [aiA("ai7"), aiA("ai8")] } } })) === 0, "...none of it stored");
+    t.status(await add("MANAGER", aiA("m6")), 200, "a Manager's adds are not capped by the agent's day");
     t.status(await c.get(API, null), 401, "the list refused with no login");
     t.status(await add(null, addr("x")), 401, "adding refused with no login");
     t.ok((await db.sheetEmailRecipient.count({ where: { email: addr("x") } })) === 0, "nothing was stored by a refused add");
@@ -60,7 +110,9 @@ export default {
     t.ok(rows.length === 3 && rows.every((r) => r.active && r.activeEmail === r.email && r.email === r.email.toLowerCase().trim()), "three rows, trimmed and lower-cased, active", rows.length);
     t.ok(rows.find((r) => r.email === addr(2))?.label === "RC Two", "a pasted name is kept as the label");
     t.ok(rows.every((r) => !!r.addedBy && !!r.addedAt), "who added each one and when is kept");
+    const lbAll = new Map(((await list("MANAGER")).active ?? []).map((r) => [r.id, r.addedByAgent]));
     const aiTarget = rows.find((r) => r.email === addr(1));
+    t.ok(rows.every((r) => (lbAll.get(r.id) ?? false) === false), "addresses a person adds carry no Operations AI badge");
     t.status(await c.post(API, "OPS_AI", { action: "remove", id: aiTarget?.id }), 403, "removing refused for Operations AI");
     t.ok((await db.sheetEmailRecipient.findUnique({ where: { id: aiTarget?.id ?? "-" } }))?.active === true, "...and the row is still on the list");
     const r2 = await (await add("ADMIN", addr(2))).json().catch(() => ({}));
@@ -99,11 +151,17 @@ export default {
     t.ok((await db.sheetEmailRecipient.count({ where: { email: addr("over") } })) === 0, "...and nothing is stored");
     const r100 = await (await add("MANAGER", addr(1))).json().catch(() => ({}));
     t.ok(r100.added === 0 && r100.already === 1, "re-pasting one already on a full list is fine", JSON.stringify(r100));
+    // SE-011: Operations AI on a full list gets a fixed message - no number, so it never learns the list's size.
+    const aiOver = await add("OPS_AI", aiA("full"));
+    const aiOverBody = await aiOver.json().catch(() => ({}));
+    t.status(aiOver, 409, "SE-011: Operations AI's add to a full list is refused");
+    t.ok(aiOverBody.error === "The list is full - ask Ilies." && !/\d/.test(JSON.stringify(aiOverBody)), "...with \"The list is full - ask Ilies.\" and no number", JSON.stringify(aiOverBody));
+    t.ok((await db.sheetEmailRecipient.count({ where: { email: aiA("full") } })) === 0, "...and nothing is stored");
 
     // (6) Never in a DaySheetSend snapshot or on a site link.
     // SE-004: the snapshot's real addresses (active and removed; never this check's own) - looked for below, COUNTS
     // ONLY: no address ever goes in a message or detail.
-    const real = [...new Set((await db.sheetEmailRecipient.findMany({ where: { NOT: { email: { contains: `rc-${tag}-` } } }, select: { email: true } }))
+    const real = [...new Set((await db.sheetEmailRecipient.findMany({ where: { NOT: { OR: [{ email: { contains: `rc-${tag}-` } }, { email: { contains: `rcai-${tag}-` } }] } }, select: { email: true } }))
       .map((r) => String(r.email ?? "").trim().toLowerCase()).filter(Boolean))];
     const send = await c.post("/api/board/sends", "MANAGER", { date: c.today, how: "EMAIL" });
     t.status(send, [201, 429], "the board records an email send");
@@ -179,8 +237,9 @@ export default {
     } else t.block("no tsx in the candidate's node_modules - the email link couldn't be built");
 
     // Tidy: take off everything this check added, so later checks see an empty list.
-    for (const r of await db.sheetEmailRecipient.findMany({ where: { active: true, email: { contains: `rc-${tag}-` } } }))
+    const mineRc = { active: true, OR: [{ email: { contains: `rc-${tag}-` } }, { email: { contains: `rcai-${tag}-` } }] };
+    for (const r of await db.sheetEmailRecipient.findMany({ where: mineRc }))
       await c.post(API, "MANAGER", { action: "remove", id: r.id, reason: "release check tidy-up" });
-    t.ok((await db.sheetEmailRecipient.count({ where: { active: true, email: { contains: `rc-${tag}-` } } })) === 0, "tidied: this check's addresses are off the list (rows kept)");
+    t.ok((await db.sheetEmailRecipient.count({ where: mineRc })) === 0, "tidied: this check's addresses are off the list (rows kept)");
   },
 };

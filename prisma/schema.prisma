@@ -944,8 +944,14 @@ model SheetEmailRecipient {
   removedById   String?
   removedAt     DateTime?
   removedReason String?
+  // SE-013 (Ilies approved 2 Dec 2026): a row the Building Agent login (Operations AI) added shows "Added by Operations
+  // AI - check" until a Manager or Admin confirms it - who and when, kept forever. Rows people add are never confirmed.
+  confirmedAt   DateTime?
+  confirmedBy   String?
+  confirmedById String?
 
   @@index([email])
+  @@index([addedById, addedAt])
 }
 
 // Every change made on the allocations board: which day, what, who (2 Nov 2026). Append-only. The board learns from

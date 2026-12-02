@@ -820,6 +820,18 @@ business, without becoming unnecessarily complicated.
   - **Evening phone alert, 7-11pm,** once each, to the sender: tomorrow
     changed after it was sent, or an earlier day changed after it was sent.
   - Release check `64-board-guard`.
+- **Allocation email list** (20 Nov 2026, `src/lib/sheetEmails/`, `/api/sheet-emails`, the day sheet's Export ->
+  "Email list" on the board): the addresses "Open in email" puts in To, every day - workers' personal emails, in the
+  database only (never code, git, tests, logs, a DaySheetSend snapshot or any site link). **Managers and Admins only**;
+  at most **100** active addresses (`MAX_SHEET_EMAILS`); remove is **soft** (a reason, the row kept forever; adding it
+  again makes a new row). **The Building Agent login (Operations AI)** - SE-002 changed 1 Dec 2026 (Ilies: "AI can add,
+  you get an alert"), SE-010..SE-013 approved 2 Dec 2026 ("Approve all", "5 a day"): it may only ADD - never read the
+  list, remove or confirm (403); at most **5 a Sydney day** (its rows since Sydney midnight, removed ones counted; a
+  paste over it refused whole, 429); its reply is only `{ ok, added, addedEmails, invalid }` + "Added N" (never the
+  list's size or what was already on it; a full list = "The list is full - ask Ilies."); **the owner is pushed on every
+  attempt** - its own alert each time (`agentAddAlert`), every address named, outside-Lobos ones first; and each row it
+  adds shows "Added by Operations AI - check" until a Manager / Admin taps "Looks right" (`confirmedAt / By / ById`,
+  kept on the row). Release check `97-sheet-emails`.
 - **Sign-ins: delete** (27 Oct): an Admin can delete a sign-in (e.g. signed
   in twice) - `removeAttendance`: status REJECTED + `removedAt`, hidden from
   the Sign-ins page and the supervisor's list, no hours anywhere, the reason

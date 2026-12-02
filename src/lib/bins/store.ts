@@ -46,17 +46,27 @@ export const NO_AMOUNT_REASON = "Leave amounts out of the reason.";
 // ---------- the link (SUPERVISOR / DRIVER) ----------
 
 // Active and Inactive projects (1 Dec 2026, Ilies: an Inactive job can still have bins on site - Myer), never Completed / archived - the person's jobs today (and last night's night shift) first.
+// BI-002 (Ilies approved 2 Dec 2026): the person's own jobs today are read on their own and are always in the list, even
+// past the 300 cap of the alphabetical list (merged, each project once, theirs first). The tipper-loads screen uses this too.
 export async function linkProjects(personId: string) {
   const { today, yesterday } = signinDates();
+  const openProject = { status: { in: [...BIN_JOB_STATUSES] }, archived: false };
   const [projects, mine] = await Promise.all([
-    prisma.project.findMany({ where: { status: { in: [...BIN_JOB_STATUSES] }, archived: false }, select: { id: true, name: true }, orderBy: { name: "asc" }, take: 300 }),
+    prisma.project.findMany({ where: openProject, select: { id: true, name: true }, orderBy: { name: "asc" }, take: 300 }),
     prisma.job.findMany({
-      where: { cancelledAt: null, assignments: { some: { resourceId: personId } }, OR: [{ date: new Date(today + "T00:00:00.000Z") }, { date: new Date(yesterday + "T00:00:00.000Z"), shift: "NIGHT" }] },
-      select: { projectId: true },
+      where: {
+        cancelledAt: null, assignments: { some: { resourceId: personId } }, project: { is: openProject },
+        OR: [{ date: new Date(today + "T00:00:00.000Z") }, { date: new Date(yesterday + "T00:00:00.000Z"), shift: "NIGHT" }],
+      },
+      select: { project: { select: { id: true, name: true } } },
+      take: 50,
     }),
   ]);
-  const mineIds = new Set(mine.map((j) => j.projectId));
-  return projects
+  const byId = new Map<string, { id: string; name: string }>();
+  for (const j of mine) if (j.project) byId.set(j.project.id, j.project);
+  const mineIds = new Set(byId.keys());
+  for (const p of projects) if (!byId.has(p.id)) byId.set(p.id, p);
+  return [...byId.values()]
     .map((p) => ({ id: p.id, label: linkLabel(p.name, "Unnamed site"), mine: mineIds.has(p.id) }))
     .sort((a, b) => Number(b.mine) - Number(a.mine) || a.label.localeCompare(b.label));
 }

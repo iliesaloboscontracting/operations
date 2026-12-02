@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { RotateCcw, Trash2, X } from "lucide-react";
+import { Check, RotateCcw, Trash2, X } from "lucide-react";
 import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
+import { AGENT_BADGE } from "@/lib/sheetEmails/rules";
 
 // The allocation email list (Ilies, 20 Nov 2026): the addresses the day sheet's "Open in email" puts in To, every day.
 // Managers and Admins only (the API refuses everyone else). Nothing is deleted: a removed address is kept with who,
@@ -10,6 +11,8 @@ import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
 type Row = {
   id: string; email: string; label: string | null; addedBy: string; addedAt: string;
   removedBy: string | null; removedAt: string | null; removedReason: string | null;
+  // SE-013 (2 Dec 2026): added by Operations AI - a badge until a Manager / Admin confirms it.
+  addedByAgent?: boolean; confirmedAt?: string | null; confirmedBy?: string | null;
 };
 type List = { active: Row[]; removed: Row[]; max: number };
 
@@ -61,6 +64,14 @@ export default function SheetEmailListModal({ onClose, onChanged }: { onClose: (
     setResult({ ok: r.body.invalid?.length === 0, text: r.body.message });
     // The ones that weren't valid stay in the box to fix; everything else is cleared.
     if (paste === text) setText((r.body.invalid ?? []).join("\n"));
+    await load();
+  }
+
+  // SE-013: "Looks right" on an address Operations AI added - the badge goes, who confirmed it is kept.
+  async function confirm(id: string) {
+    const r = await post({ action: "confirm", id });
+    if (!r.ok) { setResult({ ok: false, text: r.error }); return; }
+    setResult(null);
     await load();
   }
 
@@ -141,12 +152,25 @@ export default function SheetEmailListModal({ onClose, onChanged }: { onClose: (
                           <div className="truncate text-sm text-gray-200">{r.email}</div>
                           <div className="truncate text-[11px] text-gray-500">
                             {r.label ? `${r.label} · ` : ""}added by {r.addedBy}, {fmt(r.addedAt)}
+                            {r.addedByAgent && r.confirmedAt ? ` · checked by ${r.confirmedBy ?? "the office"}, ${fmt(r.confirmedAt)}` : ""}
                           </div>
+                          {r.addedByAgent && !r.confirmedAt && (
+                            <span className="mt-1 inline-block rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-medium text-amber-500" data-testid="sheet-email-agent-badge">
+                              {AGENT_BADGE}
+                            </span>
+                          )}
                         </div>
                         {removing !== r.id && (
-                          <button onClick={() => { setRemoving(r.id); setReason(""); }} className={`${btn} flex shrink-0 items-center gap-1`} disabled={busy}>
-                            <Trash2 size={13} /> Remove
-                          </button>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {r.addedByAgent && !r.confirmedAt && (
+                              <button onClick={() => confirm(r.id)} className={`${btn} flex items-center gap-1`} disabled={busy} title="This address is right - take the badge off">
+                                <Check size={13} /> Looks right
+                              </button>
+                            )}
+                            <button onClick={() => { setRemoving(r.id); setReason(""); }} className={`${btn} flex items-center gap-1`} disabled={busy}>
+                              <Trash2 size={13} /> Remove
+                            </button>
+                          </div>
                         )}
                       </div>
                       {removing === r.id && (
