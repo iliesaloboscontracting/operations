@@ -142,6 +142,7 @@ const COORDINATOR = [
   { href: "/attendance", label: "Sign-ins" },
   { href: "/day-review", label: "Day Review" },
   { href: "/calendar", label: "Calendar" },
+  { href: "/board-draft", label: "Board drafts" }, // drafts the owner confirms (Ilies, 2 Dec 2026)
   { href: "/tools", label: "Tools" },
   { href: "/faults", label: "Faults" }, // vehicle & plant faults, pre-start checks (8 Nov 2026)
   { href: PRESTARTS_HREF, label: "Pre-starts" }, // the Checks tab (23 Nov 2026)

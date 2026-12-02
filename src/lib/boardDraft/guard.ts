@@ -1,0 +1,26 @@
+// Who reaches the board-draft routes (Ilies, 2 Dec 2026). Read: the COORDINATOR login (his drafts) and the owner (by
+// email). Draft (add / take back a change, "Ready for Ilies"): the coordinator only. Decide (confirm / send back /
+// discard): the owner only - never another Admin, a Manager, a director or the Building Agent login. BOARD_DRAFTS=off ->
+// every route 503 before anyone is looked at.
+import { NextResponse } from "next/server";
+import { getCurrentUser, type AuthUser } from "../auth";
+import { OWNER_EMAIL } from "../owner";
+import { mayDecide, mayDraft, mayRead } from "./rules";
+import { draftsOff } from "./store";
+
+export const OFF_TEXT = "Board drafts are switched off.";
+
+export async function draftGuard(mode: "read" | "draft" | "decide"): Promise<{ user: AuthUser } | { denied: NextResponse }> {
+  if (draftsOff()) return { denied: NextResponse.json({ error: OFF_TEXT, off: true }, { status: 503 }) };
+  const user = await getCurrentUser();
+  if (!user) return { denied: NextResponse.json({ error: "Not signed in" }, { status: 401 }) };
+  const ok = mode === "read" ? mayRead(user, OWNER_EMAIL) : mode === "draft" ? mayDraft(user.role) : mayDecide(user.email, OWNER_EMAIL);
+  if (!ok) {
+    const error = mode === "decide" ? "Only Ilies decides a board draft." : mode === "draft" ? "Only the coordinator drafts the board." : "You don't have permission to do that";
+    return { denied: NextResponse.json({ error }, { status: 403 }) };
+  }
+  return { user };
+}
+
+export const failJson = (f: { error: string; status: number; code?: string; warnings?: unknown; clashes?: unknown }) =>
+  NextResponse.json({ error: f.error, ...(f.code ? { code: f.code } : {}), ...(f.warnings ? { warnings: f.warnings } : {}), ...(f.clashes ? { clashes: f.clashes } : {}) }, { status: f.status });

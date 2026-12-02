@@ -897,7 +897,9 @@ model SiteLinkPushDevice {
 }
 
 // One row per job per kind of automatic reminder, so each goes out once
-// (24 Oct 2026). kind SIGNOUT_20 = supervisors, 20 min before the finish.
+// (24 Oct 2026). kind SIGNOUT_20 = supervisors, 20 min before the finish (until
+// 2 Dec 2026); SIGNOUT_END = at the finish, crew still signed in; SHIFT_START:<link id>
+// = 15 min before the start, one per job per supervisor / hand-over link.
 model ShiftReminder {
   id     String   @id @default(cuid())
   jobId  String
@@ -3465,6 +3467,68 @@ model PhoneBindingEvent {
 
   @@index([deviceId, at])
   @@index([attendanceId])
+}
+
+// Board drafts (Ilies, 2 Dec 2026: "allow allocations to be drafted by Alex, but cannot be sent until confirmed by myself. And
+// he does this through his own login. But no other access, no editing of people."; src/lib/boardDraft/). The COORDINATOR
+// login drafts changes to a day's board - add / move / remove people and plant, add or cancel a job, a job's times or day
+// brief - kept apart from the live board until the OWNER confirms them (then they run through the live board's own code,
+// lib/boardOps.ts). One open draft per day (openDate = date while OPEN / READY / SENT_BACK, null once CONFIRMED or
+// DISCARDED). Plain ids, no relations - nothing existing changes, nothing cascades. Kept forever.
+model BoardDraft {
+  id          String    @id @default(cuid())
+  date        String // the board day, YYYY-MM-DD
+  status      String    @default("OPEN") // OPEN | READY | SENT_BACK | APPLYING (confirm under way) | CONFIRMED | DISCARDED
+  openDate    String?   @unique // = date while the draft is open - one open draft per day
+  createdById String
+  createdBy   String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  readyAt     DateTime? // last "Ready for Ilies"
+  alertedAt   DateTime? // last push to the owner (a new change after READY re-alerts at most every 10 minutes)
+  decidedById String?
+  decidedBy   String?
+  decidedAt   DateTime?
+  note        String? // the owner's send-back note / discard reason (staff-typed: untrusted text)
+
+  @@index([date])
+  @@index([status])
+}
+
+// One drafted change, append-only: nothing updates or deletes a row except withdrawnAt / withdrawnById (the coordinator
+// took it back). kind ADD_ASSIGNMENT | MOVE_ASSIGNMENT | REMOVE_ASSIGNMENT | ADD_JOB | CANCEL_JOB | SET_TIMES | SET_BRIEF.
+// payload / basedOn are JSON text: what to do, and the live board it was drafted against (clash check at confirm).
+model BoardDraftOp {
+  id            String    @id @default(cuid())
+  draftId       String
+  seq           Int // 1, 2, 3 ... in the order drafted (applied in this order)
+  kind          String
+  payload       String
+  basedOn       String
+  createdById   String
+  createdBy     String
+  createdAt     DateTime  @default(now())
+  withdrawnAt   DateTime?
+  withdrawnById String?
+
+  @@unique([draftId, seq])
+  @@index([draftId])
+}
+
+// What happened to a draft, append-only: CREATED | READY | ALERTED | SENT_BACK | CONFIRM_REFUSED | APPLIED (one per op,
+// opSeq) | APPLY_FAILED | CONFIRMED | DISCARDED. note = the owner's words; detail = JSON (clashes, an op's result).
+model BoardDraftEvent {
+  id      String   @id @default(cuid())
+  draftId String
+  at      DateTime @default(now())
+  kind    String
+  byId    String
+  by      String
+  opSeq   Int?
+  note    String?
+  detail  String?
+
+  @@index([draftId, at])
 }
 
 // Calendar events (Ilies approved 1 Dec 2026: "i need to be able to manually enter jobs in the calender or events" ->

@@ -32,6 +32,6 @@ test("every push to a site link goes through the rule, and the reminders pick li
   const src = (f: string) => readFileSync(new URL(f, import.meta.url), "utf8");
   assert.match(src("./push.ts"), /siteLinkPushDevice\.findMany\(\{ where: \{ siteLinkId: \{ in: linkIds \}, siteLink: liveLinkWhere\(now\) \} \}\)/);
   assert.match(src("./push.ts"), /export async function pushToSiteLinks[\s\S]*?await siteLinkDevices\(linkIds\)/);
-  for (const f of ["./confirmReminders.ts", "./signOutReminders.ts", "./signinAlerts.ts"]) assert.match(src(f), /jobSiteLinks\(/, f);
+  for (const f of ["./confirmReminders.ts", "./signOutReminders.ts", "./shiftStartAlert.ts", "./signinAlerts.ts"]) assert.match(src(f), /jobSiteLinks\(/, f);
   for (const f of ["./dailyLog/reminders.ts", "./dailyLog/store.ts", "./requestAlerts.ts", "./yard/alerts.ts"]) assert.match(src(f), /liveLinks\(/, f);
 });

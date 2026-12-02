@@ -1,6 +1,6 @@
 // Reading the board's free-text job times ("7am", "3:30pm", "15:30") and
 // Sydney wall-clock <-> real time (24 Oct 2026). Used for the supervisors'
-// 20-minute sign-out reminder, the office's "sign out selected" default time
+// shift alerts (start and finish - lib/shiftStartAlert.ts, lib/signOutReminders.ts), the office's "sign out selected" default time
 // and the check for jobs with missing or unclear times. No server imports -
 // the Sign-ins page uses it too.
 
@@ -77,6 +77,14 @@ export function jobFinish(day: string, shift: string, startTime: string | null, 
   const start = parseClock(startTime);
   const nextDay = (start != null && end <= start) || (shift === "NIGHT" && end < 12 * 60);
   return fromSydneyLocal(`${nextDay ? addDays(day, 1) : day}T${hhmm(end)}`);
+}
+
+// When a job on `day` starts, or null if its start time isn't clear (2 Dec 2026, the supervisors' start alert). A night
+// shift with a morning start ("12:30am") starts the next day.
+export function jobStart(day: string, shift: string, startTime: string | null): Date | null {
+  const start = parseClock(startTime);
+  if (start == null) return null;
+  return fromSydneyLocal(`${shift === "NIGHT" && start < 12 * 60 ? addDays(day, 1) : day}T${hhmm(start)}`);
 }
 
 // Why a job's times need a look (for the daily check): null when both are clear.
