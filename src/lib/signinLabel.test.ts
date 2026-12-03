@@ -128,11 +128,15 @@ test("SR-010: a long hostile start time is read quickly (16 characters at most) 
   assert.match(timeTextProblem({ startTime: "x".repeat(17) })!, /Start time is too long/);
   assert.match(timeTextProblem({ endTime: "x".repeat(17) })!, /Finish time is too long/);
   assert.match(timeTextProblem({ startTime: 9 })!, /must be text/);
-  // POST /api/jobs and PATCH /api/jobs/:id answer it with a 400 before anything else.
-  for (const rel of ["../app/api/jobs/route.ts", "../app/api/jobs/[id]/route.ts"]) {
-    const code = readFileSync(new URL(rel, import.meta.url), "utf8");
-    assert.match(code, /const timeProblem = timeTextProblem\(body[^)]*\);\r?\n  if \(timeProblem\) return NextResponse\.json\(\{ error: timeProblem \}, \{ status: 400 \}\);/, rel);
+  // POST /api/jobs and PATCH /api/jobs/:id answer it with a 400 before anything else. Since 2 Dec 2026 their work is
+  // lib/boardOps.ts createJob / patchJob (also what a confirmed board draft runs) - the routes only call them.
+  const ops = readFileSync(new URL("./boardOps.ts", import.meta.url), "utf8");
+  for (const fn of ["createJob", "patchJob"]) {
+    const code = ops.slice(ops.indexOf(`export async function ${fn}(`)).split(/\nexport /)[0];
+    assert.match(code, /const timeProblem = timeTextProblem\(body[^)]*\);\r?\n  if \(timeProblem\) return NextResponse\.json\(\{ error: timeProblem \}, \{ status: 400 \}\);/, fn);
   }
+  assert.match(readFileSync(new URL("../app/api/jobs/route.ts", import.meta.url), "utf8"), /return createJob\(user, body\)/);
+  assert.match(readFileSync(new URL("../app/api/jobs/[id]/route.ts", import.meta.url), "utf8"), /return patchJob\(user, params\.id, body\)/);
 });
 
 test("the noon rule is Sydney time across daylight saving (4 Oct 2026 on, 5 Apr 2026 off)", () => {

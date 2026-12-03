@@ -39,6 +39,8 @@ import StatTile from "./StatTile";
 import { saveWithDateCheck } from "@/lib/dateCheckPrompt";
 import { nightOnly } from "@/lib/shiftTimes";
 import { SentBanner, useBoardGuard } from "./board/BoardGuard";
+import { DraftWaitingBanner, useDraftWaiting } from "./boardDraft/DraftWaiting";
+import { isOwner } from "@/lib/owner";
 import { boardPlaceholder, PROJECT_STATUS_LABEL } from "@/lib/projectLists";
 import AttachToProject from "./board/AttachToProject";
 import { BoardSummaryProvider, BoardSummaryRow, useBoardSummary, type SectionKey } from "./board/BoardSummary";
@@ -151,7 +153,11 @@ export default function Board() {
   const refresh = () => Promise.all([loadJobs(), loadResources(), boardGuard.refreshSent()]);
 
   // Viewers can look but not change anything (the server enforces this too).
-  const { canEdit } = useAuth();
+  const { canEdit, user } = useAuth();
+  // Board drafts (Ilies, 2 Dec 2026): the coordinator's draft for this day, waiting for the owner - a banner, and a
+  // warning before the owner sends the day's sheet. Other Managers / Admins export as before.
+  // BD-009 (3 Dec 2026): the owner and every Admin / Manager login see that Alex's draft is waiting (only the owner decides).
+  const draftWaiting = useDraftWaiting(selectedDate, isOwner(user?.email), user?.role === "ADMIN" || user?.role === "MANAGER");
   function viewOnly() {
     if (canEdit) return false;
     fail("You have view-only access, so you can't change the board.");
@@ -450,6 +456,7 @@ As an Admin you can go over the limit. Why? (kept on record) - or Cancel to leav
     { subject: string; body: string; scopeJobs: { id: string; title: string; projectId: string }[] } | null
   >(null);
   async function openDaySheet() {
+    if (!draftWaiting.confirmSend()) return;
     if (!(await boardGuard.confirmSend())) return;
     // Narrow to only the fields the day sheet is allowed to use - this goes
     // straight to the whole crew, so a pay rate/cost field simply isn't
@@ -646,6 +653,7 @@ As an Admin you can go over the limit. Why? (kept on record) - or Cancel to leav
       </BoardSummaryProvider>
 
       <SentBanner sent={boardGuard.sent} />
+      <DraftWaitingBanner draft={draftWaiting.waiting} owner={draftWaiting.owner} />
 
       {message && (
         <div

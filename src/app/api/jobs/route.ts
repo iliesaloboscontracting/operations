@@ -4,14 +4,10 @@ import { guard, getCurrentUser } from "@/lib/auth";
 import { withErrorHandling } from "@/lib/apiHandler";
 import { liveJobFields } from "@/lib/jobs";
 import { sanitizeJobs } from "@/lib/serializeResource";
-import { assertDateOpen } from "@/lib/dayLock";
 import { todaySydney } from "@/lib/today";
-import { checkJobDate } from "@/lib/dateRulesServer";
 import { matchHireSignIns } from "@/lib/labourHireMatch";
-import { logBoardEdit, siteName } from "@/lib/boardGuard/store";
 import { jobsWithNoSignInWay } from "@/lib/signinAlerts";
-import { reviveJob } from "@/lib/jobCancel";
-import { timeTextProblem } from "@/lib/shiftTimes";
+import { createJob } from "@/lib/boardOps";
 
 // GET /api/jobs?date=YYYY-MM-DD  -> jobs for that date, with assignments+resource included
 export const GET = withErrorHandling(async (req: NextRequest) => {
@@ -77,92 +73,12 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
   return NextResponse.json(out);
 });
 
-// POST /api/jobs -> create a new job (optionally from a project)
+// POST /api/jobs -> create a new job (optionally from a project). The work itself is lib/boardOps.ts createJob
+// (2 Dec 2026) - the same code a confirmed board draft goes through.
 export const POST = withErrorHandling(async (req: NextRequest) => {
   const denied = await guard("MANAGER");
   if (denied) return denied;
   const user = await getCurrentUser();
   const body = await req.json();
-
-  if (!body.title || !body.date) {
-    return NextResponse.json(
-      { error: "title and date are required" },
-      { status: 400 }
-    );
-  }
-  // SR-010: start / finish times are short words (16 characters at most).
-  const timeProblem = timeTextProblem(body);
-  if (timeProblem) return NextResponse.json({ error: timeProblem }, { status: 400 });
-
-  const dateLocked = await assertDateOpen(body.date);
-  if (dateLocked) return dateLocked;
-
-  // A stood-down placeholder isn't a working day, so only running jobs get
-  // the soft date warnings - the format check still applies to both.
-  const dateProblem = await checkJobDate(
-    body.date,
-    body.projectId,
-    body.notRunning ? "stood down" : body.dateCheckNote
-  );
-  if (dateProblem) return dateProblem;
-
-  // One job per project per date+shift (see the @@unique on Job in
-  // schema.prisma for why) - checked explicitly here so the error actually
-  // explains what happened, rather than falling through to the constraint
-  // itself and a generic "That already exists".
-  if (body.projectId) {
-    const existing = await prisma.job.findFirst({
-      where: { projectId: body.projectId, date: new Date(body.date), shift: body.shift ?? "DAY" },
-      select: { id: true, status: true, cancelledAt: true },
-    });
-    // Keep forever (10 Nov 2026): a cancelled job for the same project / day / shift is brought back with these
-    // fields (the change kept in its history) - the one-job-per-slot rule still holds.
-    if (existing?.cancelledAt) {
-      const job = await reviveJob(existing.id, jobData(body), user, "Job added again (board)");
-      const full = await prisma.job.findUniqueOrThrow({ where: { id: (job as { id: string }).id }, include: { assignments: { include: { resource: true } } } });
-      await logBoardEdit(user, body.date, "JOB_ADD", `${siteName(full)} (brought back - it had been cancelled)`);
-      sanitizeJobs([full], user?.role ?? null);
-      return NextResponse.json(full, { status: 201 });
-    }
-    if (existing) {
-      return NextResponse.json(
-        {
-          error:
-            existing.status === "COMPLETED"
-              ? "This project already has a completed job for that date and shift - reopen it from the Completed page instead of creating a new one."
-              : "This project already has a job for that date and shift.",
-        },
-        { status: 409 }
-      );
-    }
-  }
-
-  const job = await prisma.job.create({
-    data: { projectId: body.projectId ?? null, ...jobData(body) },
-    include: { assignments: { include: { resource: true } } },
-  });
-
-  await logBoardEdit(user, body.date, "JOB_ADD", siteName(job));
-  sanitizeJobs([job], user?.role ?? null);
-  return NextResponse.json(job, { status: 201 });
+  return createJob(user, body);
 });
-
-// The fields a new job is made with (and a cancelled one brought back with). CANCELLED is never a status to create with.
-function jobData(body: Record<string, any>) {
-  return {
-    title: body.title,
-    client: body.client ?? null,
-    siteCode: body.siteCode ?? null,
-    siteAddress: body.siteAddress ?? null,
-    date: new Date(body.date),
-    shift: body.shift ?? "DAY",
-    startTime: body.startTime ?? null,
-    endTime: body.endTime ?? null,
-    status: body.status && body.status !== "CANCELLED" ? body.status : "ACTIVE",
-    dayBrief: body.dayBrief ?? null,
-    dateCheckNote: typeof body.dateCheckNote === "string" && body.dateCheckNote.trim() ? body.dateCheckNote.trim() : null,
-    colorTag: body.colorTag ?? (body.shift === "NIGHT" ? "purple" : "orange"),
-    notRunning: body.notRunning ?? false,
-    sortOrder: body.sortOrder ?? 50,
-  };
-}

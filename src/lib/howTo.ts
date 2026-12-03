@@ -194,7 +194,7 @@ const TOOLS: HowToSection = {
 
 const REMINDERS: HowToSection = {
   title: "Reminders on your phone",
-  intro: "Turn on reminders at the top of your link: an alert 20 minutes before the shift finishes if anyone is still signed in, and at 7pm if a job has no daily log or before/after photos.",
+  intro: "Turn on reminders at the top of your link: an alert 15 minutes before your shift starts, and at the finish time if anyone is still signed in, and at 7pm if a job has no daily log or before/after photos.",
 };
 
 export const SUPERVISOR_GUIDE: HowToGuide = {

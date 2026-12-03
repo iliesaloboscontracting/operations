@@ -150,7 +150,7 @@ export default {
       const script = path.join(c.p.files, `rc77-call-${tag}-${Math.random().toString(36).slice(2, 8)}.mts`);
       writeFileSync(script, `import * as m from ${JSON.stringify(mod)};\nconst r = await (${expr});\nconsole.log("RESULT " + JSON.stringify(r));\nprocess.exit(0);\n`);
       const childEnv = { ...process.env, ...env, ...extra };
-      for (const k of ["CONFIRM_REMINDER", "NOT_SIGNED_IN_ALERT"]) if (!(k in extra)) delete childEnv[k];
+      for (const k of ["CONFIRM_REMINDER", "NOT_SIGNED_IN_ALERT", "SIGNOUT_REMINDER", "SHIFT_START_ALERT"]) if (!(k in extra)) delete childEnv[k];
       let out = "";
       try { out = execFileSync(process.execPath, [tsxCli, script], { cwd: c.p.appDir, env: childEnv, encoding: "utf8", timeout: 120_000 }); } catch (e) { out = String(e?.stdout ?? ""); }
       try { return JSON.parse(out.match(/RESULT (.*)/)?.[1] ?? "null"); } catch { return null; }
@@ -188,10 +188,25 @@ export default {
     t.ok(sameSet(conf?.targets?.[A.id], [L.lead]), "confirm reminder, job A: only the live Lead - not the archived Supervisor (link still on), not the switched-off one, not the fallback, not a hand-over to someone archived", name(conf?.targets?.[A.id]));
     t.ok(sameSet(conf?.targets?.[B.id], [L.fallB, L.handB]), "job B: the Supervisor is archived, so the crew member's supervisor link steps in, plus the live hand-over", name(conf?.targets?.[B.id]));
     t.ok(sameSet(conf?.targets?.[C.id], []), "job C: only an archived Supervisor and a run-out hand-over - nobody (and never the supervisor on another job)", name(conf?.targets?.[C.id]));
-    // The older reminders, same people: "not signed in" an hour after the start, and the sign-out 20 min before the finish.
+    // The older reminders, same people: "not signed in" an hour after the start, the sign-out at the finish (20 min before
+    // until 2 Dec 2026) and the shift start alert 15 min before the start (2 Dec 2026).
     const nsi = call("signinAlerts.ts", `m.signInAlertsTick(new Date(${JSON.stringify(aedt(E, "08:01").toISOString())}))`, { SIGNOUT_MORNING_ALERT: "off", SIGNIN_WAY_CHECK: "off" });
-    const out20 = call("signOutReminders.ts", `m.remindBeforeFinish(new Date(${JSON.stringify(aedt(E, "15:15").toISOString())}))`);
-    for (const [what, r] of [["'not signed in' (8:01am)", nsi?.notSignedIn], ["sign-out reminder (3:15pm)", out20?.targets]]) {
+    const when = (hm) => `new Date(${JSON.stringify(aedt(E, hm).toISOString())})`;
+    const none = (r) => !!r && [A, B, C].every((j) => !(r.targets?.[j.id] ?? []).length);
+    // Too early, and switched off: nothing sent and nothing claimed (the real runs below still go out).
+    t.ok(none(call("shiftStartAlert.ts", `m.alertShiftStart(${when("06:44")})`)), "shift start alert: nothing 16 minutes before a 7am start");
+    t.ok(none(call("shiftStartAlert.ts", `m.alertShiftStart(${when("06:46")})`, { SHIFT_START_ALERT: "off" })), "shift start alert: nothing with SHIFT_START_ALERT=off");
+    t.ok(none(call("signOutReminders.ts", `m.remindAtFinish(${when("15:29")})`)), "sign-out reminder: nothing before the 3:30pm finish");
+    t.ok(none(call("signOutReminders.ts", `m.remindAtFinish(${when("15:31")})`, { SIGNOUT_REMINDER: "off" })), "sign-out reminder: nothing with SIGNOUT_REMINDER=off");
+    const outEnd = call("signOutReminders.ts", `m.remindAtFinish(${when("15:31")})`);
+    const startAlert = call("shiftStartAlert.ts", `m.alertShiftStart(${when("06:46")})`);
+    t.ok(none(call("shiftStartAlert.ts", `m.alertShiftStart(${when("06:52")})`)), "shift start alert: once per job per link - a second run sends nothing");
+    t.ok(none(call("signOutReminders.ts", `m.remindAtFinish(${when("15:40")})`)), "sign-out reminder: once per job - a second run sends nothing");
+    const sm = call("shiftStartAlert.ts", `[m.shiftStartMessage("Omar Haddad", "Myer", "7am", "DAY"), m.shiftStartMessage("Omar", "Myer", "10pm", "NIGHT")]`);
+    t.ok(sm?.[0]?.title === "Good morning Omar - Myer starts at 7am." && sm?.[1]?.title === "Good evening Omar - Myer starts at 10pm.", "start alert wording: \"Good morning / evening <First> - <site> starts at <start>.\"", JSON.stringify(sm));
+    const om = call("signOutReminders.ts", `m.signOutMessage("Myer", "3:30pm", ["Ann Bee", "Cal Dee"])`);
+    t.ok(om?.title === "Myer - shift finished at 3:30pm" && /^2 still signed in: .*\. Tap to sign them out\.$/.test(om?.body ?? ""), "finish alert wording: \"<site> - shift finished at <end>\" / \"<N> still signed in: <names>. Tap to sign them out.\"", JSON.stringify(om));
+    for (const [what, r] of [["'not signed in' (8:01am)", nsi?.notSignedIn], ["sign-out reminder (3:31pm, at the finish)", outEnd?.targets], ["shift start alert (6:46am)", startAlert?.targets]]) {
       t.ok(sameSet(r?.[A.id], [L.lead, L.fallA]), `${what}, job A: the live supervisor links on the job only - archived, switched-off and the archived stand-in's hand-over get nothing`, name(r?.[A.id]));
       t.ok(sameSet(r?.[B.id], [L.fallB, L.handB]), `${what}, job B: archived Supervisor left out, the live hand-over in`, name(r?.[B.id]));
       t.ok(sameSet(r?.[C.id], []), `${what}, job C: nobody - no archived, run-out or other-job link`, name(r?.[C.id]));

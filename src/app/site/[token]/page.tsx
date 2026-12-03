@@ -154,9 +154,9 @@ export default function SitePhotosPage({ params: paramsP }: { params: Promise<{ 
           <InstallApp appName={info.kind === "OFFICE" && !info.shared ? "Lobos Office" : "Lobos Site"} />
           {info.kind !== "OFFICE" && !driver && (
             <div className="mb-4 rounded-xl border border-edge bg-panel p-3">
-              <div className="text-sm font-semibold text-gray-100">{info.dailyLog ? "Reminders" : "Sign-out reminders"}</div>
+              <div className="text-sm font-semibold text-gray-100">{info.dailyLog ? "Reminders" : "Shift alerts"}</div>
               <p className="mb-2 text-xs text-gray-500">
-                An alert 20 minutes before your shift finishes if anyone is still signed in
+                An alert 15 minutes before your shift starts, and at the finish time if anyone is still signed in
                 {info.dailyLog ? ", and at 7pm if a job has no daily log or before/after photos." : "."}
               </p>
               <PushToggle api={`${api}/push`} sw="/site/sw.js" home={`/site/${params.token}`} align="start" />

@@ -1,5 +1,7 @@
 // LCI Stage 1 (Ilies, 25 Nov 2026: "approve all defaults") - the findings cleanup and the "Needs attention" card.
-//   (1) The one-off cleanup ran on the engine's first run (a FindingCleanup row, label 2026-11-25), once.
+//   (1) The one-off cleanup ran on the engine's first run (a FindingCleanup row, label 2026-11-25), once - while today
+//       (Sydney) is inside its window (LCI_CLEANUP label + windowDays, LS-004). After the window the engine skips it:
+//       no cleanup row is written, and (3) / (4) - which check what the cleanup closed - are not asserted (noted).
 //   (2) Nothing deleted: every finding and event in the snapshot is still on the copy.
 //   (3) Every finding the cleanup closed has one AUTO_RESOLVED event "Closed in the 25 Nov cleanup: <reason>", the
 //       count matches the row, and each reason is one of past day / rule retired / the new rule no longer flags it /
@@ -36,6 +38,13 @@ const NOT_A_SITE = (name) => /^yard$/i.test((name ?? "").trim()) || /^test\b/i.t
 const lines = (card) => [...(card?.top ?? []), ...(card?.more ?? [])].flatMap((e) => (e.kind === "ONE" ? [e.line] : e.items ?? []));
 const daysBetween = (a, b) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86_400_000);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const addDay = (iso, n) => new Date(Date.parse(iso + "T00:00:00Z") + n * 86_400_000).toISOString().slice(0, 10);
+// LCI_CLEANUP's label and window, read from the candidate's own config (not copied here).
+const cleanupWindow = (c) => {
+  let src = ""; try { src = readFileSync(path.join(c.p.appDir, "src", "lib", "findings", "config.ts"), "utf8"); } catch { /* missing */ }
+  const m = /LCI_CLEANUP\s*=\s*\{[^}]*label:\s*"(\d{4}-\d{2}-\d{2})"[^}]*windowDays:\s*(\d+)/.exec(src);
+  return m ? { label: m[1], last: addDay(m[1], Number(m[2])) } : null;
+};
 
 export default {
   id: "lci-stage1", title: "LCI Stage 1: cleanup once (logged, nothing deleted), rule fixes, Needs attention card per role, coordinator money-free, Directors unchanged, no outbound",
@@ -58,13 +67,24 @@ export default {
     const openBefore = before.findings.filter((f) => OPENISH.includes(f.status));
     t.note(`snapshot: ${before.findings.length} findings, ${openBefore.length} open, ${before.events} events`);
 
-    // (1) The engine's first run (the instrumentation tick, about a minute after start) does the cleanup.
+    // (1) The engine's first run (the instrumentation tick, about a minute after start) does the cleanup - only while
+    // today (Sydney) is inside LCI_CLEANUP's window (LS-004); after it the engine skips the cleanup.
+    const win = cleanupWindow(c);
+    if (!win) return t.block("LCI_CLEANUP's label / windowDays not found in src/lib/findings/config.ts");
+    const inWindow = c.today <= win.last;
     let row = null;
-    for (let i = 0; i < 60 && !row; i++) { row = await db.findingCleanup.findUnique({ where: { label: "2026-11-25" } }); if (!row) await sleep(3000); }
-    if (!t.ok(!!row, "the cleanup ran on the engine's first run (FindingCleanup 2026-11-25)")) return;
-    t.ok((await db.findingCleanup.count()) === 1, "exactly one cleanup row - it never runs twice");
-    let byRule = {}; try { byRule = JSON.parse(row.byRule); } catch { /* */ }
-    t.note(`cleanup: closed ${row.closed}, left open ${row.left}; by rule ${JSON.stringify(byRule)}`);
+    if (inWindow) {
+      for (let i = 0; i < 60 && !row; i++) { row = await db.findingCleanup.findUnique({ where: { label: win.label } }); if (!row) await sleep(3000); }
+      if (!t.ok(!!row, `the cleanup ran on the engine's first run (FindingCleanup ${win.label})`)) return;
+      t.ok((await db.findingCleanup.count()) === 1, "exactly one cleanup row - it never runs twice");
+      let byRule = {}; try { byRule = JSON.parse(row.byRule); } catch { /* */ }
+      t.note(`cleanup: closed ${row.closed}, left open ${row.left}; by rule ${JSON.stringify(byRule)}`);
+    } else {
+      const snapRows = (() => { const s2 = new DatabaseSync(c.options.snapshot, { readOnly: true }); try { return Number(s2.prepare("select count(*) as n from FindingCleanup").get().n); } catch { return 0; } finally { s2.close(); } })();
+      await sleep(5000); // the engine has long had its first run by now (the server started before the first check)
+      t.ok((await db.findingCleanup.count()) === snapRows, `today (${c.today}) is past the cleanup's window (${win.label} to ${win.last}) - the engine wrote no cleanup row`);
+      t.note("(3) / (4) check what the one-off cleanup closed - not asserted after its window");
+    }
 
     // (2) Nothing deleted.
     const now = await db.finding.findMany({ select: { id: true, ruleCode: true, severity: true, audience: true, status: true, dedupeKey: true, subjectName: true, title: true, currentValue: true, projectId: true, outcomeResult: true } });
@@ -73,6 +93,7 @@ export default {
     t.ok(missing.length === 0, "every snapshot finding is still there (nothing deleted)", missing.map((f) => f.id).join(", "));
     t.ok((await db.findingEvent.count()) >= before.events, "every snapshot finding event is still there");
 
+    if (inWindow) {
     // (3) Logged reasons.
     const evs = await db.findingEvent.findMany({ where: { note: { startsWith: "Closed in the 25 Nov cleanup" } }, select: { findingId: true, action: true, note: true, toValue: true, by: true } });
     const closedIds = new Set(evs.map((e) => e.findingId));
@@ -110,6 +131,7 @@ export default {
       if (!p?.startDate || !first || Math.abs(daysBetween(p.startDate, first.date.toISOString().slice(0, 10))) <= 7) { mismatchOk = false; t.note(`DATE_START_MISMATCH within 7 days: ${f.subjectName}`); }
     }
     t.ok(mismatchOk, "every open DATE_START_MISMATCH is more than 7 days out");
+    } // inWindow
 
     // (5) The card. Seed a few findings (after the cleanup, so it can't close them).
     const tag = Date.now().toString(36).toUpperCase();

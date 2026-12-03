@@ -1,7 +1,8 @@
 // Runs once when the server starts. Background check (21 Oct 2026): every
 // minute, re-alert Ilies's phone about Urgent site requests still unopened,
-// send any request reminders that have come due, and remind supervisors
-// 20 minutes before finish when crew are still signed in, and pilot
+// send any request reminders that have come due, alert supervisors 15
+// minutes before their shift starts and at the finish when crew are still
+// signed in (2 Dec 2026), and pilot
 // supervisors at 19:00 when a job has no daily log.
 // The runtime check must be written exactly like this so the Node-only code
 // is left out of the edge build.
@@ -9,7 +10,8 @@ export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
     const { realertUnopenedUrgent } = await import("./lib/requestAlerts");
     const { alertDueReminders } = await import("./lib/requestReminders");
-    const { remindBeforeFinish } = await import("./lib/signOutReminders");
+    const { remindAtFinish } = await import("./lib/signOutReminders");
+    const { alertShiftStart } = await import("./lib/shiftStartAlert");
     const { recordWeeklySnapshot } = await import("./lib/insights/snapshot");
     const { runFindings } = await import("./lib/findings/store");
     const { nightlyXeroSync } = await import("./lib/xero/live/service");
@@ -40,8 +42,10 @@ export async function register() {
       realertUnopenedUrgent().catch((e) => console.error("re-alert check", e));
       // Ilies's reminders on non-urgent requests (23 Oct 2026).
       alertDueReminders().catch((e) => console.error("reminder check", e));
-      // Supervisors: crew still signed in 20 min before finish (24 Oct 2026).
-      remindBeforeFinish().catch((e) => console.error("sign-out reminder check", e));
+      // Supervisors (2 Dec 2026): 15 min before the start, "Good morning <First> - <site> starts at <start>." once per job per
+      // link (SHIFT_START_ALERT=off stops it); at the finish, crew still signed in (SIGNOUT_REMINDER=off stops it).
+      alertShiftStart().catch((e) => console.error("shift start alert", e instanceof Error ? e.message : "failed"));
+      remindAtFinish().catch((e) => console.error("sign-out reminder check", e instanceof Error ? e.message : "failed"));
       // Supervisors on the Daily log (every one with DAILY_LOG_PILOT_LINKS=all): no log by 19:00 (Task K). Off when it's empty.
       remindDailyLogs().catch((e) => console.error("daily log reminder check", e));
       // Controlled changes (LCI phase 4): proposals not decided in time expire. Nothing is pushed.
