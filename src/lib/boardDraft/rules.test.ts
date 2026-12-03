@@ -6,6 +6,7 @@ import {
   actorName, basedOnFor, buildOverlay, cleanText, dependents, describe, draftDateProblem, draftRef, draftsOffIn, findClashes, isLockedStatus,
   isOpenStatus, isStaleApply, mayDecide, mayDraft, maySeeWaiting, mayRead, parseOpInput, partWord, partialAlert, readyAlert, remapRefs,
   shouldRealert, DAILY_OP_CAP, REALERT_MS, STALE_APPLY_MS,
+  confirmTodayText, dayTag, dayWords, defaultDraftDay, didYouMeanText, draftHeading, needsTodayAck, nextWorkingDay, sydneyNow,
   type DraftOp, type LiveDay, type OpPayload,
 } from "./rules";
 
@@ -244,4 +245,58 @@ test("BD-008 / BD-009: a 300-a-day cap; every Admin / Manager may see a draft is
   for (const r of ["ADMIN", "MANAGER"]) assert.equal(maySeeWaiting(r), true, r);
   for (const r of ["COORDINATOR", "VIEWER", "DIRECTOR", "ACCOUNTS", "TIMESHEETS", "YARD", null]) assert.equal(maySeeWaiting(r), false, String(r));
   assert.equal(mayRead({ role: "MANAGER", email: "x@loboscontracting.com.au" }, OWNER), false, "seeing it's waiting is not reading it");
+});
+
+// ---------- which day (3 Dec 2026: Friday's draft was made and confirmed on Thursday's board) ----------
+
+test("next working day: Mon-Thu -> the next day; Fri, Sat, Sun -> Monday", () => {
+  assert.equal(nextWorkingDay("2026-12-03"), "2026-12-04"); // Thu -> Fri
+  assert.equal(nextWorkingDay("2026-12-04"), "2026-12-07"); // Fri -> Mon
+  assert.equal(nextWorkingDay("2026-12-05"), "2026-12-07"); // Sat -> Mon
+  assert.equal(nextWorkingDay("2026-12-06"), "2026-12-07"); // Sun -> Mon
+  assert.equal(nextWorkingDay("2026-12-07"), "2026-12-08"); // Mon -> Tue
+  assert.equal(nextWorkingDay("2026-12-31"), "2027-01-01"); // Thu -> Fri across the year
+});
+
+test("next working day from Sydney's day, not the server's UTC day", () => {
+  // 1am Friday in Sydney is still Thursday in UTC: the next working day is Monday, not Friday.
+  const fri1am = new Date("2026-12-03T14:00:00Z");
+  assert.equal(sydneyNow(fri1am).date, "2026-12-04");
+  assert.equal(nextWorkingDay(sydneyNow(fri1am).date), "2026-12-07");
+  // 7:36pm Thursday in Sydney (when the draft was confirmed) -> Friday.
+  const thuEve = new Date("2026-12-03T08:36:00Z");
+  assert.equal(sydneyNow(thuEve).date, "2026-12-03");
+  assert.equal(nextWorkingDay(sydneyNow(thuEve).date), "2026-12-04");
+});
+
+test("the page's day: a later day's open draft (the earliest), else the next working day - never today", () => {
+  const today = "2026-12-03";
+  assert.equal(defaultDraftDay(today, []), "2026-12-04");
+  assert.equal(defaultDraftDay(today, [{ date: today, status: "OPEN" }]), "2026-12-04", "today's open draft doesn't pull the page to today");
+  assert.equal(defaultDraftDay(today, [{ date: "2026-12-09", status: "READY" }, { date: "2026-12-08", status: "SENT_BACK" }]), "2026-12-08");
+  assert.equal(defaultDraftDay(today, [{ date: "2026-12-08", status: "STOPPED" }]), "2026-12-08");
+  for (const st of ["CONFIRMED", "DISCARDED", "PARTIAL", "APPLYING"]) assert.equal(defaultDraftDay(today, [{ date: "2026-12-08", status: st }]), "2026-12-04", st);
+  assert.equal(defaultDraftDay("2026-12-04", []), "2026-12-07", "on a Friday it opens Monday");
+});
+
+test("the day in words: 'Draft for FRIDAY 4 DECEMBER', Today / Tomorrow tags", () => {
+  assert.equal(dayWords("2026-12-04"), "FRIDAY 4 DECEMBER");
+  assert.equal(draftHeading("2026-12-04"), "Draft for FRIDAY 4 DECEMBER");
+  assert.equal(draftHeading("2026-12-04", "2026-12-03"), "Draft for FRIDAY 4 DECEMBER (Tomorrow)");
+  assert.equal(draftHeading("2026-12-03", "2026-12-03"), "Draft for THURSDAY 3 DECEMBER (Today)");
+  assert.equal(dayTag("2026-12-07", "2026-12-03"), null);
+  const a = readyAlert("Alex Smith", "2026-12-04", 34, "2026-12-03");
+  assert.equal(a.title, "Alex's draft for Fri 4 Dec - 34 changes");
+  assert.match(a.body, /^Draft for FRIDAY 4 DECEMBER \(Tomorrow\)\. Not live yet/);
+  assert.doesNotMatch(JSON.stringify(a), /\$/);
+});
+
+test("today checks: the questions, and the server's ackToday rule", () => {
+  assert.equal(needsTodayAck("2026-12-03", "2026-12-03"), true);
+  assert.equal(needsTodayAck("2026-12-02", "2026-12-03"), true);
+  assert.equal(needsTodayAck("2026-12-04", "2026-12-03"), false);
+  assert.equal(didYouMeanText("2026-12-03", "2026-12-03"), "This draft is for TODAY (Thu 3 Dec) – did you mean Fri 4 Dec?");
+  assert.equal(didYouMeanText("2026-12-04", "2026-12-04"), "This draft is for TODAY (Fri 4 Dec) – did you mean Mon 7 Dec?");
+  assert.equal(confirmTodayText("2026-12-03", "2026-12-03", 19 * 60 + 36), "This draft changes TODAY's board (Thu 3 Dec), which is already under way – confirm anyway?");
+  assert.equal(confirmTodayText("2026-12-03", "2026-12-03", 4 * 60 + 59), "This draft changes TODAY's board (Thu 3 Dec) – confirm anyway?");
 });

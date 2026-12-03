@@ -26,9 +26,12 @@
 //       Stop here -> PARTIAL with "1 of 3", openDate cleared, a PARTIAL event with the counts.
 //   (12) BD-007 a live day brief with "$450" -> the draft view still answers 200 (coordinator and owner) with no $ figure.
 //   (13) BD-008 over 300 drafted changes in a Sydney day -> 429.
+//   (14) Which day (3 Dec 2026): a draft for TODAY can't be confirmed without { ackToday: true } (409 DRAFT_IS_TODAY,
+//       nothing applied); with it, it applies. (The page's default day is the unit-tested nextWorkingDay /
+//       defaultDraftDay in rules.test.ts.)
 // Every reply the coordinator gets is money-free.
-// WRITES (test copy only, tagged "RC121 <tag>"): four projects, four people, jobs on a Wed / Thu about 160 days ahead,
-// two drafts (one confirmed, one discarded) and their live changes.
+// WRITES (test copy only, tagged "RC121 <tag>"): four projects, five people, jobs on a Wed / Thu about 160 days ahead
+// and one today, drafts (confirmed, discarded, partly confirmed, today's) and their live changes.
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import path from "node:path";
 import { noMoney } from "../lib/context.mjs";
@@ -277,6 +280,28 @@ export default {
     const mv = await c.json(`/api/board-drafts?date=${D}`, "COORDINATOR");
     t.ok(mv.status === 200 && noMoney(JSON.stringify(mv.body)), "BD-007: the coordinator's draft view answers 200 with the $ figure taken out", `got ${mv.status}`);
     t.status(await c.get(`/api/board-drafts?date=${D}`, "OWNER"), 200, "BD-007: the owner's draft view answers 200 too");
+
+    // ---- (14) a draft for TODAY needs "confirm anyway" (DRAFT_IS_TODAY) ----
+    const todayDrafts = await db.boardDraft.count({ where: { date: c.today, openDate: { not: null } } });
+    if (todayDrafts) t.note(`the snapshot already has an open draft for today (${c.today}) - (14) skipped`);
+    else {
+      const JT = await job(P1, c.today);
+      const tOp = await c.post("/api/board-drafts/ops", "COORDINATOR", { date: c.today, kind: "SET_BRIEF", jobRef: JT.id, dayBrief: `${tag} today's brief` });
+      t.status(tOp, 201, "the coordinator drafts a change on today's board (a server can't tell he meant tomorrow)");
+      const tv = (await c.json(`/api/board-drafts?date=${c.today}`, "OWNER")).body;
+      const tId = tv?.draft?.id;
+      t.status(await c.post(`/api/board-drafts/${tId}/ready`, "COORDINATOR", {}), 200, "today's draft is ready");
+      const tv2 = (await c.json(`/api/board-drafts?date=${c.today}`, "OWNER")).body;
+      const noAck = await c.post(`/api/board-drafts/${tId}/confirm`, "OWNER", { seen: seenOf(tv2) });
+      const na = await noAck.json().catch(() => null);
+      t.ok(noAck.status === 409 && na?.code === "DRAFT_IS_TODAY" && /TODAY's board/.test(na?.error ?? ""), "a confirm on today's draft without ackToday -> 409 DRAFT_IS_TODAY", `got ${noAck.status} ${na?.code}`);
+      t.ok((await db.job.findUnique({ where: { id: JT.id } }))?.dayBrief == null && !(await db.boardDraftEvent.count({ where: { draftId: tId, kind: "APPLIED" } })), "nothing was applied");
+      const withAck = await c.post(`/api/board-drafts/${tId}/confirm`, "OWNER", { seen: seenOf(tv2), ackToday: true });
+      const wa = await withAck.json().catch(() => null);
+      t.ok(withAck.status === 200 && wa?.applied === 1, "with ackToday: true it applies", `got ${withAck.status} ${JSON.stringify(wa)?.slice(0, 200)}`);
+      t.ok((await db.job.findUnique({ where: { id: JT.id } }))?.dayBrief === `${tag} today's brief`, "today's brief is on the live board");
+      t.ok(!(await c.post(`/api/board-drafts/${draftId}/confirm`, "OWNER", { seen: seenOf(v), ackToday: true })).ok, "ackToday changes nothing else (a decided draft still can't be confirmed)");
+    }
 
     // ---- (13) BD-008: 300 drafted changes a login a Sydney day ----
     const coord = c.users.COORDINATOR;

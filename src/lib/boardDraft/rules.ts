@@ -12,6 +12,7 @@ import { assertNoMoney } from "../moneyGuard";
 import { stripMoney } from "../dailyLog/money";
 import { timeTextProblem } from "../shiftTimes";
 import { UNSAFE_TEXT } from "../unsafeText";
+import { sydney } from "../boardGuard/rules";
 
 export const DRAFT_SWITCH = "BOARD_DRAFTS"; // BOARD_DRAFTS=off -> every draft route 503, the page says it's off
 export const draftsOffIn = (env: Record<string, string | undefined>) => (env[DRAFT_SWITCH] ?? "").trim().toLowerCase() === "off";
@@ -456,9 +457,9 @@ const first = (name: string) => (name || "").trim().split(/\s+/)[0] || "The coor
 export const DAY_LABEL = (iso: string) =>
   new Intl.DateTimeFormat("en-AU", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(`${iso}T12:00:00Z`)).replace(",", "");
 export const changesWord = (n: number) => `${n} change${n === 1 ? "" : "s"}`;
-export const readyAlert = (by: string, date: string, n: number) => ({
+export const readyAlert = (by: string, date: string, n: number, today?: string) => ({
   title: `${first(by)}'s draft for ${DAY_LABEL(date)} - ${changesWord(n)}`,
-  body: "Not live yet - open it to confirm, send back or discard.",
+  body: `${draftHeading(date, today)}. Not live yet - open it to confirm, send back or discard.`,
 });
 export const sentBackAlert = (owner: string, date: string, note: string) => ({
   title: `${first(owner)} sent back your draft for ${DAY_LABEL(date)}`,
@@ -478,3 +479,45 @@ export const shouldRealert = (alertedAt: Date | null, now: Date) => !alertedAt |
 // The name a confirmed change is recorded under in the board history: the owner, on the coordinator's draft.
 export const actorName = (owner: string, by: string) => `${owner} (${first(by)}'s draft)`;
 export { first as firstName };
+
+// ---------- which day (3 Dec 2026, Ilies: "Yes, build it") ----------
+// Alex drafted Friday's changes on Thursday's board - the page opened on today - and they were confirmed onto Thursday.
+// The page now opens on the next working day, says the day in large type, and asks before a draft for today.
+const WEEKDAY = (iso: string) => new Date(`${iso}T12:00:00Z`).getUTCDay(); // 0 Sun .. 6 Sat
+// The next working day after a Sydney day: Mon-Thu -> the next day; Fri, Sat, Sun -> Monday.
+export const nextWorkingDay = (today: string) => addDays(today, ({ 5: 3, 6: 2 } as Record<number, number>)[WEEKDAY(today)] ?? 1);
+export const DRAFT_PICK_STATUSES = ["OPEN", "READY", "SENT_BACK", "STOPPED"] as const;
+// The day /board-draft opens on (no ?date=): an open draft for a later day (the earliest), else the next working day.
+export function defaultDraftDay(today: string, drafts: { date: string; status: string }[]): string {
+  const later = drafts.filter((d) => d.date > today && (DRAFT_PICK_STATUSES as readonly string[]).includes(d.status)).map((d) => d.date).sort();
+  return later[0] ?? nextWorkingDay(today);
+}
+// "FRIDAY 4 DECEMBER"
+export const dayWords = (iso: string) => {
+  const p = new Intl.DateTimeFormat("en-AU", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }).formatToParts(new Date(`${iso}T12:00:00Z`));
+  const g = (t: string) => p.find((x) => x.type === t)?.value ?? "";
+  return `${g("weekday")} ${g("day")} ${g("month")}`.toUpperCase();
+};
+export const dayTag = (iso: string, today: string) => (iso === today ? "Today" : iso === addDays(today, 1) ? "Tomorrow" : null);
+// "Draft for FRIDAY 4 DECEMBER (Tomorrow)" - the page heading, the owner's confirm panel, the card and the ready push.
+export const draftHeading = (iso: string, today?: string) => {
+  const tag = today ? dayTag(iso, today) : null;
+  return `Draft for ${dayWords(iso)}${tag ? ` (${tag})` : ""}`;
+};
+// A draft for today (or an earlier day) needs the owner's "confirm anyway" - on the server too (409 DRAFT_IS_TODAY).
+export const needsTodayAck = (date: string, today: string) => date <= today;
+export const DAY_UNDER_WAY_MINUTES = 5 * 60; // a day is "already under way" from 5am Sydney
+export const sydneyNow = (d = new Date()) => sydney(d);
+// Alex's first change of a session on a draft for today or an earlier day.
+export const didYouMeanText = (date: string, today: string) => {
+  const next = nextWorkingDay(today);
+  return date === today
+    ? `This draft is for TODAY (${DAY_LABEL(date)}) – did you mean ${DAY_LABEL(next)}?`
+    : `This draft is for ${DAY_LABEL(date)}, which has gone – did you mean ${DAY_LABEL(next)}?`;
+};
+// The owner's Confirm on a draft for today / an earlier day.
+export const confirmTodayText = (date: string, today: string, nowMinutes: number) =>
+  date < today
+    ? `This draft changes ${DAY_LABEL(date)}'s board, which has gone – confirm anyway?`
+    : `This draft changes TODAY's board (${DAY_LABEL(date)})${nowMinutes >= DAY_UNDER_WAY_MINUTES ? ", which is already under way" : ""} – confirm anyway?`;
+export const DRAFT_IS_TODAY = "DRAFT_IS_TODAY";

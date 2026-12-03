@@ -937,6 +937,15 @@ business, without becoming unnecessarily complicated.
   BD-007 the draft view has amounts taken out for everyone (then assertNoMoney); BD-008 300 drafted changes a login a
   Sydney day (429); BD-009 every Admin / Manager login sees the banner and the Export warning (still sends) from
   `/api/board-drafts/summary` with date / status / count / first name only (`full:false`) - never the contents.
+  **Which day** (3 Dec 2026, Ilies: "Yes, build it" - Alex drafted 34 changes meant for Friday on Thursday's board because
+  the page opened on today, and they were confirmed onto Thursday): `/board-draft` with no `?date=` opens on the next
+  working day (Mon-Thu -> the next day, Fri / Sat / Sun -> Monday; Sydney) or, if there is one, the earliest later day
+  with an open draft (OPEN / READY / SENT_BACK / STOPPED) - `nextWorkingDay` / `defaultDraftDay` in `rules.ts`; a `?date=`
+  still wins. The day is in large type ("Draft for FRIDAY 4 DECEMBER", Today / Tomorrow tag) on the page, the owner's
+  decision panel, the coordinator card and the "Ready for Ilies" push body. Alex's first change of a session on a draft
+  for today asks "did you mean <next working day>?" ("Go to <day>" switches, "Yes, today" lasts 30 minutes); the owner's
+  Confirm / Carry on on a draft for today or earlier asks "... TODAY's board ..., which is already under way (from 5am) -
+  confirm anyway?", and the server refuses it without `{ ackToday: true }` (409 DRAFT_IS_TODAY).
 - **Shift alerts** (2 Dec 2026, Ilies: "An alert 15 minutes before your shift starts, and at the finish time if anyone
   is still signed in"): the sign-out reminder moved from 20 minutes before the finish to **the finish time**
   (`src/lib/signOutReminders.ts remindAtFinish`, kind `SIGNOUT_END`, up to an hour after; a job that already had a
