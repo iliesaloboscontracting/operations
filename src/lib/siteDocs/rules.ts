@@ -215,26 +215,50 @@ export const alreadySigned = (signedKeys: Iterable<string>, key: string) => {
   return signerKeys(key).some((k) => have.has(k));
 };
 export const subbieAlreadySigned = (signedKeys: Iterable<string>, s: { name: string; company: string }) => alreadySigned(signedKeys, subbieKey(s));
-// A typed name that is an ACTIVE Labour-register person's (normalised): staff sign in on the QR and are picked from the
-// crew list - they can't skip the sign-in by being typed.
+// Matching a typed name against staff (SS-001 / SS-002, 3 Dec 2026): accents dropped (NFKD, marks removed), lower
+// case, then either the letters and digits run together ("FirstSurname" = "First Surname" = "first-surname") or the
+// same words in any order ("Surname First"). Only for the staff / self / Lobos checks - norm, subbieKey and personKey
+// are unchanged.
+export const staffMatchKey = (s: string) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+export const staffWords = (s: string) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).sort().join(" ");
+export const namesMatch = (a: string | null | undefined, b: string | null | undefined) => {
+  if (!a || !b) return false;
+  const ka = staffMatchKey(a);
+  if (ka.length < 2) return false;
+  return ka === staffMatchKey(b) || staffWords(a) === staffWords(b);
+};
+// A typed name that is an ACTIVE Labour-register person's: staff sign in on the QR and are picked from the crew list -
+// they can't skip the sign-in by being typed.
 export const isStaffName = (name: string, staffNames: Iterable<string>) => {
-  const n = norm(name);
-  if (!n) return false;
-  for (const s of staffNames) if (norm(s) === n) return true;
+  for (const s of staffNames) if (namesMatch(name, s)) return true;
   return false;
 };
-export const sameName = (a: string | null | undefined, b: string | null | undefined) => !!norm(a) && norm(a) === norm(b);
+export const sameName = (a: string | null | undefined, b: string | null | undefined) => namesMatch(a, b);
+// SS-003: a company that is Lobos ("Lobos Contracting", "LOBOS", "lobos-demolition") - Lobos people sign in on the QR.
+export const isLobosCompany = (company: string) => staffMatchKey(company).includes("lobos");
 export const SUBBIE_STAFF = (name: string) => `${name} is Lobos staff - sign them in on the QR first, then pick them from the crew list.`;
+export const SUBBIE_LOBOS = "Lobos staff sign in on the QR - sign them in first, then pick them from the crew list.";
 export const SUBBIE_SELF = "That's you - sign as the supervisor instead.";
 export const SUBBIE_DONE = (name: string) => `${name} has already signed`;
 export const SUBBIE_CAP = `That's ${LIMITS.perLinkDay.subbies} people added by name today on this link - call the office.`;
+export const SUBBIE_PLAIN = (what: "name" | "company") => `Use plain letters for the ${what}.`;
 const UNSAFE_REFUSED = "Use plain letters - there's a hidden or control character in it.";
+// SS-001: characters that show as nothing (combining grapheme joiner, variation selectors, Hangul fillers, ...).
+const DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/u;
+// SS-001: Latin letters mixed with Cyrillic or Greek look-alikes ("Jоe" with a Cyrillic о) - a name that looks like
+// staff but isn't. A name all in one script is fine.
+const LATIN_LETTER = /\p{Script=Latin}/u;
+const CYRILLIC_GREEK_LETTER = /(?=\p{L})[\p{Script=Cyrillic}\p{Script=Greek}]/u;
+export const mixesScripts = (s: string) => LATIN_LETTER.test(s) && CYRILLIC_GREEK_LETTER.test(s);
 // The supervisor's typed name / company / trade, checked: lengths (name and company 2-80, trade up to 40), no amounts,
 // no control / zero-width / bidi / invisible characters, and a name and company with real letters or digits in them.
 export function parseSubbie(raw: unknown): SubbieInput | Err {
   const t = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   const rawText = [t.name, t.company, t.trade].filter((x): x is string => typeof x === "string");
   if (rawText.some((x) => UNSAFE_TEXT.test(x))) return { error: UNSAFE_REFUSED };
+  if (rawText.some((x) => DEFAULT_IGNORABLE.test(x))) return { error: UNSAFE_REFUSED };
+  if (typeof t.name === "string" && mixesScripts(t.name)) return { error: SUBBIE_PLAIN("name") };
+  if (typeof t.company === "string" && mixesScripts(t.company)) return { error: SUBBIE_PLAIN("company") };
   const name = line(t.name, LIMITS.subbieName + 1);
   const company = line(t.company, LIMITS.subbieCompany + 1);
   const trade = line(t.trade, LIMITS.subbieTrade + 1);
@@ -244,16 +268,21 @@ export function parseSubbie(raw: unknown): SubbieInput | Err {
   if (company.length < 2 || norm(company).length < 2) return { error: "Type their company." };
   if (company.length > LIMITS.subbieCompany) return { error: `The company - at most ${LIMITS.subbieCompany} characters.` };
   if (trade.length > LIMITS.subbieTrade) return { error: `The trade - at most ${LIMITS.subbieTrade} characters.` };
-  if ([name, company, trade].some((x) => UNSAFE_TEXT.test(x))) return { error: UNSAFE_REFUSED };
+  if ([name, company, trade].some((x) => UNSAFE_TEXT.test(x) || DEFAULT_IGNORABLE.test(x))) return { error: UNSAFE_REFUSED };
   return { name, company, trade: trade || null };
 }
-// Who may be added by name on this link right now: not staff, not the link's own person, not already on it.
-export function subbieRefusal(s: SubbieInput, o: { staffNames: Iterable<string>; selfName: string | null; signedKeys: Iterable<string> }): string | null {
-  if (o.selfName && sameName(s.name, o.selfName)) return SUBBIE_SELF;
-  if (isStaffName(s.name, o.staffNames)) return SUBBIE_STAFF(s.name);
-  if (subbieAlreadySigned(o.signedKeys, s)) return SUBBIE_DONE(s.name);
+// Who may be added by name on this link right now: not the link's own person, not a Lobos company, not staff, not
+// already on it. STAFF and LOBOS refusals count toward the link's 60 a day (SS-004 - `refusalCounts`).
+export type SubbieRefusalCode = "SELF" | "LOBOS" | "STAFF" | "DONE";
+export function checkSubbie(s: SubbieInput, o: { staffNames: Iterable<string>; selfName: string | null; signedKeys: Iterable<string> }): { code: SubbieRefusalCode; error: string } | null {
+  if (o.selfName && namesMatch(s.name, o.selfName)) return { code: "SELF", error: SUBBIE_SELF };
+  if (isLobosCompany(s.company)) return { code: "LOBOS", error: SUBBIE_LOBOS };
+  if (isStaffName(s.name, o.staffNames)) return { code: "STAFF", error: SUBBIE_STAFF(s.name) };
+  if (subbieAlreadySigned(o.signedKeys, s)) return { code: "DONE", error: SUBBIE_DONE(s.name) };
   return null;
 }
+export const subbieRefusal = (s: SubbieInput, o: Parameters<typeof checkSubbie>[1]): string | null => checkSubbie(s, o)?.error ?? null;
+export const refusalCounts = (code: SubbieRefusalCode) => code === "STAFF" || code === "LOBOS";
 // The day's cap on people added by name (per link, Sydney day): what's already there plus this send.
 export const overSubbieCap = (today: number, adding: number) => adding > 0 && today + adding > LIMITS.perLinkDay.subbies;
 

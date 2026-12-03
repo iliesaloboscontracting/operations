@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Check, ChevronLeft, PenLine, UserPlus } from "lucide-react";
 import SignaturePad from "./SignaturePad";
+import { serverErrorMessage } from "@/lib/apiFetch";
 import type { LinkCrewDTO } from "@/lib/siteDocs/store";
 
 // Crew sign-on on the supervisor's phone (site documents, Ilies 25 Nov 2026): a worker taps their name from TODAY's
@@ -45,6 +46,14 @@ export const subbieText = (s: Subbie) => `${s.name.trim()} (${s.company.trim()}$
 const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 export const sameSubbie = (a: Subbie, b: Subbie) => norm(a.name) === norm(b.name) && norm(a.company) === norm(b.company);
 
+// Ask the server about a name before the person reads and signs (same rules as Send: not Lobos staff, not a Lobos
+// company, not you, not already signed, the day's 60). Send still checks again. null = fine.
+export async function checkByName(api: string, s: Subbie, extra: Record<string, string> = {}): Promise<string | null> {
+  const r = await fetch(`${api}/documents/subcontractor`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ subcontractor: s, ...extra }) }).catch(() => null);
+  if (!r) return "No signal - try again.";
+  return r.ok ? null : serverErrorMessage(r, "Couldn't check that name - try again.");
+}
+
 export function AddByNameButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   return (
     <button type="button" disabled={disabled} onClick={onClick} className={`${secondary} mt-2 disabled:opacity-40`}>
@@ -53,8 +62,20 @@ export function AddByNameButton({ onClick, disabled }: { onClick: () => void; di
   );
 }
 
-export function AddByNameForm({ onNext, onCancel, error }: { onNext: (s: Subbie) => void; onCancel: () => void; error?: string | null }) {
+export function AddByNameForm({ onNext, onCancel, error, check }: { onNext: (s: Subbie) => void; onCancel: () => void; error?: string | null; check?: (s: Subbie) => Promise<string | null> }) {
   const [s, setS] = useState<Subbie>({ name: "", company: "", trade: "" });
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const next = async () => {
+    const sub = { name: s.name.trim(), company: s.company.trim(), trade: s.trade.trim() };
+    if (check) {
+      setBusy(true); setRefused(null);
+      const no = await check(sub);
+      setBusy(false);
+      if (no) return setRefused(no);
+    }
+    onNext(sub);
+  };
   const missing = s.name.trim().length < 2 ? "Type their full name." : s.company.trim().length < 2 ? "Type their company." : /[$＄﹩]/.test(`${s.name}${s.company}${s.trade}`) ? "Leave prices and amounts off." : null;
   return (
     <div className="space-y-4">
@@ -69,8 +90,8 @@ export function AddByNameForm({ onNext, onCancel, error }: { onNext: (s: Subbie)
         <label className="block"><span className="mb-1 block text-sm text-gray-300">Trade (optional)</span>
           <input className={input} maxLength={40} autoComplete="off" placeholder="e.g. Electrician" value={s.trade} onChange={(e) => setS({ ...s, trade: e.target.value })} /></label>
       </div>
-      {error && <div className="rounded-xl bg-red-900/30 px-4 py-3 text-sm text-red-300">{error}</div>}
-      <button className={primary} disabled={!!missing} onClick={() => onNext({ name: s.name.trim(), company: s.company.trim(), trade: s.trade.trim() })}>Next - hand them the phone</button>
+      {(refused ?? error) && <div className="rounded-xl bg-red-900/30 px-4 py-3 text-sm text-red-300">{refused ?? error}</div>}
+      <button className={primary} disabled={!!missing || busy} onClick={next}>{busy ? "Checking..." : "Next - hand them the phone"}</button>
       {missing && <p className="text-center text-xs text-amber-300">{missing}</p>}
     </div>
   );

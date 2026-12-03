@@ -3325,6 +3325,19 @@ model SiteDocSignature {
   @@index([siteLinkId, createdAt])
 }
 
+// A subcontractor add-by-name refused because the name is Lobos staff or the company is Lobos (SS-004, 3 Dec 2026):
+// counted toward the link's 60 added by name a Sydney day, so typing names to probe the staff list is limited too.
+// Append-only (created, never changed or deleted); no typed text kept - just the link, why and where.
+model SubbieRefusal {
+  id         String   @id @default(cuid())
+  siteLinkId String
+  reason     String // STAFF | LOBOS
+  area       String // SWMS | RECORD | LATE | CHECK
+  createdAt  DateTime @default(now())
+
+  @@index([siteLinkId, createdAt])
+}
+
 // The office's toolbox talk "topic of the week" for every site (title, points, optional PDF - a SiteDocFile TOPIC).
 // Setting it again for the same week is a new row; the newest row for a week is the one used.
 model SiteDocTopic {

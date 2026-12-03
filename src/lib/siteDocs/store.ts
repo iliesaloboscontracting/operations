@@ -7,6 +7,8 @@
 // Every typed word is untrusted data - stored and shown as text, never acted on. No price anywhere.
 // Subcontractors added by name (3 Dec 2026, Ilies: "Add by name") sign the SWMS, a pre-start or a toolbox talk with no
 // sign-in: a SUBCONTRACTOR signature row and nothing else - no SiteAttendance, no hours, no phone binding.
+// SS-004: a name refused as Lobos staff (or a Lobos company) is a SubbieRefusal row (append-only, no typed text) and
+// counts toward the link's 60 added by name a day - checkSubbieOnLink lets the phone check a name before anyone signs.
 import { prisma } from "../prisma";
 import { resolveLink, type ResolvedLink } from "../siteLinks";
 import { loggableJobs } from "../dailyLog/store";
@@ -18,8 +20,8 @@ import { readSiteDocFile } from "./files";
 import { readSignature, type Signature } from "./checks";
 import {
   LIMITS, SAME_SIGNATURE, SUBBIE_CAP, SUBBIE_DONE, SUBBIE_ROLE, allDifferent, allocateNumber, alreadySigned, crewList, currentSwms, lateSignOnJobs, linkMayUse, mondayOf,
-  overSubbieCap, parseRecord, parseSignOn, personKey, pickCrew, recordLabel, signerKeys, subbieKey, subbieRefusal, sydneyDay, topicLabel,
-  type CrewRow, type PrestartInput, type SubbieInput, type ToolboxInput,
+  checkSubbie, overSubbieCap, parseRecord, parseSignOn, parseSubbie, personKey, pickCrew, recordLabel, refusalCounts, signerKeys, subbieKey, sydneyDay, topicLabel,
+  type CrewRow, type PrestartInput, type SubbieInput, type SubbieRefusalCode, type ToolboxInput,
 } from "./rules";
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
@@ -77,14 +79,27 @@ const crewCompany = (c: { resourceId: string | null; company: string | null }) =
 async function staffNames(): Promise<string[]> {
   return (await prisma.resource.findMany({ where: { type: "PERSONNEL", active: true }, select: { name: true }, take: 5000 })).map((r) => r.name);
 }
-// People this link added by name today (Sydney), across SWMS sign-ons and pre-start / toolbox talk signatures.
+// People this link added by name today (Sydney), across SWMS sign-ons and pre-start / toolbox talk signatures, plus
+// the add-by-name attempts refused as staff / a Lobos company (SS-004).
 async function subbiesToday(linkId: string, now: Date) {
   const since = { gte: sydneyMidnight(sydneyDay(now)) };
-  const [a, b] = await Promise.all([
+  const [a, b, c] = await Promise.all([
     prisma.swmsSignature.count({ where: { siteLinkId: linkId, role: SUBBIE_ROLE, createdAt: since } }),
     prisma.siteDocSignature.count({ where: { siteLinkId: linkId, role: SUBBIE_ROLE, createdAt: since } }),
+    prisma.subbieRefusal.count({ where: { siteLinkId: linkId, createdAt: since } }),
   ]);
-  return a + b;
+  return a + b + c;
+}
+type SubbieArea = "SWMS" | "RECORD" | "LATE" | "CHECK";
+// A refused add-by-name: SELF / DONE just answer; STAFF / LOBOS are written down (one at a time, counted toward the 60)
+// and answer 400 - or 429 once the day's 60 are used up (then nothing more is written).
+function refuseSubbie(linkId: string, r: { code: SubbieRefusalCode; error: string }, area: SubbieArea, now: Date): Promise<Fail> {
+  if (!refusalCounts(r.code)) return Promise.resolve({ error: r.error, status: r.code === "DONE" ? 409 : 400 });
+  return serial(async (): Promise<Fail> => {
+    if (overSubbieCap(await subbiesToday(linkId, now), 1)) return { error: SUBBIE_CAP, status: 429 };
+    await prisma.subbieRefusal.create({ data: { siteLinkId: linkId, reason: r.code, area } });
+    return { error: r.error, status: 400 };
+  });
 }
 // The row fields for a subcontractor added by name: no sign-in, no resource - nothing else in Operations is touched.
 const subbieFields = (s: SubbieInput) => ({
@@ -284,8 +299,8 @@ export async function signSwms(link: ResolvedLink, body: Record<string, unknown>
   if (p.supervisor) who = { key: `R:${link.person.id}`, resourceId: link.person.id, attendanceId: null, name: link.person.name, company: null, trade: null, role: "SUPERVISOR" };
   else if (p.sub) {
     // A subcontractor added by name (3 Dec 2026): not staff, not this link's own person - no sign-in is made.
-    const no = subbieRefusal(p.sub, { staffNames: await staffNames(), selfName: link.person.name, signedKeys: [] });
-    if (no) return { error: no, status: 400 };
+    const no = checkSubbie(p.sub, { staffNames: await staffNames(), selfName: link.person.name, signedKeys: [] });
+    if (no) return refuseSubbie(link.id, no, "SWMS", now);
     const f = subbieFields(p.sub);
     who = { key: f.personKey, resourceId: null, attendanceId: null, name: f.name, company: f.company, trade: f.trade, role: SUBBIE_ROLE };
   } else {
@@ -322,14 +337,14 @@ export async function signSwms(link: ResolvedLink, body: Record<string, unknown>
 // A crew member picked from today's sign-ins (c), or a subcontractor added by name (sub, 3 Dec 2026) - and the signature.
 type CheckedCrew = { c: Crew; sub: null; sig: Signature } | { c: null; sub: SubbieInput; sig: Signature };
 const checkedKey = (x: CheckedCrew) => (x.c ? personKey(x.c) : subbieKey(x.sub));
-async function checkCrewSigs(jobId: string, self: { id: string | null; name: string }, list: { attendanceId: string | null; sub: SubbieInput | null; signature: string }[]): Promise<CheckedCrew[] | { error: string }> {
+async function checkCrewSigs(jobId: string, self: { id: string | null; name: string }, list: { attendanceId: string | null; sub: SubbieInput | null; signature: string }[]): Promise<CheckedCrew[] | { error: string; refused?: { code: SubbieRefusalCode; error: string } }> {
   const crew = await crewOf(jobId, self.id);
   const staff = list.some((x) => x.sub) ? await staffNames() : [];
   const out: CheckedCrew[] = [];
   for (const x of list) {
     if (x.sub) {
-      const no = subbieRefusal(x.sub, { staffNames: staff, selfName: self.name, signedKeys: [] });
-      if (no) return { error: no };
+      const no = checkSubbie(x.sub, { staffNames: staff, selfName: self.name, signedKeys: [] });
+      if (no) return { error: no.error, refused: no };
       const sig = readSignature(x.signature, x.sub.name);
       if ("error" in sig) return sig;
       out.push({ c: null, sub: x.sub, sig });
@@ -362,7 +377,7 @@ export async function sendRecord(link: ResolvedLink, body: Record<string, unknow
   const job = await docJob(link, p.jobId, now);
   if (!job) return { error: "That job isn't one of yours today.", status: 403 };
   const crew = await checkCrewSigs(job.id, { id: link.person.id, name: link.person.name }, p.crew);
-  if ("error" in crew) return { error: crew.error, status: 400 };
+  if ("error" in crew) return crew.refused ? refuseSubbie(link.id, crew.refused, "RECORD", now) : { error: crew.error, status: 400 };
   const sup = readSignature(p.supervisorSignature, "Supervisor");
   if ("error" in sup) return { error: sup.error, status: 400 };
   if (!allDifferent([...crew.map((x) => x.sig), sup])) return { error: SAME_SIGNATURE, status: 400 };
@@ -430,8 +445,8 @@ export async function lateSignOn(link: ResolvedLink, recordId: string, body: Rec
   // Who: one of the crew on one of those jobs - or a subcontractor added by name (3 Dec 2026; no sign-in is made).
   let fields: { role: string; personKey: string; resourceId: string | null; attendanceId: string | null; name: string; company: string | null; trade: string | null };
   if (p.sub) {
-    const no = subbieRefusal(p.sub, { staffNames: await staffNames(), selfName: link.person.name, signedKeys: [] });
-    if (no) return { error: no, status: 400 };
+    const no = checkSubbie(p.sub, { staffNames: await staffNames(), selfName: link.person.name, signedKeys: [] });
+    if (no) return refuseSubbie(link.id, no, "LATE", now);
     fields = subbieFields(p.sub);
   } else {
     let c: Awaited<ReturnType<typeof crewOf>>[number] | { error: string } = { error: "Pick the person from today's crew." };
@@ -465,6 +480,37 @@ export async function lateSignOn(link: ResolvedLink, recordId: string, body: Rec
   if (done !== true) return done;
   const r = await prisma.siteDocRecord.findUnique({ where: { id: rec.id }, select: RECORD_SELECT });
   return { record: linkRecord(r!, await crewOf(job.id, link.person.id)) };
+}
+
+// ---------- checking a name before anyone signs (3 Dec 2026) ----------
+
+// POST on the link: { subcontractor, recordId? | jobId + fileId? } - the same rules as the sign-on itself (fields, not
+// this link's person, not a Lobos company, not staff, not already on that record / SWMS version, the day's 60), so the
+// phone can say "no" before the person reads and signs. Staff / Lobos refusals are counted exactly as at Send. Nothing
+// is signed or saved here except that refusal row; Send and the sign-ons check everything again.
+export async function checkSubbieOnLink(link: ResolvedLink, body: Record<string, unknown>, now = new Date()): Promise<{ ok: true; subcontractor: SubbieInput } | Fail> {
+  if (!linkMayUse(link)) return { error: "This link can't do that.", status: 403 };
+  const s = parseSubbie(body.subcontractor);
+  if ("error" in s) return { error: s.error, status: 400 };
+  let signedKeys: string[] = [];
+  if (body.recordId !== undefined) {
+    const recordId = typeof body.recordId === "string" ? body.recordId : "";
+    if (!/^[a-z0-9]{10,40}$/.test(recordId)) return { error: "not found", status: 404 };
+    const rec = await prisma.siteDocRecord.findUnique({ where: { id: recordId }, select: { id: true, jobId: true, kind: true, projectId: true, week: true } });
+    if (!rec) return { error: "not found", status: 404 };
+    if (!lateSignOnJobs(rec, await docJobs(link, now)).length) return { error: "That isn't one of your jobs.", status: 403 };
+    signedKeys = (await prisma.siteDocSignature.findMany({ where: { recordId: rec.id }, select: { personKey: true } })).map((x) => x.personKey);
+  } else if (body.fileId !== undefined) {
+    const job = await docJob(link, body.jobId, now);
+    if (!job) return { error: "That job isn't one of yours today.", status: 403 };
+    const sw = job.projectId ? (await projectSwms(job.projectId)).current : null;
+    if (!sw || sw.id !== body.fileId) return { error: "That isn't the current SWMS any more - go back and open it again.", status: 409 };
+    signedKeys = (await prisma.swmsSignature.findMany({ where: { fileId: sw.id }, select: { personKey: true } })).map((x) => x.personKey);
+  }
+  const no = checkSubbie(s, { staffNames: await staffNames(), selfName: link.person.name, signedKeys });
+  if (no) return refuseSubbie(link.id, no, "CHECK", now);
+  if (overSubbieCap(await subbiesToday(link.id, now), 1)) return { error: SUBBIE_CAP, status: 429 };
+  return { ok: true, subcontractor: s };
 }
 
 // ---------- F. truck & plant pre-starts on the job today (read only) ----------

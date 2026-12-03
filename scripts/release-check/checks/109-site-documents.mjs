@@ -17,6 +17,11 @@
 //       late sign-on with { subcontractor: name, company, trade } - stored SUBCONTRACTOR with no sign-in; the same person
 //       again (S: or the hire worker's W: key) 409; a staff name, the supervisor's own name, "$", hidden characters 400;
 //       no SiteAttendance and no phone binding made; the office register / record / list show them.
+//       Security fixes SS-001..SS-005 (Ilies 3 Dec 2026): a hand-over link adds by name (201); a combining grapheme
+//       joiner, VS16, a Hangul filler or a Cyrillic look-alike in a name 400; staff typed "Surname First" or
+//       "FirstSurname" 400; company "Lobos Contracting" 400; staff / Lobos refusals are counted (SubbieRefusal) toward the
+//       60 a day - a link with 60 added by name gets 429 on the 61st (check route, pre-start, SWMS); the check route
+//       answers like Send (200 / 400 / 409) and saves no signature; DRIVER / OFFICE / POSTER links 404 with { subcontractor }.
 //   (6) Incident: sent (201) -> the link gets number, date and type ONLY, never the words again; notifiable without the
 //       prompt / answer 400, with it 201 (recorded); its photo through the fake bucket is readable on the link only until
 //       it's sent; the access matrix - the owner and DIRECTOR 200; MANAGER, ADMIN (with the director tick), ADMIN_PLAIN,
@@ -389,6 +394,58 @@ export default {
       t.ok((await db.phoneBinding.count().catch(() => -1)) === bindBefore, "phone binding untouched");
       const subRows = await db.siteDocSignature.count({ where: { role: "SUBCONTRACTOR", siteLinkId: L.sup.id } }) + await db.swmsSignature.count({ where: { role: "SUBCONTRACTOR", siteLinkId: L.sup.id } });
       t.ok(subRows === 4, "four people added by name on this link today (SWMS, pre-start, toolbox talk, late sign-on)", String(subRows));
+
+      // ---- (5b) security fixes SS-001..SS-005 (Ilies 3 Dec 2026: "SS-001 to SS-005") ----
+      const subH = { name: `RC Tiler Tim ${tag}`, company: "RC Tile Co", trade: "Tiler" };
+      const hs = await call("POST", L.handover, "/documents/swms", { jobId: J.id, fileId: v3?.id, understood: true, signature: sig(), subcontractor: subH });
+      t.ok(hs.status === 201, "SS-005: a hand-over link adds a subcontractor by name (its own job) - 201", `${hs.status} ${hs.body?.error ?? ""}`);
+      const sigsBefore = (await db.swmsSignature.count()) + (await db.siteDocSignature.count());
+      for (const [name, nm] of [
+        ["a combining grapheme joiner", `RC Jo\u034Fe ${tag}`],
+        ["a variation selector (VS16)", `RC Joe\uFE0F ${tag}`],
+        ["a Hangul filler", `\u3164RC Joe ${tag}`],
+        ["a Cyrillic look-alike letter", `RC J\u043Ee ${tag}`],
+      ]) {
+        t.status((await swV3({ subcontractor: { name: nm, company: "RC Volt Electrical" } })).status, 400, `SS-001: SWMS add-by-name refused: ${name} in the name`);
+        t.status((await call("POST", L.sup, "/documents/subcontractor", { subcontractor: { name: nm, company: "RC Volt Electrical" } })).status, 400, `SS-001: the check route refuses ${name} too`);
+      }
+      t.status((await swV3({ subcontractor: { name: subbie.name, company: "RC V\u043Elt Electrical" } })).status, 400, "SS-001: a Cyrillic look-alike in the company");
+      const refBefore = await db.subbieRefusal.count({ where: { siteLinkId: L.sup.id } });
+      t.ok(refBefore === 4, "SS-004: the four staff-name refusals above were counted (the supervisor's own name and bad characters are not)", String(refBefore));
+      const surnameFirst = W2.name.split(/\s+/).reverse().join(" "), runTogether = W2.name.replace(/\s+/g, "");
+      t.status((await swV3({ subcontractor: { name: surnameFirst, company: "Some Co" } })).status, 400, `SS-002: staff typed "Surname First" (${surnameFirst})`);
+      t.status((await swV3({ subcontractor: { name: runTogether, company: "Some Co" } })).status, 400, `SS-002: staff typed "FirstSurname" (${runTogether})`);
+      const lob = await swV3({ subcontractor: { name: `RC Lobos Lou ${tag}`, company: "Lobos Contracting" } });
+      t.ok(lob.status === 400 && /Lobos staff sign in on the QR/.test(lob.body?.error ?? ""), "SS-003: company \"Lobos Contracting\" 400 - sign them in on the QR", `${lob.status} ${lob.body?.error}`);
+      // The check route: the same rules as Send, nothing signed.
+      const ck = (link, body) => call("POST", link, "/documents/subcontractor", body);
+      const ckOk = await ck(L.sup, { subcontractor: { name: `RC Glazier Gus ${tag}`, company: "RC Glass", trade: "" } });
+      t.ok(ckOk.status === 200 && ckOk.body?.ok === true, "check on add: a new subcontractor's name is fine (200)", `${ckOk.status} ${ckOk.body?.error ?? ""}`);
+      const ckStaff = await ck(L.sup, { subcontractor: { name: W1.name, company: "X Co" } });
+      t.ok(ckStaff.status === 400 && /is Lobos staff/.test(ckStaff.body?.error ?? ""), "check on add: a staff name is refused before anyone signs", `${ckStaff.status} ${ckStaff.body?.error}`);
+      t.status((await ck(L.sup, { subcontractor: subbie, recordId: pid })).status, 409, "check on add: already on that pre-start (late) - 409");
+      t.status((await ck(L.sup, { subcontractor: subbie, jobId: J.id, fileId: v3?.id })).status, 409, "check on add: already signed the current SWMS - 409");
+      t.status((await ck(L.sup2, { subcontractor: subbie, recordId: pid })).status, 403, "check on add: another supervisor's pre-start - 403");
+      t.ok((await db.swmsSignature.count()) + (await db.siteDocSignature.count()) === sigsBefore + 0, "no signature saved by any refusal or by the check route");
+      const refAfter = await db.subbieRefusal.count({ where: { siteLinkId: L.sup.id } });
+      t.ok(refAfter === refBefore + 4, "SS-004: Surname First, FirstSurname, the Lobos company and the checked staff name were counted (4 more)", `${refBefore} -> ${refAfter}`);
+      // DRIVER / OFFICE / POSTER links never reach add-by-name.
+      for (const [name, link] of [["driver", L.driver], ["office", L.office], ["poster", L.poster]]) {
+        t.status((await call("POST", link, "/documents/swms", { jobId: J.id, fileId: v3?.id, understood: true, signature: sig(), subcontractor: subH })).status, 404, `SS-005: a ${name} link - SWMS add-by-name 404`);
+        t.status((await rec(link, pre({ crew: [{ subcontractor: subH, understood: true, signature: sig() }] }))).status, 404, `SS-005: a ${name} link - pre-start add-by-name 404`);
+        t.status((await ck(link, { subcontractor: subH })).status, 404, `SS-005: a ${name} link - check route 404`);
+      }
+      // The 60 a day: seed 60 SUBCONTRACTOR rows on the second supervisor's link, then the 61st is 429 everywhere.
+      await db.swmsSignature.createMany({ data: Array.from({ length: 60 }, (_, i) => ({
+        fileId: `rcseedfile${tag}`, projectId: Q.id, version: 1, role: "SUBCONTRACTOR", personKey: `S:rc seed ${i}|rc seed co`, resourceId: null, attendanceId: null,
+        name: `RC Seed ${i}`, company: "RC Seed Co", trade: null, understood: true, png: Buffer.from([0]), bytes: 1, sha256: `rcseed${tag}${i}`, jobId: J2.id, siteLinkId: L.sup2.id, linkKind: "SUPERVISOR", runBy: S2.name,
+      })) });
+      const cap1 = await ck(L.sup2, { subcontractor: { name: `RC Sixty One ${tag}`, company: "RC Late Co" } });
+      t.ok(cap1.status === 429 && /60 people added by name today/.test(cap1.body?.error ?? ""), "SS-004: 60 added by name on a link - the 61st is 429 (check route)", `${cap1.status} ${cap1.body?.error}`);
+      t.status((await rec(L.sup2, pre({ jobId: J2.id, crew: [{ subcontractor: { name: `RC Sixty One ${tag}`, company: "RC Late Co" }, understood: true, signature: sig() }] }))).status, 429, "SS-004: ...and on a pre-start");
+      const refSup2 = await db.subbieRefusal.count({ where: { siteLinkId: L.sup2.id } });
+      t.status((await ck(L.sup2, { subcontractor: { name: W1.name, company: "X Co" } })).status, 429, "SS-004: at the cap a staff name gets the cap answer...");
+      t.ok((await db.subbieRefusal.count({ where: { siteLinkId: L.sup2.id } })) === refSup2, "...and no more refusal rows are written past the cap");
 
       // ---- (6) incidents ----
       const inc = (link, x = {}) => call("POST", link, "/documents/incident", {

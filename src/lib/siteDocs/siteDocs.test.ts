@@ -11,7 +11,7 @@ import {
   fileHeaders, incidentAlert, incidentEvent, incidentNo, incidentStatus, isNotifiable, linkMayUse, linkSafe, mayReadIncidents, mayReadSiteDocs, mondayOf,
   parseArchive, parseFileMeta, parseIncident, parseRecord, parseSignOn, parseTopic, personKey, pickCrew, pickable, safeFileName, siteDocsOn, weekOf,
   lateSignOnJobs, newSwmsAlert, newSwmsRecipients, scrubbedError, signedAfterSignOut,
-  MONEY_REFUSED, SUBBIE_LABEL, SUBBIE_ROLE, alreadySigned, isStaffName, overSubbieCap, parseSubbie, signerKeys, subbieAlreadySigned, subbieKey, subbieKeys, subbieRefusal,
+  MONEY_REFUSED, SUBBIE_LABEL, SUBBIE_ROLE, alreadySigned, isStaffName, overSubbieCap, parseSubbie, signerKeys, subbieAlreadySigned, subbieKey, subbieKeys, subbieRefusal, SUBBIE_LOBOS, SUBBIE_PLAIN, checkSubbie, isLobosCompany, mixesScripts, namesMatch, refusalCounts, staffMatchKey, staffWords,
   type CrewRow,
 } from "./rules";
 import { checkUpload, readSignature, sniffFile } from "./checks";
@@ -657,4 +657,95 @@ test("subcontractor by name: the store makes no sign-in and never touches phone 
   const schema = readFileSync(path.join(__dirname, "..", "..", "..", "prisma", "schema.prisma"), "utf8");
   assert.match(schema, /model SwmsSignature \{[^}]*?\n\s+trade\s+String\?/);
   assert.match(schema, /model SiteDocSignature \{[^}]*?\n\s+trade\s+String\?/);
+});
+
+// ---------- security fixes SS-001..SS-005 (Ilies approved 3 Dec 2026: "SS-001 to SS-005") ----------
+
+test("SS-001: invisible characters (combining grapheme joiner, VS16, Hangul filler, soft hyphen) are refused in name, company and trade", () => {
+  for (const ch of ["͏", "️", "ㅤ", "ᅟ", "­", "⁠"]) {
+    const hex = ch.codePointAt(0)!.toString(16);
+    assert.ok(err(parseSubbie({ name: `Jo${ch}e Bloggs`, company: "Sparky Co" })), `name with U+${hex}`);
+    assert.ok(err(parseSubbie({ name: "Joe Bloggs", company: `Spar${ch}ky` })), `company with U+${hex}`);
+    assert.ok(err(parseSubbie({ name: "Joe Bloggs", company: "Sparky", trade: `Ele${ch}c` })), `trade with U+${hex}`);
+  }
+  assert.ok(err(parseSubbie({ name: "ㅤㅤ", company: "Sparky Co" })), "a name of Hangul fillers only");
+});
+
+test("SS-001: a name or company mixing Latin with Cyrillic or Greek look-alikes is refused; one script alone is fine", () => {
+  assert.ok(mixesScripts("Joе Bloggs"), "Cyrillic e");
+  assert.ok(mixesScripts("Αlex Smith"), "Greek Alpha");
+  assert.ok(!mixesScripts("Joe Bloggs"));
+  assert.ok(!mixesScripts("Иван Петров"), "all Cyrillic");
+  assert.ok(!mixesScripts("Zoë O'Brien-Núñez"), "accented Latin");
+  assert.equal(err(parseSubbie({ name: "Joе Bloggs", company: "Sparky Co" })), SUBBIE_PLAIN("name"));
+  assert.equal(err(parseSubbie({ name: "Joe Bloggs", company: "Spаrky Co" })), SUBBIE_PLAIN("company"));
+  assert.equal(SUBBIE_PLAIN("name"), "Use plain letters for the name.");
+  assert.ok(!err(parseSubbie({ name: "Иван Петров", company: "Sparky Co" })));
+});
+
+test("SS-001: staffMatchKey drops accents, case, spaces and punctuation - norm and the S: key are unchanged", () => {
+  assert.equal(staffMatchKey("José  O'Brien"), "joseobrien");
+  assert.equal(staffMatchKey("JOSE-OBRIEN"), "joseobrien");
+  assert.ok(isStaffName("Jose O'Brien", ["José O’Brien"]));
+  assert.ok(isStaffName("Mo Haddad", ["Mo Hàddad"]));
+  assert.equal(subbieKey({ name: "José O'Brien", company: "Sparky Co" }), "S:josé o brien|sparky co", "the stored key is as before");
+  // The self check uses the same match.
+  assert.match(subbieRefusal({ name: "SAMSUPER", company: "Sparky Co", trade: null }, { staffNames: [], selfName: "Sam Super", signedKeys: [] })!, /supervisor/);
+  assert.match(subbieRefusal({ name: "Sàm Super", company: "Sparky Co", trade: null }, { staffNames: [], selfName: "Sam Super", signedKeys: [] })!, /supervisor/);
+});
+
+test("SS-002: staff match on the same words in any order, and with the spaces taken out", () => {
+  const staff = ["Mo Haddad", "Ana Maria Lopez"];
+  assert.ok(isStaffName("Haddad Mo", staff), "Surname First");
+  assert.ok(isStaffName("MoHaddad", staff), "FirstSurname");
+  assert.ok(isStaffName("Lopez, Ana Maria", staff));
+  assert.ok(isStaffName("Maria Ana Lopez", staff));
+  assert.ok(!isStaffName("Mo Haddad Jr", staff));
+  assert.ok(!isStaffName("Mo", staff));
+  assert.equal(staffWords("Haddad, MO"), "haddad mo");
+  assert.ok(namesMatch("Haddad Mo", "Mo Haddad"));
+  assert.ok(!namesMatch("", ""));
+  assert.ok(!namesMatch("-", "-"), "no letters, no match");
+});
+
+test("SS-003: a company that is Lobos is refused - Lobos people sign in on the QR", () => {
+  for (const c of ["Lobos Contracting", "LOBOS", "lobos-demolition", "The Lóbos Group", "Lo bos"]) assert.ok(isLobosCompany(c), c);
+  assert.ok(!isLobosCompany("Sparky Co"));
+  const r = checkSubbie({ name: "Joe Bloggs", company: "Lobos Contracting", trade: null }, { staffNames: [], selfName: "Sam Super", signedKeys: [] });
+  assert.deepEqual(r, { code: "LOBOS", error: "Lobos staff sign in on the QR - sign them in first, then pick them from the crew list." });
+  assert.equal(SUBBIE_LOBOS, r!.error);
+});
+
+test("SS-004: staff and Lobos-company refusals count toward the 60 a day; self and already-signed don't", () => {
+  assert.ok(refusalCounts("STAFF"));
+  assert.ok(refusalCounts("LOBOS"));
+  assert.ok(!refusalCounts("SELF"));
+  assert.ok(!refusalCounts("DONE"));
+  const o = { staffNames: ["Mo Haddad"], selfName: "Sam Super", signedKeys: [subbieKey({ name: "Joe Bloggs", company: "Sparky Co" })] };
+  assert.equal(checkSubbie({ name: "Haddad Mo", company: "Sparky Co", trade: null }, o)?.code, "STAFF");
+  assert.equal(checkSubbie({ name: "Sam Super", company: "Sparky Co", trade: null }, o)?.code, "SELF");
+  assert.equal(checkSubbie({ name: "Joe Bloggs", company: "Sparky Co", trade: null }, o)?.code, "DONE");
+  assert.equal(checkSubbie({ name: "Jane Bloggs", company: "Sparky Co", trade: null }, o), null);
+  // The store counts the refusals in their own append-only table, inside the one-at-a-time chain, and adds them to the
+  // day's count; the schema has that table and nothing updates or deletes it.
+  const store = readFileSync(path.join(__dirname, "store.ts"), "utf8");
+  assert.match(store, /prisma\.subbieRefusal\.count\(/);
+  assert.match(store, /return serial\(async \(\): Promise<Fail> => \{\s+if \(overSubbieCap\(await subbiesToday\(linkId, now\), 1\)\) return \{ error: SUBBIE_CAP, status: 429 \};\s+await prisma\.subbieRefusal\.create\(/);
+  assert.doesNotMatch(store, /prisma\.subbieRefusal\.(update|upsert|delete|deleteMany|updateMany)/);
+  const schema = readFileSync(path.join(__dirname, "..", "..", "..", "prisma", "schema.prisma"), "utf8");
+  assert.match(schema, /model SubbieRefusal \{[^}]*siteLinkId\s+String[^}]*reason\s+String[^}]*area\s+String/);
+});
+
+test("SS-005 / check on add: the link has a check route with the same rules; the forms call it before anyone signs", () => {
+  const route = readFileSync(path.join(__dirname, "..", "..", "app", "api", "site", "[token]", "documents", "subcontractor", "route.ts"), "utf8");
+  assert.match(route, /resolveSiteDocsLink\(/);
+  assert.match(route, /checkSubbieOnLink\(/);
+  assert.match(route, /safe\(/);
+  assert.doesNotMatch(route, /export const (GET|PUT|PATCH|DELETE)/);
+  const store = readFileSync(path.join(__dirname, "store.ts"), "utf8");
+  assert.match(store, /export async function checkSubbieOnLink[\s\S]*?linkMayUse\(link\)[\s\S]*?parseSubbie\([\s\S]*?checkSubbie\([\s\S]*?refuseSubbie\(link\.id, no, "CHECK", now\)/);
+  const comp = path.join(__dirname, "..", "..", "components", "site");
+  assert.match(readFileSync(path.join(comp, "MeetingForm.tsx"), "utf8"), /check=\{\(sub\) => checkByName\(api, sub\)\}/);
+  assert.match(readFileSync(path.join(comp, "MeetingForm.tsx"), "utf8"), /checkByName\(api, sub, \{ recordId: rec\.id \}\)/);
+  assert.match(readFileSync(path.join(comp, "SiteDocuments.tsx"), "utf8"), /checkByName\(api, sub, \{ jobId: job\.id, fileId: sw\.id \}\)/);
 });

@@ -5,7 +5,7 @@ import { Check, ChevronLeft, Loader2, Send, UserPlus } from "lucide-react";
 import { serverErrorMessage } from "@/lib/apiFetch";
 import SignaturePad from "./SignaturePad";
 import { openDoc } from "./openDoc";
-import { AddByNameButton, AddByNameForm, CrewPicker, SignOnPanel, card, h2, input, primary, sameSubbie, secondary, subbieText, type Subbie } from "./CrewSignOn";
+import { AddByNameButton, AddByNameForm, CrewPicker, checkByName, SignOnPanel, card, h2, input, primary, sameSubbie, secondary, subbieText, type Subbie } from "./CrewSignOn";
 import { LIMITS, PRESTART_TOPICS } from "@/lib/siteDocs/rules";
 import type { LinkJobDTO, LinkRecordDTO, LinkViewDTO } from "@/lib/siteDocs/store";
 
@@ -61,7 +61,7 @@ export function MeetingForm({ api, view, job, kind, onCancel, onSent }: { api: s
   );
 
   if (adding && !signing) {
-    return <AddByNameForm error={error} onCancel={() => { setAdding(false); setError(null); }} onNext={(sub) => {
+    return <AddByNameForm error={error} check={(sub) => checkByName(api, sub)} onCancel={() => { setAdding(false); setError(null); }} onNext={(sub) => {
       if (signed.some((s) => s.sub && sameSubbie(s.sub, sub))) return setError(`${sub.name} has already signed`);
       setError(null); setSigning({ id: null, name: subbieText(sub), sub }); window.scrollTo(0, 0);
     }} />;
@@ -192,7 +192,7 @@ export function SentRecord({ api, job, rec, onBack, onChanged }: { api: string; 
   // Who's already on it (the server matches by person, not by the sign-in row).
   const onIt = new Set(rec.signedCrew);
   if (adding && !signing) {
-    return <AddByNameForm onCancel={() => setAdding(false)} onNext={(sub) => { setError(null); setSigning({ id: null, name: subbieText(sub), sub }); window.scrollTo(0, 0); }} />;
+    return <AddByNameForm check={(sub) => checkByName(api, sub, { recordId: rec.id })} onCancel={() => setAdding(false)} onNext={(sub) => { setError(null); setSigning({ id: null, name: subbieText(sub), sub }); window.scrollTo(0, 0); }} />;
   }
   if (signing) {
     return (

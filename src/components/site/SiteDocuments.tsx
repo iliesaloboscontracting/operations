@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, BookOpen, Check, ChevronLeft, ClipboardCheck, FileText, HardHat, Image as ImageIcon, Loader2, Megaphone, Truck } from "lucide-react";
 import { serverErrorMessage } from "@/lib/apiFetch";
-import { AddByNameButton, AddByNameForm, CrewPicker, SignOnPanel, card, h2, primary, secondary, subbieText, type Subbie } from "./CrewSignOn";
+import { AddByNameButton, AddByNameForm, CrewPicker, checkByName, SignOnPanel, card, h2, primary, secondary, subbieText, type Subbie } from "./CrewSignOn";
 import { MeetingForm, SentRecord } from "./MeetingForm";
 import IncidentForm from "./IncidentForm";
 import { openDoc } from "./openDoc";
@@ -146,7 +146,7 @@ function Swms({ api, job, onBack, onChanged }: { api: string; job: LinkJobDTO; o
   const sw = job.swms;
   const open = async () => { if (sw) setError(await openDoc(api, "files", sw.id)); };
   if (sw && adding && !signing) {
-    return <AddByNameForm onCancel={() => setAdding(false)} onNext={(sub) => { setError(null); setSigning({ id: null, name: subbieText(sub), sub }); window.scrollTo(0, 0); }} />;
+    return <AddByNameForm check={(sub) => checkByName(api, sub, { jobId: job.id, fileId: sw.id })} onCancel={() => setAdding(false)} onNext={(sub) => { setError(null); setSigning({ id: null, name: subbieText(sub), sub }); window.scrollTo(0, 0); }} />;
   }
   if (sw && signing) {
     return (
