@@ -20,7 +20,7 @@ import { checkJobDate } from "../dateRulesServer";
 import { fromSydneyLocal, projectHours } from "../shiftTimes";
 import { addAssignment, cancelBoardJob, createJob, deleteAssignment, patchAssignment, patchJob } from "../boardOps";
 import {
-  DAILY_OP_CAP, MAX_OPS, NOTE_MAX, NOTE_MIN, actorName, basedOnFor, buildOverlay, changesWord, cleanText, decidedAlert,
+  DAILY_OP_CAP, DRAFT_IS_TODAY, MAX_OPS, confirmTodayText, needsTodayAck, sydneyNow, NOTE_MAX, NOTE_MIN, actorName, basedOnFor, buildOverlay, changesWord, cleanText, decidedAlert,
   dependents, describe, draftDateProblem, draftRef, draftSeqOf, draftsOffIn, findClashes, firstName, isLockedStatus, isOpenStatus,
   isStaleApply, mayDecide, mayDraft, parseOpInput, partWord, partialAlert, readyAlert, remapRefs, sentBackAlert, shouldRealert,
   type BasedOn, type DraftOp, type LiveDay, type OpPayload, type Problem, type ResourceInfo,
@@ -313,7 +313,7 @@ async function alertOwner(d: BoardDraft) {
   const owner = await prisma.user.findFirst({ where: { email: OWNER_EMAIL, active: true }, select: { id: true } });
   await prisma.boardDraftEvent.create({ data: { draftId: d.id, kind: "ALERTED", byId: d.createdById, by: d.createdBy, note: changesWord(n) } });
   if (!owner) return;
-  await pushToUsers([owner.id], { ...readyAlert(d.createdBy, d.date, n), url: `/board-draft?date=${d.date}`, tag: `board-draft-${d.date}` })
+  await pushToUsers([owner.id], { ...readyAlert(d.createdBy, d.date, n, todaySydney()), url: `/board-draft?date=${d.date}`, tag: `board-draft-${d.date}` })
     .catch((e) => console.error("board draft alert", e instanceof Error ? e.message : "failed"));
 }
 
@@ -453,10 +453,14 @@ async function preflight(owner: AuthUser, d: BoardDraft, todo: DraftOp[], done: 
 // "<owner> (<coordinator>'s draft)". Each applied change is an APPLIED event and touches the draft (BD-003 heartbeat).
 // If one is refused part way (the board changed in the second between) or the code throws, it stops there: APPLY_FAILED,
 // and the draft is STOPPED once anything of it is on the live board (BD-001) - the owner carries on or stops there.
-export async function confirm(owner: AuthUser, draftId: string, seen: Seen): Promise<{ ok: true; applied: number } | Fail> {
+export async function confirm(owner: AuthUser, draftId: string, seen: Seen, ackToday = false): Promise<{ ok: true; applied: number } | Fail> {
   const r = await decidable(owner, draftId, seen);
   if ("error" in r) return r;
   const d = r.d;
+  // 3 Dec 2026: a draft for today (or an earlier day) needs "confirm anyway" - an old page can't skip the question.
+  const today = todaySydney();
+  if (needsTodayAck(d.date, today) && !ackToday)
+    return fail(409, confirmTodayText(d.date, today, sydneyNow().minutes), { code: DRAFT_IS_TODAY });
   if (d.status === "APPLYING" && !isStaleApply(d.status, d.updatedAt, new Date())) return fail(409, "This draft is already being confirmed.");
   const ops = (await opsOf(d.id)).map((x) => x.op);
   if (!ops.length) return fail(400, "There are no changes on this draft - discard it instead.");

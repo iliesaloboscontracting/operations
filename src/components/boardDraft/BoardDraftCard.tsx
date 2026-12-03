@@ -7,7 +7,8 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { LayoutGrid } from "lucide-react";
 import { useAutoRefresh } from "@/lib/useAutoRefresh";
-import { DAY_LABEL, changesWord, partWord } from "@/lib/boardDraft/rules";
+import { changesWord, draftHeading, partWord } from "@/lib/boardDraft/rules";
+import { todaySydney } from "@/lib/today";
 
 type Row = { id: string; date: string; status: string; changes: number; applied: number; note: string | null; open: boolean };
 
@@ -31,9 +32,11 @@ export default function BoardDraftCard() {
   useAutoRefresh(load);
   if (!rows) return null;
   const waiting = rows.filter((r) => r.open).length;
+  const today = todaySydney();
+  const firstOpen = rows.find((r) => r.open && r.date > today); // the header opens that draft's day (else the next working day)
   return (
     <div className="rounded-xl border border-edge bg-panel p-4 shadow-soft">
-      <Link href="/board-draft" className="mb-2 flex items-center gap-2 font-semibold text-gray-100 hover:text-white">
+      <Link href={firstOpen ? `/board-draft?date=${firstOpen.date}` : "/board-draft"} className="mb-2 flex items-center gap-2 font-semibold text-gray-100 hover:text-white">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-500/10 text-brand-400"><LayoutGrid size={18} /></span>
         Board drafts
         <span className={`ml-auto rounded-full px-2 py-0.5 text-xs font-bold ${waiting ? "bg-amber-500 text-black" : "bg-panel2 text-gray-400"}`}>{waiting}</span>
@@ -47,7 +50,8 @@ export default function BoardDraftCard() {
             return (
               <li key={r.id}>
                 <Link href={`/board-draft?date=${r.date}`} className="block text-sm hover:underline">
-                  <span className="text-gray-200">{DAY_LABEL(r.date)}: {changesWord(r.changes)}</span>
+                  <span className={`font-semibold ${r.date <= today ? "text-red-300" : "text-gray-100"}`}>{draftHeading(r.date, today)}</span>
+                  <span className="ml-1 text-gray-300">- {changesWord(r.changes)}</span>
                   <span className={`ml-1 text-xs ${s.cls}`}>- {s.text}</span>
                   {(r.status === "STOPPED" || r.status === "PARTIAL") && <span className="block text-xs text-gray-400">{partWord(r.applied, r.changes)}.</span>}
                   {r.status === "SENT_BACK" && r.note && <span className="block truncate text-xs text-gray-400">&ldquo;{r.note}&rdquo;</span>}

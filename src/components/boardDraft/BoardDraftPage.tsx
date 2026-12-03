@@ -5,15 +5,21 @@
 // for an Active / Inactive project, cancel a job (reason), change a job's times or day brief - then "Ready for Ilies".
 // Nothing here changes the live board. The owner: the same view, each change before -> after, anything that clashes
 // with the live board now, and Confirm / Send back / Discard. Names, times and briefs only - no money anywhere.
-import { useCallback, useEffect, useMemo, useState } from "react";
+// Which day (3 Dec 2026, Ilies: "Yes, build it" - Friday's changes were drafted and confirmed onto Thursday): the page
+// opens on the next working day (or a later day's open draft), says the day in large type, and asks Alex before his
+// first change on a draft for today, and the owner before confirming one (the server insists too: DRAFT_IS_TODAY).
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Check, ChevronLeft, ChevronRight, Moon, Plus, RotateCcw, Send, Trash2, Undo2, X } from "lucide-react";
+import { ArrowRight, CalendarClock, Check, ChevronLeft, ChevronRight, Moon, Plus, RotateCcw, Send, Trash2, Undo2, X } from "lucide-react";
 import PageShell from "@/components/PageShell";
 import { useAuth } from "@/components/AuthProvider";
 import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
 import { saveWithDateCheck } from "@/lib/dateCheckPrompt";
 import { todaySydney } from "@/lib/today";
-import { DAY_LABEL, addDays, changesWord, partWord, type DraftJob, type Problem } from "@/lib/boardDraft/rules";
+import {
+  DAY_LABEL, addDays, changesWord, confirmTodayText, dayTag, dayWords, defaultDraftDay, didYouMeanText, draftHeading, needsTodayAck,
+  nextWorkingDay, partWord, sydneyNow, type DraftJob, type Problem,
+} from "@/lib/boardDraft/rules";
 
 type Change = { seq: number; kind: string; what: string; before: string; after: string; by: string | null; applied?: boolean };
 type DraftInfo = { id: string; date: string; status: string; createdBy: string; updatedAt: string; readyAt: string | null; note: string | null; decidedBy: string | null; decidedAt: string | null; stale?: boolean };
@@ -43,6 +49,9 @@ const STATUS_TEXT: Record<string, string> = {
   PARTIAL: "Partly confirmed - stopped part way",
   DISCARDED: "Discarded",
 };
+const ACK_FOR_MS = 30 * 60_000; // "Yes, today" isn't asked again for 30 minutes (as the allocation guard)
+type Ask = { text: string; yes: string; no: string; resolve: (yes: boolean) => void };
+export type AskFn = (text: string, yes: string, no: string) => Promise<boolean>;
 const label = (j: { title: string; shift: string }) => (j.shift === "NIGHT" ? `${j.title} (night)` : j.title);
 const times = (s: string | null, e: string | null) => (s || e ? `${s ?? "?"} - ${e ?? "?"}` : "No times");
 
@@ -57,10 +66,20 @@ export default function BoardDraftPage() {
   const [busy, setBusy] = useState(false);
   const [clashes, setClashes] = useState<Problem[] | null>(null);
   const [form, setForm] = useState<null | { kind: "ADD_JOB" } | { kind: "CANCEL" | "TIMES" | "BRIEF"; job: DraftJob }>(null);
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const todayAck = useRef(new Map<string, number>()); // day -> when Alex said "Yes, today"
+  const askUser: AskFn = useCallback((text, yes, no) => new Promise<boolean>((resolve) => setAsk({ text, yes, no, resolve })), []);
 
+  // A ?date= in the address wins; else a later day's open draft, else the next working day (never today).
   useEffect(() => {
     const q = new URLSearchParams(window.location.search).get("date");
-    setDate(q && /^\d{4}-\d{2}-\d{2}$/.test(q) ? q : todaySydney());
+    if (q && /^\d{4}-\d{2}-\d{2}$/.test(q)) { setDate(q); return; }
+    const today = todaySydney();
+    const pick = (d: string) => { setDate(d); window.history.replaceState(null, "", `/board-draft?date=${d}`); };
+    fetch("/api/board-drafts/summary")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b) => pick(defaultDraftDay(today, Array.isArray(b?.drafts) ? b.drafts : [])))
+      .catch(() => pick(nextWorkingDay(today)));
   }, []);
 
   const load = useCallback(async () => {
@@ -83,9 +102,19 @@ export default function BoardDraftPage() {
     window.history.replaceState(null, "", `/board-draft?date=${d}`);
   };
 
-  // One drafted change.
+  // One drafted change. On a draft for today (or an earlier day) Alex's first change of a session asks "did you mean
+  // <next working day>?" - "Go to <day>" switches and changes nothing; "Yes, today" carries on for 30 minutes.
   const draft = async (payload: Record<string, unknown>) => {
     if (!date) return false;
+    if (view && date <= view.today) {
+      const at = todayAck.current.get(date);
+      if (!at || Date.now() - at >= ACK_FOR_MS) {
+        const next = nextWorkingDay(view.today);
+        const yes = await askUser(didYouMeanText(date, view.today), date === view.today ? "Yes, today" : "Yes, this day", `Go to ${DAY_LABEL(next)}`);
+        if (!yes) { go(next); return false; }
+        todayAck.current.set(date, Date.now());
+      }
+    }
     setBusy(true); setMsg(null);
     try {
       const send = (dateCheckNote?: string) => apiFetch("/api/board-drafts/ops", {
@@ -141,6 +170,13 @@ export default function BoardDraftPage() {
       }
     >
       <div className="max-w-6xl space-y-4">
+        {/* Which day - in large type, so a draft is never made for the wrong one */}
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className="text-2xl font-bold tracking-tight text-gray-50 sm:text-3xl">Draft for {dayWords(date)}</h2>
+          {dayTag(date, view.today) && (
+            <span className={`rounded-full px-2.5 py-0.5 text-sm font-bold uppercase ${date === view.today ? "bg-red-500 text-white" : "bg-amber-500 text-black"}`}>{dayTag(date, view.today)}</span>
+          )}
+        </div>
         {/* Where the draft stands */}
         <div className={`rounded-xl border p-3 text-sm ${d ? "border-amber-500/50 bg-amber-500/10" : "border-edge bg-panel"}`}>
           <div className="flex flex-wrap items-center gap-2">
@@ -284,23 +320,50 @@ export default function BoardDraftPage() {
               )}
             </div>
 
-            {view.owner && d && <OwnerDecision draftId={d.id} seen={seen!} busy={busy} status={d.status} stale={!!d.stale} applied={view.appliedCount} total={view.totalCount} clashCount={(clashes ?? view.clashes).length + view.problems.length} post={post} />}
+            {view.owner && d && <OwnerDecision draftId={d.id} date={date} today={view.today} ask={askUser} seen={seen!} busy={busy} status={d.status} stale={!!d.stale} applied={view.appliedCount} total={view.totalCount} clashCount={(clashes ?? view.clashes).length + view.problems.length} post={post} />}
           </div>
         </div>
       </div>
+      {ask && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-label="Check the day">
+          <div className="w-full max-w-md rounded-2xl border border-amber-700/60 bg-canvas shadow-soft-lg">
+            <div className="flex items-start gap-3 px-5 py-4">
+              <CalendarClock size={20} className="mt-0.5 shrink-0 text-amber-400" />
+              <div>
+                <div className="text-base font-semibold text-gray-100">Check the day</div>
+                <p className="mt-1 text-sm text-gray-300">{ask.text}</p>
+              </div>
+            </div>
+            <div className="flex flex-col gap-2 border-t border-edge px-5 py-4 sm:flex-row sm:justify-end">
+              <button className="rounded-lg border border-edge px-3.5 py-2 text-sm font-medium text-gray-300 hover:bg-panel2" onClick={() => { ask.resolve(false); setAsk(null); }}>{ask.no}</button>
+              <button className="rounded-lg bg-amber-500 px-3.5 py-2 text-sm font-semibold text-black hover:bg-amber-400" onClick={() => { ask.resolve(true); setAsk(null); }}>{ask.yes}</button>
+            </div>
+          </div>
+        </div>
+      )}
     </PageShell>
   );
 }
 
-function OwnerDecision({ draftId, seen, busy, status, stale, applied, total, clashCount, post }: {
-  draftId: string; seen: { status: string; updatedAt: string }; busy: boolean; status: string; stale: boolean; applied: number; total: number; clashCount: number;
+function OwnerDecision({ draftId, date, today, ask, seen, busy, status, stale, applied, total, clashCount, post }: {
+  draftId: string; date: string; today: string; ask: AskFn; seen: { status: string; updatedAt: string }; busy: boolean; status: string; stale: boolean; applied: number; total: number; clashCount: number;
   post: (url: string, body?: Record<string, unknown>, done?: string) => Promise<boolean>;
 }) {
   const [note, setNote] = useState("");
   const [mode, setMode] = useState<null | "back" | "discard">(null);
+  // A draft for today (or an earlier day) asks first; the server needs ackToday too (409 DRAFT_IS_TODAY).
+  const confirmIt = async () => {
+    let ackToday = false;
+    if (needsTodayAck(date, today)) {
+      if (!(await ask(confirmTodayText(date, today, sydneyNow().minutes), "Confirm anyway", "Cancel"))) return;
+      ackToday = true;
+    }
+    await post(`/api/board-drafts/${draftId}/confirm`, { seen, ...(ackToday ? { ackToday } : {}) }, "Confirmed - the changes are on the live board.");
+  };
   return (
     <div className="rounded-xl border border-brand-500/50 bg-panel p-3">
       <div className="mb-1 font-semibold text-gray-100">Your decision</div>
+      <p className={`mb-2 text-base font-bold ${date <= today ? "text-red-300" : "text-amber-200"}`}>{draftHeading(date, today)}</p>
       <p className="mb-2 text-xs text-gray-400">
         Confirm checks every change against the live board first - if any clashes, nothing is applied. Then it puts them on
         the live board in order, through the board&apos;s own checks, under your name (&ldquo;your name (coordinator&apos;s
@@ -312,14 +375,14 @@ function OwnerDecision({ draftId, seen, busy, status, stale, applied, total, cla
       {status === "STOPPED" || (status === "APPLYING" && stale) ? (
         // BD-001 / BD-003: part of it is on the live board - finish it or stop there (no send back / discard).
         <div className="flex flex-wrap gap-1.5">
-          <button className={primary} disabled={busy} onClick={() => post(`/api/board-drafts/${draftId}/confirm`, { seen }, "Confirmed - the changes are on the live board.")}><Check size={13} /> Carry on confirming</button>
+          <button className={primary} disabled={busy} onClick={confirmIt}><Check size={13} /> Carry on confirming</button>
           {status === "STOPPED" && <button className={btn} disabled={busy} onClick={() => post(`/api/board-drafts/${draftId}/stop`, { seen }, `Stopped here - ${partWord(applied, total)}.`)}><X size={13} /> Stop here</button>}
         </div>
       ) : status === "APPLYING" ? (
         <p className="text-xs text-gray-400">Being confirmed...</p>
       ) : (
         <div className="flex flex-wrap gap-1.5">
-          <button className={primary} disabled={busy} onClick={() => post(`/api/board-drafts/${draftId}/confirm`, { seen }, "Confirmed - the changes are on the live board.")}><Check size={13} /> Confirm</button>
+          <button className={primary} disabled={busy} onClick={confirmIt}><Check size={13} /> Confirm</button>
           <button className={btn} disabled={busy} onClick={() => setMode(mode === "back" ? null : "back")}><RotateCcw size={13} /> Send back</button>
           <button className={btn} disabled={busy} onClick={() => setMode(mode === "discard" ? null : "discard")}><Trash2 size={13} /> Discard</button>
         </div>
