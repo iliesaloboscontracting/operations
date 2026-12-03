@@ -13,13 +13,14 @@ import { useAuth } from "@/components/AuthProvider";
 import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
 import { saveWithDateCheck } from "@/lib/dateCheckPrompt";
 import { todaySydney } from "@/lib/today";
-import { DAY_LABEL, addDays, changesWord, type DraftJob, type Problem } from "@/lib/boardDraft/rules";
+import { DAY_LABEL, addDays, changesWord, partWord, type DraftJob, type Problem } from "@/lib/boardDraft/rules";
 
 type Change = { seq: number; kind: string; what: string; before: string; after: string; by: string | null; applied?: boolean };
-type DraftInfo = { id: string; date: string; status: string; createdBy: string; updatedAt: string; readyAt: string | null; note: string | null; decidedBy: string | null; decidedAt: string | null };
+type DraftInfo = { id: string; date: string; status: string; createdBy: string; updatedAt: string; readyAt: string | null; note: string | null; decidedBy: string | null; decidedAt: string | null; stale?: boolean };
 type View = {
   date: string; today: string; editable: boolean; owner: boolean; coordinator: boolean;
-  draft: DraftInfo | null; lastDecided: DraftInfo | null;
+  draft: DraftInfo | null; lastDecided: DraftInfo | null; appliedCount: number; totalCount: number;
+  lastChanges: { seq: number; what: string; before: string; after: string; applied: boolean }[];
   jobs: DraftJob[]; problems: Problem[]; clashes: Problem[];
   changes: Change[]; withdrawn: (Change & { withdrawnAt: string })[]; opIds: Record<string, string>;
 };
@@ -37,7 +38,9 @@ const STATUS_TEXT: Record<string, string> = {
   READY: "Ready - waiting for Ilies",
   SENT_BACK: "Sent back by Ilies",
   APPLYING: "Being confirmed",
+  STOPPED: "Confirm stopped part way",
   CONFIRMED: "Confirmed - on the live board",
+  PARTIAL: "Partly confirmed - stopped part way",
   DISCARDED: "Discarded",
 };
 const label = (j: { title: string; shift: string }) => (j.shift === "NIGHT" ? `${j.title} (night)` : j.title);
@@ -145,7 +148,7 @@ export default function BoardDraftPage() {
             {d ? (
               <>
                 <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-black">Draft - not live until Ilies confirms</span>
-                <span className="text-gray-300">{STATUS_TEXT[d.status] ?? d.status} - {changesWord(view.changes.length)}</span>
+                <span className="text-gray-300">{STATUS_TEXT[d.status] ?? d.status} - {view.appliedCount ? partWord(view.appliedCount, view.totalCount) : changesWord(view.changes.length)}</span>
               </>
             ) : (
               <span className="text-gray-400">No draft for this day{view.coordinator && view.editable ? " - any change below starts one." : "."}</span>
@@ -157,7 +160,14 @@ export default function BoardDraftPage() {
           </div>
           {d?.status === "SENT_BACK" && d.note && <p className="mt-2 text-red-200">Ilies: &ldquo;{d.note}&rdquo; - change the draft, then Ready for Ilies again.</p>}
           {!d && view.lastDecided && (
-            <p className="mt-1 text-xs text-gray-400">Last draft for this day: {STATUS_TEXT[view.lastDecided.status] ?? view.lastDecided.status}{view.lastDecided.decidedBy ? ` by ${view.lastDecided.decidedBy}` : ""}{view.lastDecided.note ? ` - "${view.lastDecided.note}"` : ""}.</p>
+            <>
+              <p className="mt-1 text-xs text-gray-400">Last draft for this day: {STATUS_TEXT[view.lastDecided.status] ?? view.lastDecided.status}{view.lastDecided.decidedBy ? ` by ${view.lastDecided.decidedBy}` : ""}{view.lastDecided.note ? ` - "${view.lastDecided.note}"` : ""}{view.lastChanges.length ? ` - ${partWord(view.lastChanges.filter((c) => c.applied).length, view.lastChanges.length)}` : ""}.</p>
+              {view.lastChanges.length > 0 && (
+                <ul className="mt-1 space-y-0.5 text-xs">
+                  {view.lastChanges.map((c) => <li key={c.seq} className={c.applied ? "text-gray-300" : "text-gray-500 line-through"}>{c.what}{c.applied ? " (applied)" : " (not applied)"}</li>)}
+                </ul>
+              )}
+            </>
           )}
           {view.owner && <p className="mt-1 text-xs text-gray-400">You can still change the <Link className="underline" href="/command">live board</Link> - a change there that a drafted change depends on shows up as a clash below.</p>}
         </div>
@@ -274,7 +284,7 @@ export default function BoardDraftPage() {
               )}
             </div>
 
-            {view.owner && d && <OwnerDecision draftId={d.id} seen={seen!} busy={busy} status={d.status} clashCount={(clashes ?? view.clashes).length + view.problems.length} post={post} />}
+            {view.owner && d && <OwnerDecision draftId={d.id} seen={seen!} busy={busy} status={d.status} stale={!!d.stale} applied={view.appliedCount} total={view.totalCount} clashCount={(clashes ?? view.clashes).length + view.problems.length} post={post} />}
           </div>
         </div>
       </div>
@@ -282,8 +292,8 @@ export default function BoardDraftPage() {
   );
 }
 
-function OwnerDecision({ draftId, seen, busy, status, clashCount, post }: {
-  draftId: string; seen: { status: string; updatedAt: string }; busy: boolean; status: string; clashCount: number;
+function OwnerDecision({ draftId, seen, busy, status, stale, applied, total, clashCount, post }: {
+  draftId: string; seen: { status: string; updatedAt: string }; busy: boolean; status: string; stale: boolean; applied: number; total: number; clashCount: number;
   post: (url: string, body?: Record<string, unknown>, done?: string) => Promise<boolean>;
 }) {
   const [note, setNote] = useState("");
@@ -292,15 +302,29 @@ function OwnerDecision({ draftId, seen, busy, status, clashCount, post }: {
     <div className="rounded-xl border border-brand-500/50 bg-panel p-3">
       <div className="mb-1 font-semibold text-gray-100">Your decision</div>
       <p className="mb-2 text-xs text-gray-400">
-        Confirm puts every change on the live board in order, through the board&apos;s own checks, under your name (&ldquo;your name (coordinator&apos;s draft)&rdquo; in the board history). If any change clashes with the live board, nothing is applied.
+        Confirm checks every change against the live board first - if any clashes, nothing is applied. Then it puts them on
+        the live board in order, through the board&apos;s own checks, under your name (&ldquo;your name (coordinator&apos;s
+        draft)&rdquo; in the board history). If the board changes in the moment between and one is refused part way, it stops
+        there: the changes before it stay on the live board, and you carry on confirming or stop there.
       </p>
+      {(status === "STOPPED" || status === "APPLYING") && applied > 0 && <p className="mb-2 text-xs text-amber-200">{partWord(applied, total)}.</p>}
       {clashCount > 0 && <p className="mb-2 text-xs text-red-200">{clashCount} change{clashCount === 1 ? "" : "s"} clash with the live board now - send it back, or fix the live board.</p>}
-      <div className="flex flex-wrap gap-1.5">
-        <button className={primary} disabled={busy || status === "APPLYING"} onClick={() => post(`/api/board-drafts/${draftId}/confirm`, { seen }, "Confirmed - the changes are on the live board.")}><Check size={13} /> Confirm</button>
-        <button className={btn} disabled={busy} onClick={() => setMode(mode === "back" ? null : "back")}><RotateCcw size={13} /> Send back</button>
-        <button className={btn} disabled={busy} onClick={() => setMode(mode === "discard" ? null : "discard")}><Trash2 size={13} /> Discard</button>
-      </div>
-      {mode && (
+      {status === "STOPPED" || (status === "APPLYING" && stale) ? (
+        // BD-001 / BD-003: part of it is on the live board - finish it or stop there (no send back / discard).
+        <div className="flex flex-wrap gap-1.5">
+          <button className={primary} disabled={busy} onClick={() => post(`/api/board-drafts/${draftId}/confirm`, { seen }, "Confirmed - the changes are on the live board.")}><Check size={13} /> Carry on confirming</button>
+          {status === "STOPPED" && <button className={btn} disabled={busy} onClick={() => post(`/api/board-drafts/${draftId}/stop`, { seen }, `Stopped here - ${partWord(applied, total)}.`)}><X size={13} /> Stop here</button>}
+        </div>
+      ) : status === "APPLYING" ? (
+        <p className="text-xs text-gray-400">Being confirmed...</p>
+      ) : (
+        <div className="flex flex-wrap gap-1.5">
+          <button className={primary} disabled={busy} onClick={() => post(`/api/board-drafts/${draftId}/confirm`, { seen }, "Confirmed - the changes are on the live board.")}><Check size={13} /> Confirm</button>
+          <button className={btn} disabled={busy} onClick={() => setMode(mode === "back" ? null : "back")}><RotateCcw size={13} /> Send back</button>
+          <button className={btn} disabled={busy} onClick={() => setMode(mode === "discard" ? null : "discard")}><Trash2 size={13} /> Discard</button>
+        </div>
+      )}
+      {mode && status !== "STOPPED" && status !== "APPLYING" && (
         <div className="mt-2 space-y-1.5">
           <textarea className={`${input} w-full`} rows={3} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)}
             placeholder={mode === "back" ? "What should change? (Alex sees this)" : "Why (optional)"} />

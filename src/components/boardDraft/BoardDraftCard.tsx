@@ -7,9 +7,9 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { LayoutGrid } from "lucide-react";
 import { useAutoRefresh } from "@/lib/useAutoRefresh";
-import { DAY_LABEL, changesWord } from "@/lib/boardDraft/rules";
+import { DAY_LABEL, changesWord, partWord } from "@/lib/boardDraft/rules";
 
-type Row = { id: string; date: string; status: string; changes: number; note: string | null; open: boolean };
+type Row = { id: string; date: string; status: string; changes: number; applied: number; note: string | null; open: boolean };
 
 const STATUS: Record<string, { text: string; cls: string }> = {
   OPEN: { text: "Drafting - not sent to Ilies yet", cls: "text-gray-400" },
@@ -18,6 +18,8 @@ const STATUS: Record<string, { text: string; cls: string }> = {
   SENT_BACK: { text: "Sent back", cls: "text-red-300" },
   CONFIRMED: { text: "Confirmed - on the live board", cls: "text-emerald-300" },
   DISCARDED: { text: "Discarded", cls: "text-gray-500" },
+  STOPPED: { text: "Ilies's confirm stopped part way", cls: "text-red-300" }, // BD-001
+  PARTIAL: { text: "Partly confirmed", cls: "text-amber-300" },
 };
 
 export default function BoardDraftCard() {
@@ -47,6 +49,7 @@ export default function BoardDraftCard() {
                 <Link href={`/board-draft?date=${r.date}`} className="block text-sm hover:underline">
                   <span className="text-gray-200">{DAY_LABEL(r.date)}: {changesWord(r.changes)}</span>
                   <span className={`ml-1 text-xs ${s.cls}`}>- {s.text}</span>
+                  {(r.status === "STOPPED" || r.status === "PARTIAL") && <span className="block text-xs text-gray-400">{partWord(r.applied, r.changes)}.</span>}
                   {r.status === "SENT_BACK" && r.note && <span className="block truncate text-xs text-gray-400">&ldquo;{r.note}&rdquo;</span>}
                 </Link>
               </li>

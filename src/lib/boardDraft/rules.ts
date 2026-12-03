@@ -18,8 +18,13 @@ export const draftsOffIn = (env: Record<string, string | undefined>) => (env[DRA
 
 export const OP_KINDS = ["ADD_ASSIGNMENT", "MOVE_ASSIGNMENT", "REMOVE_ASSIGNMENT", "ADD_JOB", "CANCEL_JOB", "SET_TIMES", "SET_BRIEF"] as const;
 export type OpKind = (typeof OP_KINDS)[number];
-export const OPEN_STATUSES = ["OPEN", "READY", "SENT_BACK", "APPLYING"] as const;
+// BD-001 (3 Dec 2026): once any change is on the live board the draft is APPLYING, then CONFIRMED - or STOPPED if a
+// change was refused part way (still open: the owner carries on confirming or stops there -> PARTIAL, closed).
+export const OPEN_STATUSES = ["OPEN", "READY", "SENT_BACK", "APPLYING", "STOPPED"] as const;
 export const isOpenStatus = (s: string) => (OPEN_STATUSES as readonly string[]).includes(s);
+// Alex can change the draft (add / take back / Ready) only while nothing of it has gone on the live board.
+export const LOCKED_STATUSES = ["APPLYING", "STOPPED"] as const;
+export const isLockedStatus = (s: string) => (LOCKED_STATUSES as readonly string[]).includes(s);
 
 export const BRIEF_MAX = 2000;
 export const REASON_MIN = 3; // as a live cancel (lib/jobCancel.ts)
@@ -31,12 +36,18 @@ export const DAYS_AHEAD = 366;
 export const MAX_OPS = 200; // per draft - a runaway page can't fill it
 export const REALERT_MS = 10 * 60_000; // a change after "Ready" re-alerts the owner at most every 10 minutes
 export const STALE_APPLY_MS = 2 * 60_000; // a confirm that stopped half way (server restart) can be confirmed again after this
+export const DAILY_OP_CAP = 300; // BD-008: changes one login may draft in a Sydney day (taken-back ones count)
+// BD-003: a confirm touches the draft after every change it applies - stale = no touch for STALE_APPLY_MS.
+export const isStaleApply = (status: string, updatedAt: Date, now: Date) => status === "APPLYING" && now.getTime() - updatedAt.getTime() >= STALE_APPLY_MS;
 
 // Who: the COORDINATOR login drafts; the owner (by email - lib/owner.ts) decides. Nobody else does either - not another
 // Admin, a Manager, a director or the Building Agent login (a MANAGER).
 export const mayDraft = (role: string | null | undefined) => role === "COORDINATOR";
 export const mayDecide = (email: string | null | undefined, ownerEmail: string) => (email ?? "").toLowerCase() === ownerEmail.toLowerCase();
 export const mayRead = (u: { role: string; email: string } | null | undefined, ownerEmail: string) => !!u && (mayDraft(u.role) || mayDecide(u.email, ownerEmail));
+// BD-009 (Ilies, 3 Dec 2026: "warning for all Admins"): every ADMIN / MANAGER login sees that a draft is waiting for a
+// day (date, how many changes, where it stands) - a warning on the board and before sending the sheet, never its contents.
+export const maySeeWaiting = (role: string | null | undefined) => role === "ADMIN" || role === "MANAGER";
 
 // ---------- text ----------
 const DOLLAR = /[$＄﹩]/;
@@ -333,8 +344,12 @@ const same = (a: string | null | undefined, b: string | null | undefined) => (a 
 // The confirm's clash check: each change against the live board as it is now. Any clash -> nothing is applied and the
 // owner sees why. live = the live board now; `slotTaken` = project|shift slots that have a live (not cancelled) job of
 // any status on the day - a completed job is off the board but still holds its slot.
-export function findClashes(live: LiveDay, ops: DraftOp[], slotTaken: (projectId: string, shift: string) => boolean = () => false): Problem[] {
+// applied = this draft's changes already on the live board (a confirm that stopped part way, BD-001): a difference
+// one of them explains (same person, or the same job's times / brief) is not a clash.
+export function findClashes(live: LiveDay, ops: DraftOp[], slotTaken: (projectId: string, shift: string) => boolean = () => false, applied: DraftOp[] = []): Problem[] {
   const out: Problem[] = [];
+  const touchedPeople = new Set(applied.flatMap((o) => ("resourceId" in o.payload ? [o.payload.resourceId] : [])));
+  const touched = (kind: "SET_TIMES" | "SET_BRIEF", ref: string) => applied.some((o) => o.payload.kind === kind && o.payload.jobRef === ref);
   const liveJob = (ref: string) => live.jobs.find((j) => j.id === ref) ?? null;
   const gone = (ref: string) => draftSeqOf(ref) == null && !liveJob(ref);
   for (const op of [...ops].sort((a, b) => a.seq - b.seq)) {
@@ -344,7 +359,7 @@ export function findClashes(live: LiveDay, ops: DraftOp[], slotTaken: (projectId
       case "ADD_ASSIGNMENT": {
         if (gone(p.jobRef)) { say(`The job ${p.resourceName} was to go on is no longer on the live board.`); break; }
         const j = liveJob(p.jobRef);
-        if (j && "onJob" in b && j.crew.some((c) => c.resourceId === p.resourceId) !== b.onJob)
+        if (j && "onJob" in b && !touchedPeople.has(p.resourceId) && j.crew.some((c) => c.resourceId === p.resourceId) !== b.onJob)
           say(b.onJob ? `${p.resourceName} was taken off ${jobLabel(j)} on the live board since this was drafted.` : `${p.resourceName} has since been put on ${jobLabel(j)} on the live board.`);
         break;
       }
@@ -354,7 +369,7 @@ export function findClashes(live: LiveDay, ops: DraftOp[], slotTaken: (projectId
         if (gone(ref)) { say(`The job ${p.resourceName} was on is no longer on the live board.`); break; }
         if (p.kind === "MOVE_ASSIGNMENT" && gone(p.toRef)) { say(`The job ${p.resourceName} was to move to is no longer on the live board.`); break; }
         const id = "assignmentId" in b ? (b.assignmentId as string | null) : null;
-        if (id) {
+        if (id && !touchedPeople.has(p.resourceId)) {
           const j = liveJob(ref);
           if (!j?.crew.some((c) => c.assignmentId === id)) say(`${p.resourceName} is no longer on ${j ? jobLabel(j) : "that job"} on the live board - someone moved or took them off since.`);
         }
@@ -372,14 +387,14 @@ export function findClashes(live: LiveDay, ops: DraftOp[], slotTaken: (projectId
       case "SET_TIMES": {
         if (gone(p.jobRef)) { say("The job is no longer on the live board."); break; }
         const j = liveJob(p.jobRef);
-        if (j && "startTime" in b && (!same(j.startTime, b.startTime as string | null) || !same(j.endTime, b.endTime as string | null)))
+        if (j && "startTime" in b && !touched("SET_TIMES", p.jobRef) && (!same(j.startTime, b.startTime as string | null) || !same(j.endTime, b.endTime as string | null)))
           say(`${jobLabel(j)}'s times were changed on the live board since this was drafted (now ${j.startTime ?? "-"} to ${j.endTime ?? "-"}).`);
         break;
       }
       case "SET_BRIEF": {
         if (gone(p.jobRef)) { say("The job is no longer on the live board."); break; }
         const j = liveJob(p.jobRef);
-        if (j && "dayBrief" in b && !same(j.dayBrief, b.dayBrief as string | null)) say(`${jobLabel(j)}'s day brief was changed on the live board since this was drafted.`);
+        if (j && "dayBrief" in b && !touched("SET_BRIEF", p.jobRef) && !same(j.dayBrief, b.dayBrief as string | null)) say(`${jobLabel(j)}'s day brief was changed on the live board since this was drafted.`);
         break;
       }
     }
@@ -403,7 +418,8 @@ export function describe(op: DraftOp, jobs: DraftJob[], live: LiveDay): ChangeLi
     case "ADD_ASSIGNMENT": return line(`Put ${p.resourceName} on ${title(p.jobRef)}`, `Not on ${title(p.jobRef)}`, `On ${title(p.jobRef)}`);
     case "MOVE_ASSIGNMENT": return line(`Move ${p.resourceName}`, `On ${title(p.fromRef)}`, `On ${title(p.toRef)}`);
     case "REMOVE_ASSIGNMENT": return line(`Take ${p.resourceName} off ${title(p.jobRef)}`, `On ${title(p.jobRef)}`, "Off the job");
-    case "ADD_JOB": return line(`Add a ${p.shift === "NIGHT" ? "night" : "day"} job for ${p.title}`, "No job", `${jobLabel(p)}, ${t(p.startTime, p.endTime)}`);
+    case "ADD_JOB": return line(`Add a ${p.shift === "NIGHT" ? "night" : "day"} job for ${p.title}`, "No job",
+      `${jobLabel(p)}, ${t(p.startTime, p.endTime)}${p.dateCheckNote ? `. Date check: ${p.dateCheckNote}` : ""}`); // BD-005: the owner sees the reason
     case "CANCEL_JOB": return line(`Cancel ${title(p.jobRef)}`, "On the board", `Cancelled: ${p.reason}`);
     case "SET_TIMES": {
       const b = op.basedOn as { startTime?: string | null; endTime?: string | null };
@@ -415,6 +431,15 @@ export function describe(op: DraftOp, jobs: DraftJob[], live: LiveDay): ChangeLi
       return line(`Day brief for ${title(p.jobRef)}`, "dayBrief" in b ? short(b.dayBrief) : "as drafted", short(p.dayBrief));
     }
   }
+}
+
+// A change with its draft-job refs (draft:<seq>) swapped for the real job a confirm made from that ADD_JOB (BD-001:
+// a confirm that stopped part way carries on against the live board).
+export function remapRefs(op: DraftOp, realId: (seq: number) => string | null | undefined): DraftOp {
+  const fix = (ref: string) => { const s = draftSeqOf(ref); return s == null ? ref : realId(s) ?? ref; };
+  const p = { ...op.payload } as Record<string, unknown>;
+  for (const k of ["jobRef", "fromRef", "toRef"]) if (typeof p[k] === "string") p[k] = fix(p[k] as string);
+  return { ...op, payload: p as OpPayload };
 }
 
 // Ops that point at a job this draft added (draft:<seq>) - taken back with it.
@@ -442,6 +467,12 @@ export const sentBackAlert = (owner: string, date: string, note: string) => ({
 export const decidedAlert = (owner: string, date: string, how: "CONFIRMED" | "DISCARDED") => ({
   title: how === "CONFIRMED" ? `${first(owner)} confirmed your draft for ${DAY_LABEL(date)}` : `${first(owner)} discarded your draft for ${DAY_LABEL(date)}`,
   body: how === "CONFIRMED" ? "It's on the live board now." : "Nothing from it went on the board.",
+});
+// BD-001: how much of a draft is on the live board ("3 of 7 changes are on the live board").
+export const partWord = (applied: number, total: number) => `${applied} of ${changesWord(total)} ${applied === 1 ? "is" : "are"} on the live board`;
+export const partialAlert = (owner: string, date: string, applied: number, total: number) => ({
+  title: `${first(owner)} stopped your draft for ${DAY_LABEL(date)} part way`,
+  body: `${partWord(applied, total)} - the rest was not applied.`,
 });
 export const shouldRealert = (alertedAt: Date | null, now: Date) => !alertedAt || now.getTime() - alertedAt.getTime() >= REALERT_MS;
 // The name a confirmed change is recorded under in the board history: the owner, on the coordinator's draft.

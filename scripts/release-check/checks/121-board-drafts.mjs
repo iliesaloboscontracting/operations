@@ -15,6 +15,17 @@
 //   (6) Send back needs a money-free note; the coordinator keeps drafting; Discard closes it and changes nothing live.
 //   (7) Append-only: no delete of a draft, change or event anywhere in the code; no DELETE route.
 //   (8) Kill switch BOARD_DRAFTS=off: every route goes through draftGuard, which answers 503 first.
+//   Security fixes BD-001..BD-009 (Ilies, 3 Dec 2026: "approve BD-001 to BD-008, warning for all Admins"):
+//   (1) BD-009 every Admin / Manager login reads the drafts summary as date / status / count / who only (full:false) -
+//       never the contents; Viewer, director, accounts, timesheets, yard 403. Stop here = the owner only (403 for
+//       everyone else).
+//   (9) BD-006 every change taken back, then a new one -> 201 (seq after the withdrawn ones).
+//   (10) BD-004 a person made inactive after drafting -> confirm 409 CLASH, nothing applied.
+//   (11) BD-001 a confirm that stopped part way (simulated: one change applied, the draft STOPPED): the coordinator's add,
+//       withdraw and ready 409, discard / send back 409; carrying on after a live times change since drafting 409 CLASH;
+//       Stop here -> PARTIAL with "1 of 3", openDate cleared, a PARTIAL event with the counts.
+//   (12) BD-007 a live day brief with "$450" -> the draft view still answers 200 (coordinator and owner) with no $ figure.
+//   (13) BD-008 over 300 drafted changes in a Sydney day -> 429.
 // Every reply the coordinator gets is money-free.
 // WRITES (test copy only, tagged "RC121 <tag>"): four projects, four people, jobs on a Wed / Thu about 160 days ahead,
 // two drafts (one confirmed, one discarded) and their live changes.
@@ -25,7 +36,10 @@ import { noMoney } from "../lib/context.mjs";
 const at = (d) => new Date(`${d}T00:00:00.000Z`);
 const addDays = (iso, n) => new Date(Date.parse(iso + "T00:00:00Z") + n * 86_400_000).toISOString().slice(0, 10);
 const READERS = ["COORDINATOR", "OWNER"];
-const REFUSED = ["ADMIN", "ADMIN_PLAIN", "MANAGER", "MANAGER_DIRECTOR", "OPS_AI", "VIEWER", "DIRECTOR", "ACCOUNTS", "TIMESHEETS", "YARD"];
+const OFFICE_LEADS = ["ADMIN", "ADMIN_PLAIN", "MANAGER", "MANAGER_DIRECTOR", "OPS_AI"]; // BD-009: see that a draft waits, never what's in it
+const OTHERS = ["VIEWER", "DIRECTOR", "ACCOUNTS", "TIMESHEETS", "YARD"];
+const REFUSED = [...OFFICE_LEADS, ...OTHERS];
+const WAITING_KEYS = "applied,by,changes,date,open,status";
 const routeFiles = (dir) => {
   const out = [];
   const walk = (d) => { for (const e of readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else if (e.name === "route.ts") out.push(f); } };
@@ -73,7 +87,11 @@ export default {
     for (const k of READERS) t.status(await c.get(`/api/board-drafts?date=${D}`, k), 200, `GET a day's draft as ${k}`);
     for (const k of REFUSED) t.status(await c.get(`/api/board-drafts?date=${D}`, k), 403, `GET a day's draft as ${k}`);
     t.status(await c.get(`/api/board-drafts?date=${D}`, null), 401, "GET a day's draft with no login");
-    for (const k of REFUSED) t.status(await c.get(`/api/board-drafts/summary`, k), 403, `GET the drafts summary as ${k}`);
+    for (const k of OTHERS) t.status(await c.get(`/api/board-drafts/summary`, k), 403, `GET the drafts summary as ${k}`);
+    for (const k of OFFICE_LEADS) {
+      const r = await c.json(`/api/board-drafts/summary`, k);
+      t.ok(r.status === 200 && r.body?.full === false, `BD-009: ${k} reads the waiting summary only (200, full:false)`, `got ${r.status} full=${r.body?.full}`);
+    }
     for (const k of [...REFUSED, "OWNER"]) t.status((await op({ kind: "ADD_ASSIGNMENT", jobRef: J1.id, resourceId: B.id }, k)).status, 403, `draft a change as ${k}`);
     t.ok(!(await db.boardDraft.count({ where: { date: D } })), "no draft was opened by a refused login");
 
@@ -111,6 +129,15 @@ export default {
     t.ok(!!newJob && newJob.crew?.some((x) => x.resourceId === L.id), "the drafted job shows on the draft board with Lim on it");
     const raw = [JSON.stringify(v), JSON.stringify((await c.json(`/api/board-drafts/summary`, "COORDINATOR")).body), JSON.stringify((await c.json(`/api/board-drafts/options?date=${D}`, "COORDINATOR")).body)];
     t.ok(raw.every(noMoney), "the coordinator's draft, summary and options replies carry no $ figure");
+    t.ok(JSON.stringify(v?.changes ?? []).includes("Date check: Coming back for the strip-out"), "BD-005: the added job shows its date-check reason");
+    for (const k of OFFICE_LEADS) {
+      const b = (await c.json(`/api/board-drafts/summary?date=${D}`, k)).body;
+      const rows = b?.drafts ?? [];
+      t.ok(b?.full === false && rows.length === 1 && rows.every((x) => Object.keys(x).sort().join(",") === WAITING_KEYS) && rows[0].changes === 7 && rows[0].open === true
+        && !JSON.stringify(b).includes(v?.draft?.id) && !JSON.stringify(b).includes(tag),
+        `BD-009: ${k} sees only that a draft waits (date, status, count, who) - no id, no contents`, JSON.stringify(b).slice(0, 200));
+      t.status(await c.get(`/api/board-drafts?date=${D}`, k), 403, `BD-009: ${k} still can't open the draft itself`);
+    }
 
     // ---- (3) ready ----
     const draftId = v?.draft?.id;
@@ -123,7 +150,9 @@ export default {
       t.status(await c.post(`/api/board-drafts/${draftId}/confirm`, k, { seen: seenOf(v) }), 403, `confirm as ${k}`);
       t.status(await c.post(`/api/board-drafts/${draftId}/send-back`, k, { seen: seenOf(v), note: "Fix Bravo" }), 403, `send back as ${k}`);
       t.status(await c.post(`/api/board-drafts/${draftId}/discard`, k, { seen: seenOf(v) }), 403, `discard as ${k}`);
+      t.status(await c.post(`/api/board-drafts/${draftId}/stop`, k, { seen: seenOf(v) }), 403, `stop here as ${k}`);
     }
+    t.status(await c.post(`/api/board-drafts/${draftId}/stop`, "OWNER", { seen: seenOf(v) }), 409, "Stop here on a draft that isn't stopped part way is refused");
 
     // ---- (4) stale copy ----
     const stale = await c.post(`/api/board-drafts/${draftId}/confirm`, "OWNER", { seen: { status: "READY", updatedAt: "2020-01-01T00:00:00.000Z" } });
@@ -182,6 +211,85 @@ export default {
     t.ok((await liveState()) === live2, "a sent-back / discarded draft changed nothing live");
     t.ok((await db.boardDraftOp.count({ where: { draftId: d2 } })) === 2, "the discarded draft's changes are kept");
 
+    // ---- (9) BD-006: take back every change, then add one ----
+    const t1 = await op({ kind: "SET_BRIEF", jobRef: J2.id, dayBrief: "Third draft first try" });
+    t.status(t1, 201, "the coordinator opens a third draft");
+    v = await view();
+    const d3 = v?.draft?.id;
+    t.status(await c.post(`/api/board-drafts/ops/${v?.opIds?.[t1.body?.seq]}/withdraw`, "COORDINATOR", {}), 200, "the coordinator takes back its only change");
+    const briefOp = await op({ kind: "SET_BRIEF", jobRef: J1.id, dayBrief: "Third draft brief" });
+    t.ok(briefOp.status === 201 && briefOp.body?.seq === t1.body?.seq + 1, "BD-006: a change after taking back every change is saved (201, the next number)", `got ${briefOp.status} seq ${briefOp.body?.seq}`);
+
+    // ---- (10) BD-004: a person made inactive after drafting ----
+    const Pia = await person("Pia");
+    const piaOp = await op({ kind: "ADD_ASSIGNMENT", jobRef: J1.id, resourceId: Pia.id });
+    t.status(piaOp, 201, "the coordinator drafts Pia onto Alpha");
+    const timesOp = await op({ kind: "SET_TIMES", jobRef: J1.id, startTime: "6:30am", endTime: "3pm" });
+    t.status(timesOp, 201, "the coordinator drafts Alpha's times");
+    t.status(await c.post(`/api/board-drafts/${d3}/ready`, "COORDINATOR", {}), 200, "the third draft is ready");
+    await db.resource.update({ where: { id: Pia.id }, data: { active: false } });
+    const live3 = await liveState();
+    v = await view("OWNER");
+    const inact = await c.post(`/api/board-drafts/${d3}/confirm`, "OWNER", { seen: seenOf(v) });
+    const ib = await inact.json().catch(() => null);
+    t.ok(inact.status === 409 && ib?.code === "CLASH" && JSON.stringify(ib?.clashes ?? []).includes("can't go on the board any more"), "BD-004: a person made inactive after drafting -> 409 CLASH", `got ${inact.status} ${ib?.code} ${JSON.stringify(ib?.clashes ?? []).slice(0, 200)}`);
+    t.ok((await liveState()) === live3 && !(await db.boardDraftEvent.count({ where: { draftId: d3, kind: "APPLIED" } })), "BD-004: nothing was applied");
+    await db.resource.update({ where: { id: Pia.id }, data: { active: true } });
+
+    // ---- (11) BD-001: stopped part way ----
+    // Simulate a confirm that applied the first change (the brief) and stopped: the brief is live, one APPLIED event.
+    await db.job.update({ where: { id: J1.id }, data: { dayBrief: "Third draft brief" } });
+    await db.boardDraftEvent.create({ data: { draftId: d3, kind: "APPLIED", byId: c.users.OWNER.id, by: "RC121", opSeq: briefOp.body?.seq, detail: "{}" } });
+    await db.boardDraft.update({ where: { id: d3 }, data: { status: "STOPPED" } });
+    v = await view("OWNER");
+    t.ok(v?.draft?.status === "STOPPED" && v?.appliedCount === 1 && v?.totalCount === 3, "the owner sees the draft STOPPED, 1 of 3 applied", `${v?.draft?.status} ${v?.appliedCount}/${v?.totalCount}`);
+    t.status(await op({ kind: "SET_BRIEF", jobRef: J2.id, dayBrief: "More" }), 409, "BD-001: the coordinator can't add to a stopped draft");
+    const cv = await view();
+    t.status(await c.post(`/api/board-drafts/ops/${cv?.opIds?.[piaOp.body?.seq]}/withdraw`, "COORDINATOR", {}), 409, "BD-001: the coordinator can't take a change back from a stopped draft");
+    const appliedRow = await db.boardDraftOp.findFirst({ where: { draftId: d3, seq: briefOp.body?.seq } });
+    t.status(await c.post(`/api/board-drafts/ops/${appliedRow?.id}/withdraw`, "COORDINATOR", {}), 409, "BD-002: a change already on the live board can't be taken back");
+    t.status(await c.post(`/api/board-drafts/${d3}/ready`, "COORDINATOR", {}), 409, "BD-001: a stopped draft can't be marked ready again");
+    t.status(await c.post(`/api/board-drafts/${d3}/discard`, "OWNER", { seen: seenOf(v), note: "x" }), 409, "BD-001: a stopped draft can't be discarded (part of it is live)");
+    t.status(await c.post(`/api/board-drafts/${d3}/send-back`, "OWNER", { seen: seenOf(v), note: "Fix it" }), 409, "BD-001: a stopped draft can't be sent back");
+    await db.job.update({ where: { id: J1.id }, data: { startTime: "5am" } }); // a live times change since drafting
+    const live4 = await liveState();
+    v = await view("OWNER");
+    const resume = await c.post(`/api/board-drafts/${d3}/confirm`, "OWNER", { seen: seenOf(v) });
+    const rb = await resume.json().catch(() => null);
+    t.ok(resume.status === 409 && rb?.code === "CLASH", "BD-001: carrying on after a live times change since drafting -> 409 CLASH", `got ${resume.status} ${rb?.code}`);
+    t.ok((await liveState()) === live4 && (await db.boardDraft.findUnique({ where: { id: d3 } }))?.status === "STOPPED", "nothing more applied; the draft stays STOPPED");
+    v = await view("OWNER");
+    for (const k of [...REFUSED, "COORDINATOR"]) t.status(await c.post(`/api/board-drafts/${d3}/stop`, k, { seen: seenOf(v) }), 403, `stop here as ${k}`);
+    t.status(await c.post(`/api/board-drafts/${d3}/stop`, "OWNER", { seen: { status: "STOPPED", updatedAt: "2020-01-01T00:00:00.000Z" } }), 409, "Stop here on a copy the owner didn't see is refused");
+    const stopR = await c.post(`/api/board-drafts/${d3}/stop`, "OWNER", { seen: seenOf(v) });
+    const sb = await stopR.json().catch(() => null);
+    t.ok(stopR.status === 200 && sb?.applied === 1 && sb?.total === 3, "BD-001: Stop here -> 1 of 3", `got ${stopR.status} ${JSON.stringify(sb)}`);
+    const pd = await db.boardDraft.findUnique({ where: { id: d3 } });
+    t.ok(pd?.status === "PARTIAL" && pd.openDate === null && !!pd.decidedAt, "the draft is PARTIAL and closed");
+    const pe = await db.boardDraftEvent.findFirst({ where: { draftId: d3, kind: "PARTIAL" } });
+    t.ok(!!pe && /^1 of 3 changes is on the live board$/.test(pe.note ?? "") && JSON.parse(pe.detail ?? "{}").applied === 1, "a PARTIAL event is kept with the applied count", pe?.note ?? "none");
+    t.ok(!(await asg(J1.id, Pia.id)), "the changes not applied stay off the live board");
+    const after = await view();
+    t.ok(!after?.draft && (after?.lastChanges ?? []).some((x) => x.applied) && (after?.lastChanges ?? []).some((x) => !x.applied), "the closed draft still lists its changes, applied and not applied");
+
+    // ---- (12) BD-007: a $ figure on the live board never reaches the coordinator ----
+    await db.job.update({ where: { id: J2.id }, data: { dayBrief: "Parking $450 paid by the client" } });
+    const mv = await c.json(`/api/board-drafts?date=${D}`, "COORDINATOR");
+    t.ok(mv.status === 200 && noMoney(JSON.stringify(mv.body)), "BD-007: the coordinator's draft view answers 200 with the $ figure taken out", `got ${mv.status}`);
+    t.status(await c.get(`/api/board-drafts?date=${D}`, "OWNER"), 200, "BD-007: the owner's draft view answers 200 too");
+
+    // ---- (13) BD-008: 300 drafted changes a login a Sydney day ----
+    const coord = c.users.COORDINATOR;
+    const mine = await db.boardDraftOp.count({ where: { createdById: coord.id, createdAt: { gte: new Date(Date.now() - 3 * 3600_000) } } });
+    const fill = Math.max(0, 300 - mine);
+    for (let i = 0; i < fill; i += 100) {
+      await db.boardDraftOp.createMany({ data: Array.from({ length: Math.min(100, fill - i) }, (_, k) => ({
+        draftId: d2, seq: 1000 + i + k, kind: "SET_BRIEF", payload: "{}", basedOn: "{}", createdById: coord.id, createdBy: `${tag} cap`, withdrawnAt: new Date(),
+      })) });
+    }
+    const capped = await op({ kind: "SET_BRIEF", jobRef: J2.id, dayBrief: "One too many" });
+    t.status(capped.status, 429, "BD-008: over 300 drafted changes today -> 429");
+
     // ---- (7) append-only ----
     const src = (rel) => { try { return readFileSync(path.join(c.p.appDir, rel), "utf8"); } catch { return ""; } };
     const libSrc = ["src/lib/boardDraft/store.ts", "src/lib/boardDraft/rules.ts", "src/lib/boardDraft/guard.ts"].map(src).join("\n");
@@ -191,7 +299,7 @@ export default {
     t.ok(!/boardDraftEvent\.(update|updateMany|upsert)\b/.test(all), "no code changes an event");
     const opUpdates = [...libSrc.matchAll(/boardDraftOp\.(update|updateMany)\(([^;]*)/g)].map((m) => m[2]);
     t.ok(opUpdates.every((s) => /data:\s*\{\s*withdrawnAt/.test(s)), "a change row is only ever updated to set withdrawnAt", `${opUpdates.length} update(s)`);
-    t.ok(routes.length >= 9 && routes.every((f) => !/export\s+const\s+DELETE\b/.test(readFileSync(f, "utf8"))), "no DELETE route under /api/board-drafts", `${routes.length} route files`);
+    t.ok(routes.length >= 10 && routes.every((f) => !/export\s+const\s+DELETE\b/.test(readFileSync(f, "utf8"))), "no DELETE route under /api/board-drafts", `${routes.length} route files`);
 
     // ---- (8) kill switch ----
     t.ok(routes.every((f) => /draftGuard\(/.test(readFileSync(f, "utf8"))), "every board-draft route goes through draftGuard");

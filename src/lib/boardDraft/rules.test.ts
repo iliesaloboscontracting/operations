@@ -3,8 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  actorName, basedOnFor, buildOverlay, cleanText, dependents, draftDateProblem, draftRef, draftsOffIn, findClashes, mayDecide, mayDraft,
-  mayRead, parseOpInput, readyAlert, shouldRealert, REALERT_MS,
+  actorName, basedOnFor, buildOverlay, cleanText, dependents, describe, draftDateProblem, draftRef, draftsOffIn, findClashes, isLockedStatus,
+  isOpenStatus, isStaleApply, mayDecide, mayDraft, maySeeWaiting, mayRead, parseOpInput, partWord, partialAlert, readyAlert, remapRefs,
+  shouldRealert, DAILY_OP_CAP, REALERT_MS, STALE_APPLY_MS,
   type DraftOp, type LiveDay, type OpPayload,
 } from "./rules";
 
@@ -176,4 +177,71 @@ test("alerts: amount-free, the coordinator's first name, the day, the count; re-
   assert.equal(shouldRealert(new Date(t.getTime() - REALERT_MS + 1000), t), false);
   assert.equal(shouldRealert(new Date(t.getTime() - REALERT_MS), t), true);
   assert.equal(actorName("Iliesa Tubakibau", "Alex Smith"), "Iliesa Tubakibau (Alex's draft)");
+});
+
+// ---------- security fixes BD-001..BD-009 (Ilies, 3 Dec 2026: "approve BD-001 to BD-008, warning for all Admins") ----------
+
+test("BD-001: STOPPED is still open (and locked for Alex); PARTIAL is closed", () => {
+  for (const st of ["OPEN", "READY", "SENT_BACK", "APPLYING", "STOPPED"]) assert.equal(isOpenStatus(st), true, st);
+  for (const st of ["CONFIRMED", "DISCARDED", "PARTIAL"]) assert.equal(isOpenStatus(st), false, st);
+  assert.equal(isLockedStatus("STOPPED"), true);
+  assert.equal(isLockedStatus("APPLYING"), true);
+  for (const st of ["OPEN", "READY", "SENT_BACK"]) assert.equal(isLockedStatus(st), false, st);
+});
+
+test("BD-001: part-way wording - 'N of M changes are on the live board', amount-free alert to Alex", () => {
+  assert.equal(partWord(3, 7), "3 of 7 changes are on the live board");
+  assert.equal(partWord(1, 7), "1 of 7 changes is on the live board");
+  const a = partialAlert("Iliesa Weolin", "2026-12-03", 2, 5);
+  assert.match(a.title, /^Iliesa stopped your draft for Thu 3 Dec part way$/);
+  assert.match(a.body, /^2 of 5 changes are on the live board/);
+  assert.ok(!/$s?d/.test(a.title + a.body));
+});
+
+test("BD-001: carrying on - refs to a job the confirm already made point at the real job; differences the draft's own applied changes explain are not clashes", () => {
+  const l = live();
+  const all = ops(l, [
+    { kind: "SET_TIMES", jobRef: "jobA", startTime: "6am", endTime: "2pm" },
+    { kind: "REMOVE_ASSIGNMENT", jobRef: "jobA", resourceId: "r1", resourceName: "" },
+    { kind: "ADD_JOB", projectId: "pC", title: "Aldi", shift: "DAY", startTime: "7am", endTime: "3pm", dayBrief: null, dateCheckNote: null },
+    { kind: "ADD_ASSIGNMENT", jobRef: draftRef(3), resourceId: "r3", resourceName: "Arvin Cole", role: null },
+    { kind: "ADD_ASSIGNMENT", jobRef: "jobA", resourceId: "r1", resourceName: "Omar Bell", role: null },
+  ]);
+  const real = remapRefs(all[3], (s) => (s === 3 ? "jobC" : null));
+  assert.equal((real.payload as { jobRef: string }).jobRef, "jobC");
+  assert.equal((remapRefs(all[3], () => null).payload as { jobRef: string }).jobRef, draftRef(3), "unknown -> left as it was");
+  // 1-3 applied: jobA's times changed, Omar off jobA, jobC made. Change 5 (Omar back on jobA) was drafted with Omar on it.
+  const after: LiveDay = { ...l, jobs: [{ ...l.jobs[0], startTime: "6am", endTime: "2pm", crew: l.jobs[0].crew.filter((c) => c.resourceId !== "r1") }, l.jobs[1],
+    { id: "jobC", projectId: "pC", title: "Aldi", shift: "DAY", startTime: "7am", endTime: "3pm", dayBrief: null, notRunning: false, status: "ACTIVE", crew: [] }] };
+  const done = all.slice(0, 3).map((o) => remapRefs(o, (s) => (s === 3 ? "jobC" : null)));
+  const todo = all.slice(3).map((o) => remapRefs(o, (s) => (s === 3 ? "jobC" : null)));
+  assert.deepEqual(findClashes(after, todo, () => false, done), [], "explained by the applied changes");
+  assert.equal(findClashes(after, todo, () => false, []).length, 1, "without them, Omar's 'taken off' would clash");
+  // A live change since drafting that the draft didn't make still clashes when carrying on.
+  const sinceTimes = ops(l, [{ kind: "SET_BRIEF", jobRef: "jobA", dayBrief: "x" }, { kind: "SET_TIMES", jobRef: "jobA", startTime: "5am", endTime: "1pm" }]);
+  const moved: LiveDay = { ...l, jobs: [{ ...l.jobs[0], dayBrief: "x", startTime: "9am" }, l.jobs[1]] };
+  assert.deepEqual(findClashes(moved, sinceTimes.slice(1), () => false, sinceTimes.slice(0, 1)).map((p) => p.seq), [2]);
+  assert.equal(buildOverlay(after, todo).problems.length, 0, "the remaining changes fit the live board as it is now");
+});
+
+test("BD-003: a confirm is stale only after STALE_APPLY_MS with no touch, and only while APPLYING", () => {
+  const t0 = new Date("2026-12-03T00:00:00Z");
+  assert.equal(isStaleApply("APPLYING", t0, new Date(t0.getTime() + STALE_APPLY_MS - 1)), false);
+  assert.equal(isStaleApply("APPLYING", t0, new Date(t0.getTime() + STALE_APPLY_MS)), true);
+  assert.equal(isStaleApply("STOPPED", t0, new Date(t0.getTime() + 10 * STALE_APPLY_MS)), false);
+});
+
+test("BD-005: an added job shows its date-check reason to the owner", () => {
+  const l = live();
+  const [o] = ops(l, [{ kind: "ADD_JOB", projectId: "pC", title: "Aldi", shift: "DAY", startTime: "7am", endTime: "3pm", dayBrief: null, dateCheckNote: "Coming back for the strip-out" }]);
+  assert.match(describe(o, buildOverlay(l, [o]).jobs, l).after, /Date check: Coming back for the strip-out$/);
+  const [p] = ops(l, [{ kind: "ADD_JOB", projectId: "pC", title: "Aldi", shift: "DAY", startTime: "7am", endTime: "3pm", dayBrief: null, dateCheckNote: null }]);
+  assert.doesNotMatch(describe(p, buildOverlay(l, [p]).jobs, l).after, /Date check/);
+});
+
+test("BD-008 / BD-009: a 300-a-day cap; every Admin / Manager may see a draft is waiting, nobody else", () => {
+  assert.equal(DAILY_OP_CAP, 300);
+  for (const r of ["ADMIN", "MANAGER"]) assert.equal(maySeeWaiting(r), true, r);
+  for (const r of ["COORDINATOR", "VIEWER", "DIRECTOR", "ACCOUNTS", "TIMESHEETS", "YARD", null]) assert.equal(maySeeWaiting(r), false, String(r));
+  assert.equal(mayRead({ role: "MANAGER", email: "x@loboscontracting.com.au" }, OWNER), false, "seeing it's waiting is not reading it");
 });

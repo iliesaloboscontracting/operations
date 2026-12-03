@@ -927,6 +927,16 @@ business, without becoming unnecessarily complicated.
   warns "Alex's draft waiting - confirm or discard first" (`components/boardDraft/DraftWaiting.tsx`). `/board-draft` in
   `COORDINATOR_PAGES` + his nav, a "Board drafts" card on /coordinator. Kill switch `BOARD_DRAFTS=off` (every route 503,
   the page says it's off). Release check `121-board-drafts`.
+  Security fixes (Ilies approved BD-001..BD-009, 3 Dec 2026: "approve BD-001 to BD-008, warning for all Admins"): BD-001
+  once any change is applied a stopped confirm leaves the draft STOPPED (openDate kept; Alex can't add / take back /
+  mark ready; no send back / discard) - the owner "Carry on confirming" (the preflight runs again on what's left) or "Stop
+  here" (`POST /api/board-drafts/:id/stop`, owner only) -> PARTIAL, "N of M changes are on the live board"; BD-002 a
+  take-back is conditional on the draft still open and not being applied, never one already APPLIED; BD-003 the apply
+  loop never leaves APPLYING (APPLY_FAILED, a heartbeat per change, stale 2 min after the last); BD-004 an inactive /
+  office person refused at confirm; BD-005 the owner sees the date-check reason; BD-006 numbers after withdrawn changes;
+  BD-007 the draft view has amounts taken out for everyone (then assertNoMoney); BD-008 300 drafted changes a login a
+  Sydney day (429); BD-009 every Admin / Manager login sees the banner and the Export warning (still sends) from
+  `/api/board-drafts/summary` with date / status / count / first name only (`full:false`) - never the contents.
 - **Shift alerts** (2 Dec 2026, Ilies: "An alert 15 minutes before your shift starts, and at the finish time if anyone
   is still signed in"): the sign-out reminder moved from 20 minutes before the finish to **the finish time**
   (`src/lib/signOutReminders.ts remindAtFinish`, kind `SIGNOUT_END`, up to an hour after; a job that already had a

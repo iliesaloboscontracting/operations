@@ -17,12 +17,12 @@ import { offHiredBefore, offHireStop } from "../hireEstimate";
 import { fmtDay } from "../dates";
 import { checkBoardDay } from "../dayLimit/store";
 import { checkJobDate } from "../dateRulesServer";
-import { projectHours } from "../shiftTimes";
+import { fromSydneyLocal, projectHours } from "../shiftTimes";
 import { addAssignment, cancelBoardJob, createJob, deleteAssignment, patchAssignment, patchJob } from "../boardOps";
 import {
-  MAX_OPS, NOTE_MAX, NOTE_MIN, STALE_APPLY_MS, actorName, basedOnFor, buildOverlay, changesWord, cleanText, decidedAlert,
-  dependents, describe, draftDateProblem, draftRef, draftSeqOf, draftsOffIn, findClashes, isOpenStatus, mayDecide, mayDraft,
-  parseOpInput, readyAlert, sentBackAlert, shouldRealert,
+  DAILY_OP_CAP, MAX_OPS, NOTE_MAX, NOTE_MIN, actorName, basedOnFor, buildOverlay, changesWord, cleanText, decidedAlert,
+  dependents, describe, draftDateProblem, draftRef, draftSeqOf, draftsOffIn, findClashes, firstName, isLockedStatus, isOpenStatus,
+  isStaleApply, mayDecide, mayDraft, parseOpInput, partWord, partialAlert, readyAlert, remapRefs, sentBackAlert, shouldRealert,
   type BasedOn, type DraftOp, type LiveDay, type OpPayload, type Problem, type ResourceInfo,
 } from "./rules";
 
@@ -86,32 +86,70 @@ const draftDto = (d: BoardDraft) => ({
   readyAt: d.readyAt?.toISOString() ?? null, note: d.note, decidedBy: d.decidedBy, decidedAt: d.decidedAt?.toISOString() ?? null,
 });
 
+// What a confirm has put on the live board so far: the applied change seqs, and the real job each applied ADD_JOB made.
+async function appliedOf(draftId: string) {
+  const rows = await prisma.boardDraftEvent.findMany({ where: { draftId, kind: "APPLIED" }, select: { opSeq: true, detail: true } });
+  const seqs = new Set<number>();
+  const jobIds = new Map<number, string>();
+  for (const r of rows) {
+    if (r.opSeq == null) continue;
+    seqs.add(r.opSeq);
+    const j = json(r.detail ?? "")?.jobId;
+    if (typeof j === "string") jobIds.set(r.opSeq, j);
+  }
+  return { seqs, jobIds };
+}
+
+// The changes still to apply, laid over the live board as it is now (refs to a job the confirm already made swapped for
+// the real one), and those already applied - what the overlay, the clash check and a carry-on confirm work from (BD-001).
+function splitApplied(ops: DraftOp[], applied: { seqs: Set<number>; jobIds: Map<number, string> }) {
+  const real = (s: number) => applied.jobIds.get(s);
+  return {
+    done: ops.filter((o) => applied.seqs.has(o.seq)).map((o) => remapRefs(o, real)),
+    todo: ops.filter((o) => !applied.seqs.has(o.seq)).map((o) => remapRefs(o, real)),
+  };
+}
+
 // The page's whole view of a day: the live board with the open draft laid over it, each change before -> after, and
-// (for the owner) what would stop a confirm right now. Names, times and briefs only - never a rate or a cost.
+// (for the owner) what would stop a confirm right now. Names, times and briefs only - never a rate or a cost. Changes a
+// confirm already applied are on the live board, so they're left out of the overlay and the clash check but still listed
+// ("applied") - also once the draft is closed (lastChanges, for the last confirmed / partly confirmed draft).
 export async function draftView(date: string, viewer: AuthUser) {
   const today = todaySydney();
   const [live, draft] = await Promise.all([loadLiveDay(date), openDraftFor(date)]);
   const rows = draft ? await opsOf(draft.id, true) : [];
   const active = rows.filter((r) => !r.withdrawnAt).map((r) => r.op);
+  const applied = draft ? await appliedOf(draft.id) : { seqs: new Set<number>(), jobIds: new Map<number, string>() };
+  const { done, todo } = splitApplied(active, applied);
   const info = await resourceInfo(active.flatMap((o) => ("resourceId" in o.payload ? [o.payload.resourceId] : [])));
-  const { jobs, problems } = buildOverlay(live, active, info);
+  const { jobs, problems } = buildOverlay(live, todo, info);
   const owner = isDraftOwner(viewer);
-  const clashes = draft && owner && active.length ? findClashes(live, active, await slotsTaken(date)) : [];
-  const applied = draft ? await prisma.boardDraftEvent.findMany({ where: { draftId: draft.id, kind: "APPLIED" }, select: { opSeq: true } }) : [];
-  const last = await prisma.boardDraft.findFirst({ where: { date, status: { in: ["CONFIRMED", "DISCARDED"] } }, orderBy: { decidedAt: "desc" } });
+  const clashes = draft && owner && todo.length ? findClashes(live, todo, await slotsTaken(date), done) : [];
+  const last = await prisma.boardDraft.findFirst({ where: { date, status: { in: ["CONFIRMED", "PARTIAL", "DISCARDED"] } }, orderBy: { decidedAt: "desc" } });
+  let lastChanges: { seq: number; what: string; before: string; after: string; applied: boolean }[] = [];
+  if (last && last.status !== "DISCARDED") {
+    const lastOps = (await opsOf(last.id)).map((r) => r.op);
+    const lastApplied = await appliedOf(last.id);
+    const all = [...splitApplied(lastOps, lastApplied).done, ...splitApplied(lastOps, lastApplied).todo].sort((a, b) => a.seq - b.seq);
+    lastChanges = all.map((o) => ({ ...describe(o, [], live), applied: lastApplied.seqs.has(o.seq) }));
+  }
+  const now = new Date();
   return {
-    enabled: true, date, today, editable: date >= today && mayDraft(viewer.role) && (!draft || draft.status !== "APPLYING"),
+    enabled: true, date, today, editable: date >= today && mayDraft(viewer.role) && (!draft || !isLockedStatus(draft.status)),
     owner, coordinator: mayDraft(viewer.role),
-    draft: draft ? draftDto(draft) : null,
+    draft: draft ? { ...draftDto(draft), stale: isStaleApply(draft.status, draft.updatedAt, now) } : null,
+    appliedCount: applied.seqs.size, totalCount: active.length,
     lastDecided: last ? draftDto(last) : null,
+    lastChanges,
     jobs, problems, clashes,
-    changes: active.map((o) => ({ ...describe(o, jobs, live), by: o.by ?? null, at: o.at ?? null, applied: applied.some((a) => a.opSeq === o.seq) })),
+    changes: [...done, ...todo].sort((a, b) => a.seq - b.seq).map((o) => ({ ...describe(o, jobs, live), by: o.by ?? null, at: o.at ?? null, applied: applied.seqs.has(o.seq) })),
     withdrawn: rows.filter((r) => r.withdrawnAt).map((r) => ({ ...describe(r.op, jobs, live), withdrawnAt: r.withdrawnAt!.toISOString() })),
-    opIds: Object.fromEntries(rows.filter((r) => !r.withdrawnAt).map((r) => [r.op.seq, r.id])),
+    opIds: Object.fromEntries(rows.filter((r) => !r.withdrawnAt && !applied.seqs.has(r.op.seq)).map((r) => [r.op.seq, r.id])),
   };
 }
 
 // The coordinator's card and the owner's banner: open drafts (today on) and the ones decided in the last 3 days.
+// `applied` = how many changes are on the live board (a STOPPED / PARTIAL draft: "3 of 7 changes").
 export async function draftSummary(date?: string | null) {
   const today = todaySydney();
   const since = new Date(Date.now() - 3 * 86_400_000);
@@ -120,11 +158,23 @@ export async function draftSummary(date?: string | null) {
     orderBy: [{ date: "asc" }, { createdAt: "asc" }],
     take: 40,
   });
-  const counts = drafts.length
-    ? await prisma.boardDraftOp.groupBy({ by: ["draftId"], where: { draftId: { in: drafts.map((d) => d.id) }, withdrawnAt: null }, _count: { _all: true } })
-    : [];
+  const ids = drafts.map((d) => d.id);
+  const [counts, appliedRows] = ids.length
+    ? await Promise.all([
+      prisma.boardDraftOp.groupBy({ by: ["draftId"], where: { draftId: { in: ids }, withdrawnAt: null }, _count: { _all: true } }),
+      prisma.boardDraftEvent.groupBy({ by: ["draftId"], where: { draftId: { in: ids }, kind: "APPLIED" }, _count: { _all: true } }),
+    ])
+    : [[], []];
   const n = new Map(counts.map((c) => [c.draftId, c._count._all]));
-  return drafts.map((d) => ({ ...draftDto(d), changes: n.get(d.id) ?? 0, open: isOpenStatus(d.status) }));
+  const a = new Map(appliedRows.map((c) => [c.draftId, c._count._all]));
+  return drafts.map((d) => ({ ...draftDto(d), changes: n.get(d.id) ?? 0, applied: a.get(d.id) ?? 0, open: isOpenStatus(d.status) }));
+}
+
+// BD-009: what every Admin / Manager login sees - that a draft is waiting for a day, never what's in it.
+export async function draftWaitingSummary(date?: string | null) {
+  return (await draftSummary(date))
+    .filter((d) => d.open)
+    .map((d) => ({ date: d.date, status: d.status, changes: d.changes, applied: d.applied, open: d.open, by: firstName(d.createdBy) }));
 }
 
 // ---------- the coordinator's changes ----------
@@ -145,8 +195,15 @@ export async function addOp(user: AuthUser, input: Record<string, unknown>): Pro
   if (!parsed.ok) return fail(400, parsed.error);
   const op = parsed.op;
 
+  // BD-008: at most DAILY_OP_CAP changes a login drafts in a Sydney day (taken-back ones count - a runaway page can't
+  // fill the table).
+  const since = fromSydneyLocal(`${today}T00:00`) ?? new Date(Date.now() - 86_400_000);
+  if ((await prisma.boardDraftOp.count({ where: { createdById: user.id, createdAt: { gte: since } } })) >= DAILY_OP_CAP)
+    return fail(429, `That's ${DAILY_OP_CAP} drafted changes today - ask Ilies to look at what's there first.`);
+
   const draft = await openDraftFor(day);
   if (draft?.status === "APPLYING") return fail(409, "Ilies is confirming this draft right now - wait a moment.");
+  if (draft?.status === "STOPPED") return fail(409, "Ilies stopped confirming this draft part way - it can't change until he finishes it.");
   const rows = draft ? await opsOf(draft.id) : [];
   if (rows.length >= MAX_OPS) return fail(429, `That's ${MAX_OPS} changes on one draft - ask Ilies to look at it first.`);
   const live = await loadLiveDay(day);
@@ -208,7 +265,8 @@ export async function addOp(user: AuthUser, input: Record<string, unknown>): Pro
   }
 
   // The change must fit the draft board as it is now (same rules as the overlay the page shows).
-  const seq = (rows.length ? Math.max(...(await prisma.boardDraftOp.findMany({ where: { draftId: draft!.id }, select: { seq: true } })).map((r) => r.seq)) : 0) + 1;
+  // BD-006: the next number after every change the draft ever had (taken-back ones included - seq is unique per draft).
+  const seq = (draft ? (await prisma.boardDraftOp.aggregate({ where: { draftId: draft.id }, _max: { seq: true } }))._max.seq ?? 0 : 0) + 1;
   const candidate: DraftOp = { seq, payload: op, basedOn: basedOnFor(op, live, jobs) };
   const check = buildOverlay(live, [...ops, candidate], info);
   const mine = check.problems.find((p) => p.seq === seq);
@@ -228,7 +286,7 @@ export async function addOp(user: AuthUser, input: Record<string, unknown>): Pro
         data: { draftId: d.id, seq: next, kind: op.kind, payload: JSON.stringify(op), basedOn: JSON.stringify(candidate.basedOn), createdById: user.id, createdBy: user.name },
       });
       // Every change touches the draft (updatedAt) - the owner's confirm is conditional on the copy he saw.
-      const touched = await tx.boardDraft.updateMany({ where: { id: d.id, status: { not: "APPLYING" }, openDate: day }, data: { updatedAt: new Date() } });
+      const touched = await tx.boardDraft.updateMany({ where: { id: d.id, status: { notIn: ["APPLYING", "STOPPED"] }, openDate: day }, data: { updatedAt: new Date() } });
       if (!touched.count) throw new Error("DRAFT_CHANGED");
       return { draft: d, seq: next };
     });
@@ -265,14 +323,25 @@ export async function withdrawOp(user: AuthUser, opId: string): Promise<{ ok: tr
   const row = await prisma.boardDraftOp.findUnique({ where: { id: opId } });
   if (!row || row.withdrawnAt) return fail(404, "That change isn't on the draft.");
   const d = await prisma.boardDraft.findUnique({ where: { id: row.draftId } });
-  if (!d || !d.openDate || d.status === "APPLYING") return fail(409, "That draft has been decided - it can't change now.");
+  if (!d || !d.openDate || isLockedStatus(d.status)) return fail(409, "Ilies has started confirming this draft - it can't change now.");
   const all = (await opsOf(d.id)).map((r) => r.op);
   const seqs = [row.seq, ...(row.kind === "ADD_JOB" ? dependents(all, row.seq) : [])];
+  // BD-002: a change already on the live board can't be taken back.
+  if (await prisma.boardDraftEvent.count({ where: { draftId: d.id, kind: "APPLIED", opSeq: { in: seqs } } }))
+    return fail(409, "That change is already on the live board - it can't be taken back here.");
   const now = new Date();
-  await prisma.$transaction(async (tx) => {
-    await tx.boardDraftOp.updateMany({ where: { draftId: d.id, seq: { in: seqs }, withdrawnAt: null }, data: { withdrawnAt: now, withdrawnById: user.id } });
-    await tx.boardDraft.update({ where: { id: d.id }, data: { updatedAt: now } });
-  });
+  try {
+    await prisma.$transaction(async (tx) => {
+      // BD-002: only while the draft is still open and nothing of it is being applied (a confirm that starts in between
+      // wins - 409 here, nothing taken back).
+      const touched = await tx.boardDraft.updateMany({ where: { id: d.id, openDate: { not: null }, status: { notIn: ["APPLYING", "STOPPED"] } }, data: { updatedAt: now } });
+      if (!touched.count) throw new Error("DRAFT_CHANGED");
+      await tx.boardDraftOp.updateMany({ where: { draftId: d.id, seq: { in: seqs }, withdrawnAt: null }, data: { withdrawnAt: now, withdrawnById: user.id } });
+    });
+  } catch (e) {
+    if (e instanceof Error && e.message === "DRAFT_CHANGED") return fail(409, "Ilies has started confirming this draft - it can't change now.");
+    throw e;
+  }
   await maybeRealert(d.id);
   return { ok: true, withdrawn: seqs };
 }
@@ -282,7 +351,7 @@ export async function markReady(user: AuthUser, draftId: string): Promise<{ ok: 
   if (!mayDraft(user.role)) return fail(403, "Only the coordinator drafts the board.");
   const d = await prisma.boardDraft.findUnique({ where: { id: draftId } });
   if (!d || !d.openDate) return fail(404, "That draft has been decided.");
-  if (d.status === "APPLYING") return fail(409, "Ilies is confirming this draft right now.");
+  if (isLockedStatus(d.status)) return fail(409, "Ilies has started confirming this draft - it can't change now.");
   const n = await prisma.boardDraftOp.count({ where: { draftId: d.id, withdrawnAt: null } });
   if (!n) return fail(400, "There are no changes on this draft.");
   if (d.status === "READY") return { ok: true };
@@ -301,16 +370,23 @@ async function decidable(owner: AuthUser, draftId: string, seen: Seen): Promise<
   if (!isDraftOwner(owner)) return fail(403, "Only Ilies decides a board draft.");
   const d = await prisma.boardDraft.findUnique({ where: { id: draftId } });
   if (!d) return fail(404, "That draft doesn't exist.");
-  if (!d.openDate) return fail(409, `This draft was already ${d.status === "CONFIRMED" ? "confirmed" : "discarded"}.`);
+  if (!d.openDate) return fail(409, `This draft was already ${d.status === "CONFIRMED" ? "confirmed" : d.status === "PARTIAL" ? "stopped part way" : "discarded"}.`);
   if (seen.status !== d.status || seen.updatedAt !== d.updatedAt.toISOString())
     return fail(409, "The draft changed since you opened it - look again before deciding.", { code: "DRAFT_CHANGED" });
   return { d };
 }
 
+// Send back / Discard only while nothing of the draft is on the live board (BD-001: a STOPPED draft is finished with
+// "Carry on confirming" or "Stop here").
+const lockedFail = (status: string) =>
+  status === "STOPPED"
+    ? fail(409, "Part of this draft is already on the live board - carry on confirming, or stop here.", { code: "STOPPED" })
+    : fail(409, "This draft is being confirmed.");
+
 export async function sendBack(owner: AuthUser, draftId: string, seen: Seen, noteIn: unknown): Promise<{ ok: true } | Fail> {
   const r = await decidable(owner, draftId, seen);
   if ("error" in r) return r;
-  if (r.d.status === "APPLYING") return fail(409, "This draft is being confirmed.");
+  if (isLockedStatus(r.d.status)) return lockedFail(r.d.status);
   const note = cleanText(noteIn, "The note", NOTE_MAX, { min: NOTE_MIN, multiline: true });
   if (!note.ok) return fail(400, note.error.startsWith("The note is") ? "Say what to change." : note.error);
   const moved = await prisma.boardDraft.updateMany({ where: { id: r.d.id, status: r.d.status, updatedAt: r.d.updatedAt }, data: { status: "SENT_BACK", note: note.value } });
@@ -324,7 +400,7 @@ export async function sendBack(owner: AuthUser, draftId: string, seen: Seen, not
 export async function discard(owner: AuthUser, draftId: string, seen: Seen, noteIn: unknown): Promise<{ ok: true } | Fail> {
   const r = await decidable(owner, draftId, seen);
   if ("error" in r) return r;
-  if (r.d.status === "APPLYING") return fail(409, "This draft is being confirmed.");
+  if (isLockedStatus(r.d.status)) return lockedFail(r.d.status);
   const note = cleanText(noteIn, "The note", NOTE_MAX, { multiline: true });
   if (!note.ok) return fail(400, note.error);
   const now = new Date();
@@ -339,22 +415,24 @@ export async function discard(owner: AuthUser, draftId: string, seen: Seen, note
   return { ok: true };
 }
 
-// The checks a confirm makes before anything is applied - the live board's own rules, for the whole draft at once: the
-// clash check (changed on the live board since drafted), changes that no longer fit, a closed day, off-hired gear, the
-// days-a-week limit (the owner isn't asked to override here - a person over their limit stops the confirm), the job
-// date checks and the cancel rules. Any problem -> nothing is applied.
-async function preflight(owner: AuthUser, d: BoardDraft, ops: DraftOp[]): Promise<Problem[]> {
+// The checks a confirm makes before anything is applied - the live board's own rules, for the changes still to apply at
+// once: the clash check (changed on the live board since drafted - not counting a difference this draft's own applied
+// changes explain), changes that no longer fit, a past or closed day, someone no longer on the board's lists (BD-004),
+// off-hired gear, the days-a-week limit (the owner isn't asked to override here), the job date checks and the cancel
+// rules. Any problem -> nothing more is applied. Runs again when a confirm that stopped part way carries on (BD-001).
+async function preflight(owner: AuthUser, d: BoardDraft, todo: DraftOp[], done: DraftOp[]): Promise<Problem[]> {
   const live = await loadLiveDay(d.date);
-  const info = await resourceInfo(ops.flatMap((o) => ("resourceId" in o.payload ? [o.payload.resourceId] : [])));
-  const out: Problem[] = [...buildOverlay(live, ops, info).problems, ...findClashes(live, ops, await slotsTaken(d.date))];
-  if (d.date < todaySydney()) out.push({ seq: 0, text: "That day has gone - discard the draft instead." });
+  const info = await resourceInfo(todo.flatMap((o) => ("resourceId" in o.payload ? [o.payload.resourceId] : [])));
+  const out: Problem[] = [...buildOverlay(live, todo, info).problems, ...findClashes(live, todo, await slotsTaken(d.date), done)];
+  if (d.date < todaySydney()) out.push({ seq: 0, text: "That day has gone - it can't be confirmed now." });
   const locked = await assertDateOpen(d.date);
   if (locked) out.push({ seq: 0, text: `${d.date} is closed - re-open the day first.` });
-  for (const op of ops) {
+  for (const op of todo) {
     const p = op.payload;
     if (p.kind === "ADD_ASSIGNMENT") {
       const r = await prisma.resource.findUnique({ where: { id: p.resourceId } });
       if (!r) { out.push({ seq: op.seq, text: `${p.resourceName} is no longer on the register.` }); continue; }
+      if (!r.active || isOfficeStaff(r)) { out.push({ seq: op.seq, text: `${r.name} can't go on the board any more.` }); continue; }
       if (r.type === "HIRE" && r.category !== "LABOUR" && offHiredBefore(r, d.date)) out.push({ seq: op.seq, text: `${r.name} has been off-hired - put it back on hire first.` });
       const limit = await checkBoardDay([r], d.date, owner.role, {});
       if (!limit.ok) out.push({ seq: op.seq, text: limit.body.error });
@@ -369,53 +447,96 @@ async function preflight(owner: AuthUser, d: BoardDraft, ops: DraftOp[]): Promis
   return out;
 }
 
-// Confirm: conditional on the copy the owner saw (status + updatedAt -> 409 if it changed), all-or-nothing by the
-// preflight above; then each change in order through lib/boardOps.ts - exactly what the live board's routes run - under
-// the owner's login, named in the board history as "<owner> (<coordinator>'s draft)". Each applied change is an APPLIED
-// event; if one is refused part way (the board changed in the second between), it stops there, says which, and a second
-// confirm carries on from it.
+// Confirm (and "Carry on confirming"): conditional on the copy the owner saw (status + updatedAt -> 409 if it changed),
+// all-or-nothing by the preflight above over the changes still to apply; then each in order through lib/boardOps.ts -
+// exactly what the live board's routes run - under the owner's login, named in the board history as
+// "<owner> (<coordinator>'s draft)". Each applied change is an APPLIED event and touches the draft (BD-003 heartbeat).
+// If one is refused part way (the board changed in the second between) or the code throws, it stops there: APPLY_FAILED,
+// and the draft is STOPPED once anything of it is on the live board (BD-001) - the owner carries on or stops there.
 export async function confirm(owner: AuthUser, draftId: string, seen: Seen): Promise<{ ok: true; applied: number } | Fail> {
   const r = await decidable(owner, draftId, seen);
   if ("error" in r) return r;
   const d = r.d;
-  if (d.status === "APPLYING" && Date.now() - d.updatedAt.getTime() < STALE_APPLY_MS) return fail(409, "This draft is already being confirmed.");
+  if (d.status === "APPLYING" && !isStaleApply(d.status, d.updatedAt, new Date())) return fail(409, "This draft is already being confirmed.");
   const ops = (await opsOf(d.id)).map((x) => x.op);
   if (!ops.length) return fail(400, "There are no changes on this draft - discard it instead.");
-  const done = await prisma.boardDraftEvent.findMany({ where: { draftId: d.id, kind: "APPLIED" }, select: { opSeq: true, detail: true } });
-  const doneSeqs = new Set(done.map((x) => x.opSeq));
-  const todo = ops.filter((o) => !doneSeqs.has(o.seq));
-  const problems = doneSeqs.size ? [] : await preflight(owner, d, todo);
+  const already = await appliedOf(d.id);
+  const { done, todo } = splitApplied(ops, already);
+  const settled = already.seqs.size ? "STOPPED" : d.status === "APPLYING" ? "READY" : d.status; // where it rests if this stops
+  if (!todo.length) return finishConfirmed(owner, d, ops.length, 0);
+  const problems = await preflight(owner, d, todo, done);
   if (problems.length) {
     await prisma.boardDraftEvent.create({ data: { draftId: d.id, kind: "CONFIRM_REFUSED", byId: owner.id, by: owner.name, detail: JSON.stringify(problems.slice(0, 50)) } });
-    return fail(409, `Nothing was applied - ${problems.length} change${problems.length === 1 ? "" : "s"} clash with the live board.`, { code: "CLASH", clashes: problems });
+    if (d.status === "APPLYING") await prisma.boardDraft.updateMany({ where: { id: d.id, status: "APPLYING", updatedAt: d.updatedAt }, data: { status: settled } });
+    const head = already.seqs.size ? `Nothing more was applied (${partWord(already.seqs.size, ops.length)})` : "Nothing was applied";
+    return fail(409, `${head} - ${problems.length} change${problems.length === 1 ? "" : "s"} clash with the live board.`, { code: "CLASH", clashes: problems });
   }
-  const back = d.status === "APPLYING" ? "READY" : d.status;
   const claim = await prisma.boardDraft.updateMany({ where: { id: d.id, status: d.status, updatedAt: d.updatedAt }, data: { status: "APPLYING" } });
   if (!claim.count) return fail(409, "The draft changed since you opened it - look again before deciding.", { code: "DRAFT_CHANGED" });
 
   const actor: AuthUser = { ...owner, name: actorName(owner.name, d.createdBy) };
-  const jobIds = new Map<number, string>(); // draft-added job (seq) -> its real id
-  for (const x of done) { const j = json(x.detail ?? "")?.jobId; if (x.opSeq != null && typeof j === "string") jobIds.set(x.opSeq, j); }
+  const jobIds = new Map(already.jobIds); // draft-added job (seq) -> its real id
   const real = (ref: string) => { const s = draftSeqOf(ref); return s == null ? ref : jobIds.get(s) ?? null; };
   let applied = 0;
-  for (const op of todo) {
-    const res = await applyOne(actor, d.date, op, real);
-    if (res.ok) {
-      if (res.jobId) jobIds.set(op.seq, res.jobId);
-      await prisma.boardDraftEvent.create({ data: { draftId: d.id, kind: "APPLIED", byId: owner.id, by: owner.name, opSeq: op.seq, detail: JSON.stringify(res.jobId ? { jobId: res.jobId } : {}) } });
-      applied++;
-      continue;
+  const stop = async (seq: number, detail: Record<string, unknown>) => {
+    await prisma.boardDraftEvent.create({ data: { draftId: d.id, kind: "APPLY_FAILED", byId: owner.id, by: owner.name, opSeq: seq, detail: JSON.stringify(detail) } });
+    await prisma.boardDraft.update({ where: { id: d.id }, data: { status: already.seqs.size + applied ? "STOPPED" : settled } });
+  };
+  let current = 0;
+  try {
+    for (const op of todo) {
+      current = op.seq;
+      const res = await applyOne(actor, d.date, op, real);
+      if (res.ok) {
+        if (res.jobId) jobIds.set(op.seq, res.jobId);
+        await prisma.boardDraftEvent.create({ data: { draftId: d.id, kind: "APPLIED", byId: owner.id, by: owner.name, opSeq: op.seq, detail: JSON.stringify(res.jobId ? { jobId: res.jobId } : {}) } });
+        applied++;
+        await prisma.boardDraft.update({ where: { id: d.id }, data: { updatedAt: new Date() } }); // BD-003 heartbeat
+        continue;
+      }
+      await stop(op.seq, { status: res.status, error: res.error.slice(0, 300) });
+      const total = already.seqs.size + applied;
+      return fail(409, `Stopped at change ${op.seq}: ${res.error} ${total ? `${partWord(total, ops.length)} - carry on confirming, or stop here.` : "Nothing was applied."}`,
+        { code: "APPLY_STOPPED", clashes: [{ seq: op.seq, text: res.error }] });
     }
-    await prisma.boardDraftEvent.create({ data: { draftId: d.id, kind: "APPLY_FAILED", byId: owner.id, by: owner.name, opSeq: op.seq, detail: JSON.stringify({ status: res.status, error: res.error.slice(0, 300) }) } });
-    await prisma.boardDraft.update({ where: { id: d.id }, data: { status: back } });
-    return fail(409, `Stopped at change ${op.seq} (${applied} of ${todo.length} applied): ${res.error}`, { code: "APPLY_STOPPED", clashes: [{ seq: op.seq, text: res.error }] });
+  } catch (e) {
+    // BD-003: whatever went wrong, the draft never stays APPLYING.
+    console.error("board draft confirm", e instanceof Error ? e.message : "failed");
+    await stop(current, { error: "The change couldn't be applied (server error)." }).catch(() => undefined);
+    const total = already.seqs.size + applied;
+    return fail(500, `Stopped at change ${current} - something went wrong. ${total ? `${partWord(total, ops.length)} - carry on confirming, or stop here.` : "Nothing was applied."}`, { code: "APPLY_STOPPED" });
   }
+  return finishConfirmed(owner, d, ops.length, applied);
+}
+
+async function finishConfirmed(owner: AuthUser, d: BoardDraft, total: number, applied: number): Promise<{ ok: true; applied: number }> {
   const now = new Date();
   await prisma.boardDraft.update({ where: { id: d.id }, data: { status: "CONFIRMED", openDate: null, decidedAt: now, decidedById: owner.id, decidedBy: owner.name } });
-  await prisma.boardDraftEvent.create({ data: { draftId: d.id, kind: "CONFIRMED", byId: owner.id, by: owner.name, note: changesWord(ops.length) } });
+  await prisma.boardDraftEvent.create({ data: { draftId: d.id, kind: "CONFIRMED", byId: owner.id, by: owner.name, note: changesWord(total) } });
   await pushToUsers([d.createdById], { ...decidedAlert(owner.name, d.date, "CONFIRMED"), url: `/board-draft?date=${d.date}`, tag: `board-draft-${d.date}` })
     .catch((e) => console.error("board draft confirmed alert", e instanceof Error ? e.message : "failed"));
   return { ok: true, applied };
+}
+
+// "Stop here" (BD-001): a STOPPED draft is closed as PARTIAL - what's applied stays on the live board, the rest is not
+// applied. The owner only, conditional on the copy he saw. Alex is told "N of M changes are on the live board".
+export async function stopHere(owner: AuthUser, draftId: string, seen: Seen): Promise<{ ok: true; applied: number; total: number } | Fail> {
+  const r = await decidable(owner, draftId, seen);
+  if ("error" in r) return r;
+  const d = r.d;
+  if (d.status !== "STOPPED") return fail(409, "Only a draft stopped part way can be stopped here.");
+  const total = await prisma.boardDraftOp.count({ where: { draftId: d.id, withdrawnAt: null } });
+  const applied = (await appliedOf(d.id)).seqs.size;
+  const now = new Date();
+  const moved = await prisma.boardDraft.updateMany({
+    where: { id: d.id, status: "STOPPED", updatedAt: d.updatedAt },
+    data: { status: "PARTIAL", openDate: null, decidedAt: now, decidedById: owner.id, decidedBy: owner.name },
+  });
+  if (!moved.count) return fail(409, "The draft changed since you opened it - look again before deciding.", { code: "DRAFT_CHANGED" });
+  await prisma.boardDraftEvent.create({ data: { draftId: d.id, kind: "PARTIAL", byId: owner.id, by: owner.name, note: partWord(applied, total), detail: JSON.stringify({ applied, total }) } });
+  await pushToUsers([d.createdById], { ...partialAlert(owner.name, d.date, applied, total), url: `/board-draft?date=${d.date}`, tag: `board-draft-${d.date}` })
+    .catch((e) => console.error("board draft partial alert", e instanceof Error ? e.message : "failed"));
+  return { ok: true, applied, total };
 }
 
 // One change, through the live board's own code.

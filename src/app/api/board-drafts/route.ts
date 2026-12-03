@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withErrorHandling } from "@/lib/apiHandler";
-import { viewJson } from "@/lib/coordinatorView";
+import { withoutAmounts } from "@/lib/coordinatorHire";
 import { assertNoMoney } from "@/lib/moneyGuard";
 import { todaySydney } from "@/lib/today";
 import { isDay } from "@/lib/boardDraft/rules";
@@ -15,7 +15,9 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
   if ("denied" in g) return g.denied;
   const date = req.nextUrl.searchParams.get("date") || todaySydney();
   if (!isDay(date)) return NextResponse.json({ error: "Pick a real day (YYYY-MM-DD)." }, { status: 400 });
-  const view = await draftView(date, g.user);
+  // BD-007: amounts in free text (a live day brief, say) are taken out for every viewer first, then the whole reply is
+  // checked - a "$450" in a brief never stops the page, and never reaches the coordinator.
+  const view = withoutAmounts(await draftView(date, g.user));
   if (!assertNoMoney(JSON.stringify(view))) return NextResponse.json({ error: "This draft can't be shown." }, { status: 500 });
-  return viewJson(view, { headers: { "cache-control": "no-store" } });
+  return NextResponse.json(view, { headers: { "cache-control": "no-store" } });
 });

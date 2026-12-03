@@ -156,7 +156,8 @@ export default function Board() {
   const { canEdit, user } = useAuth();
   // Board drafts (Ilies, 2 Dec 2026): the coordinator's draft for this day, waiting for the owner - a banner, and a
   // warning before the owner sends the day's sheet. Other Managers / Admins export as before.
-  const draftWaiting = useDraftWaiting(selectedDate, isOwner(user?.email));
+  // BD-009 (3 Dec 2026): the owner and every Admin / Manager login see that Alex's draft is waiting (only the owner decides).
+  const draftWaiting = useDraftWaiting(selectedDate, isOwner(user?.email), user?.role === "ADMIN" || user?.role === "MANAGER");
   function viewOnly() {
     if (canEdit) return false;
     fail("You have view-only access, so you can't change the board.");
@@ -652,7 +653,7 @@ As an Admin you can go over the limit. Why? (kept on record) - or Cancel to leav
       </BoardSummaryProvider>
 
       <SentBanner sent={boardGuard.sent} />
-      <DraftWaitingBanner draft={draftWaiting.waiting} />
+      <DraftWaitingBanner draft={draftWaiting.waiting} owner={draftWaiting.owner} />
 
       {message && (
         <div
