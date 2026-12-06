@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { guard, getCurrentUser, guardOrCoordinator } from "@/lib/auth";
+import { getCurrentUser, guardOrCoordinator } from "@/lib/auth";
 import { viewJson } from "@/lib/coordinatorView"; // the coordinator gets no dollar figure (2 Nov 2026)
 import { pickProject, projectStatusError } from "@/lib/pickProject";
 import { withErrorHandling } from "@/lib/apiHandler";
@@ -9,6 +9,8 @@ import { todaySydney } from "@/lib/today";
 import { completeness } from "@/lib/projectFile";
 import { validateProjectFile } from "@/lib/projectFileServer";
 import { boardDatesByProject, dateExceptions } from "@/lib/dateExceptions";
+import { coordinatorProjectReply, coordinatorProjectWrite } from "@/lib/coordinatorBoard";
+import { recordChanges, writeLock } from "@/lib/history/store";
 
 // GET /api/projects?date=YYYY-MM-DD&archived=1
 // Each project comes with today's assigned counts (crew / plant / attachments / trucks / hire),
@@ -97,11 +99,22 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
   return viewJson(out);
 });
 
+// POST /api/projects. The COORDINATOR login may add a project too (Ilies, 6 Dec 2026: "allow him to create new
+// projects" - "Name, client, address, status"): only name, client, address, status (Active / Stand down), start date and
+// usual hours - any other field is refused (400), never dropped (lib/coordinatorBoard.ts coordinatorProjectWrite). Then
+// the same rules as a Manager's add; the new project's fields go in its history with his name; the reply is money-free.
 export const POST = withErrorHandling(async (req: NextRequest) => {
-  const denied = await guard("MANAGER");
+  const denied = await guardOrCoordinator("MANAGER");
   if (denied) return denied;
-  const body = await req.json();
-  if (!body.name) {
+  const user = await getCurrentUser();
+  const coordinator = user?.role === "COORDINATOR";
+  let body = await req.json().catch(() => null);
+  if (coordinator) {
+    const ok = coordinatorProjectWrite(body, null);
+    if ("error" in ok) return NextResponse.json({ error: ok.error }, { status: ok.status });
+    body = ok.body;
+  }
+  if (!body || typeof body !== "object" || !body.name) {
     return NextResponse.json({ error: "name is required" }, { status: 400 });
   }
   const data = pickProject(body);
@@ -109,6 +122,16 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
   if (badStatus) return NextResponse.json({ error: badStatus }, { status: 400 });
   const invalid = await validateProjectFile(data);
   if (invalid) return invalid;
-  const project = await prisma.project.create({ data: data as any });
-  return NextResponse.json(project, { status: 201 });
+  if (!coordinator) {
+    const project = await prisma.project.create({ data: data as any });
+    return NextResponse.json(project, { status: 201 });
+  }
+  const project = await prisma.$transaction(async (tx) => {
+    await writeLock(tx);
+    const created = await tx.project.create({ data: data as any });
+    await recordChanges(tx, "Project", created.id, null, created as unknown as Record<string, unknown>,
+      { by: user, source: "Project added (coordinator)" }, Object.keys(data));
+    return created;
+  });
+  return NextResponse.json(coordinatorProjectReply(project as unknown as Record<string, unknown>), { status: 201 });
 });

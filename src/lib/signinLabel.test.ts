@@ -135,8 +135,9 @@ test("SR-010: a long hostile start time is read quickly (16 characters at most) 
     const code = ops.slice(ops.indexOf(`export async function ${fn}(`)).split(/\nexport /)[0];
     assert.match(code, /const timeProblem = timeTextProblem\(body[^)]*\);\r?\n  if \(timeProblem\) return NextResponse\.json\(\{ error: timeProblem \}, \{ status: 400 \}\);/, fn);
   }
-  assert.match(readFileSync(new URL("../app/api/jobs/route.ts", import.meta.url), "utf8"), /return createJob\(user, body\)/);
-  assert.match(readFileSync(new URL("../app/api/jobs/[id]/route.ts", import.meta.url), "utf8"), /return patchJob\(user, params\.id, body\)/);
+  assert.match(readFileSync(new URL("../app/api/jobs/route.ts", import.meta.url), "utf8"), /return boardReply\(await createJob\(user, body\), user\?\.role\)/);
+  // (6 Dec 2026: wrapped in boardReply - a money-free reply for the coordinator, nothing else changes)
+  assert.match(readFileSync(new URL("../app/api/jobs/[id]/route.ts", import.meta.url), "utf8"), /return boardReply\(await patchJob\(user, params\.id, body\), user\?\.role\)/);
 });
 
 test("the noon rule is Sydney time across daylight saving (4 Oct 2026 on, 5 Apr 2026 off)", () => {

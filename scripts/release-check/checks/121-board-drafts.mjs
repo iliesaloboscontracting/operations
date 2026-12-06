@@ -120,9 +120,8 @@ export default {
     const over = await op({ kind: "ADD_ASSIGNMENT", jobRef: J1.id, resourceId: L2.id });
     t.ok(over.status === 409 && over.body?.code === "DAY_LIMIT", "a person over their days-a-week limit is refused (DAY_LIMIT, no override)", `got ${over.status} ${over.body?.code}`);
     t.status(await op({ kind: "ADD_ASSIGNMENT", jobRef: J1.id, resourceId: L2.id, overrideReason: "needed" }), 409, "the coordinator can't override the days-a-week limit");
-    t.status(await c.post("/api/assignments", "COORDINATOR", { jobId: J1.id, resourceId: B.id }), 403, "the coordinator still can't put someone on the live board");
-    t.status(await c.patch(`/api/jobs/${J1.id}`, "COORDINATOR", { dayBrief: "x" }), 403, "the coordinator still can't change a live job");
-    t.status(await c.post("/api/jobs", "COORDINATOR", { title: "x", date: D, projectId: P1.id }), 403, "the coordinator still can't add a live job");
+    // Since 6 Dec 2026 (Ilies: "Yes, Alex, live board") he may also change the live board directly - checks/63-coordinator.mjs
+    // covers that; here nothing is written live, so the drafting above leaves the board untouched.
     t.status(await c.post("/api/board/sends", "COORDINATOR", { date: D, via: "COPY" }), 403, "the coordinator can never send the day sheet");
     t.ok((await liveState()) === before, "nothing on the live board changed while drafting (jobs, allocations, board history)");
 

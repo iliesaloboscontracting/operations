@@ -102,6 +102,7 @@ export const COORDINATOR_PAGES = [
   // /site-documents is only the old address that redirects there, its sub-pages (topic, records, swms) stay below.
   "/site-documents",
   "/receipts", // tip dockets only - see and check, with $ (Ilies, 25 Nov 2026; lib/receipts/tipsAccess.ts, guardTipsOrManager)
+  "/command", // the live board (allocations) - he changes it as a Manager does, no money, no day sheet (Ilies, 6 Dec 2026)
   "/board-draft", // his draft of a day's board - nothing live until the owner confirms (Ilies, 2 Dec 2026; lib/boardDraft)
 ] as const;
 export function isCoordinatorPage(path: string): boolean {

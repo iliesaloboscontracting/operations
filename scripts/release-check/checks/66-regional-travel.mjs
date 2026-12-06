@@ -249,7 +249,7 @@ export default {
     t.status(await c.patch(`/api/attendance/travel/${never.id}`, "VIEWER", { endAt: new Date().toISOString(), reason: "rc" }), 403, "a Viewer can't correct travel");
     if (c.users.COORDINATOR) {
       t.status(await c.patch(`/api/attendance/travel/${never.id}`, "COORDINATOR", { endAt: new Date().toISOString(), reason: "rc" }), 403, "the COORDINATOR can't correct travel (view only)");
-      t.status(await c.patch(`/api/projects/${reg.id}`, "COORDINATOR", { regional: false }), 403, "the COORDINATOR can't change the Regional flag");
+      t.status(await c.patch(`/api/projects/${reg.id}`, "COORDINATOR", { regional: false }), c.hasPath("src/lib/coordinatorBoard.ts") ? 400 : 403, "the COORDINATOR can't change the Regional flag (not one of his project fields - 6 Dec 2026)");
       const cw = (await c.json(`/api/timesheets?week=${week}`, "COORDINATOR")).body;
       t.ok(fourLegs(Object.values(cw?.people?.find((x) => x.resourceId === person.id)?.travel ?? {}).flat()), "the COORDINATOR sees the Travel column (view only)");
       const ca = (await c.json(`/api/attendance?date=${today}`, "COORDINATOR")).body;

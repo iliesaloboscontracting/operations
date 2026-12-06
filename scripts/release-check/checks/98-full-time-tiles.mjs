@@ -269,6 +269,8 @@ export default {
       "src/lib/fullTime.ts", "src/lib/fullTime.test.ts", "src/lib/resourceFields.ts", "src/lib/recordPatch.ts", "src/lib/types.ts",
       "src/app/api/resources/route.ts", "src/app/labour/page.tsx", "src/components/AssignedChip.tsx", "src/components/ResourceCard.tsx",
       "src/components/ResourceSidebar.tsx", "src/components/board/FullTimeMark.tsx", "src/components/HistoryButton.tsx",
+      // The coordinator's live board (6 Dec 2026): his Yard-pool tile carries the same FT mark as the board's sidebar.
+      "src/lib/coordinatorBoard.ts", "src/lib/coordinatorBoard.test.ts",
     ]);
     const srcFiles = filesUnder(path.join(c.p.appDir, "src"));
     const strays = srcFiles.map((f) => path.relative(c.p.appDir, f).split(path.sep).join("/"))

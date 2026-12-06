@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { guard, getCurrentUser } from "@/lib/auth";
+import { guardOrCoordinator, getCurrentUser } from "@/lib/auth";
+import { boardReply } from "@/lib/coordinatorView";
+import { coordinatorJobWrite } from "@/lib/coordinatorBoard";
 import { withErrorHandling } from "@/lib/apiHandler";
 import { liveJobFields } from "@/lib/jobs";
 import { sanitizeJobs } from "@/lib/serializeResource";
@@ -10,8 +12,10 @@ import { jobsWithNoSignInWay } from "@/lib/signinAlerts";
 import { createJob } from "@/lib/boardOps";
 
 // GET /api/jobs?date=YYYY-MM-DD  -> jobs for that date, with assignments+resource included
+// The COORDINATOR login works the live board (Ilies, 6 Dec 2026): he reads it with every resource a money-free tile and
+// every amount in free text taken out (lib/coordinatorBoard.ts forCoordinatorBoard).
 export const GET = withErrorHandling(async (req: NextRequest) => {
-  const denied = await guard("VIEWER");
+  const denied = await guardOrCoordinator("VIEWER");
   if (denied) return denied;
   const user = await getCurrentUser();
   const dateParam = req.nextUrl.searchParams.get("date");
@@ -70,15 +74,21 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
     ...(noWay.has(j.id) ? { noSignInWay: true } : {}),
     date: j.date.toISOString().slice(0, 10),
   }));
-  return NextResponse.json(out);
+  return boardReply(NextResponse.json(out), user?.role);
 });
 
 // POST /api/jobs -> create a new job (optionally from a project). The work itself is lib/boardOps.ts createJob
-// (2 Dec 2026) - the same code a confirmed board draft goes through.
+// (2 Dec 2026) - the same code a confirmed board draft goes through. The coordinator too (6 Dec 2026): Active / Stand
+// down only, no amount in its text (lib/coordinatorBoard.ts coordinatorJobWrite), then the same rules as a Manager.
 export const POST = withErrorHandling(async (req: NextRequest) => {
-  const denied = await guard("MANAGER");
+  const denied = await guardOrCoordinator("MANAGER");
   if (denied) return denied;
   const user = await getCurrentUser();
-  const body = await req.json();
-  return createJob(user, body);
+  let body = await req.json();
+  if (user?.role === "COORDINATOR") {
+    const ok = coordinatorJobWrite(body, null);
+    if ("error" in ok) return NextResponse.json({ error: ok.error }, { status: ok.status });
+    body = ok.body;
+  }
+  return boardReply(await createJob(user, body), user?.role);
 });
