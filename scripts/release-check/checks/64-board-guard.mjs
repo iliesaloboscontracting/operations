@@ -12,9 +12,9 @@ export default {
   applies: (c) => c.hasPath("src/lib/boardGuard/rules.ts") || "the candidate has no allocation guard",
   async run(t, c) {
     const today = c.today, tomorrow = addDays(today, 1);
-    for (const [who, want] of [["MANAGER", 200], ["ADMIN", 200], ["VIEWER", 200], ["TIMESHEETS", 403], ["DIRECTOR", 403], ["ACCOUNTS", 403], [null, 401]])
+    for (const [who, want] of [["MANAGER", 200], ["ADMIN", 200], ["VIEWER", 200], ...(c.users.COORDINATOR && c.hasPath("src/lib/coordinatorBoard.ts") ? [["COORDINATOR", 200]] : []), ["TIMESHEETS", 403], ["DIRECTOR", 403], ["ACCOUNTS", 403], [null, 401]])
       t.status(await c.get(`/api/board/check?date=${today}&purpose=edit`, who), want, `GET /api/board/check as ${who ?? "no login"}`);
-    for (const [who, want] of [["DIRECTOR", 403], ["ACCOUNTS", 403], ["TIMESHEETS", 403], [null, 401]])
+    for (const [who, want] of [["DIRECTOR", 403], ["ACCOUNTS", 403], ["TIMESHEETS", 403], ...(c.users.COORDINATOR ? [["COORDINATOR", 403]] : []), [null, 401]])
       t.status(await c.post("/api/board/sends", who, { date: tomorrow, how: "COPY" }), want, `POST /api/board/sends as ${who ?? "no login"}`);
     // BG-004 / BG-001: real dates only, and only a week back to two weeks ahead.
     for (const bad of ["junk", "2026-02-31", "2026-13-01"]) t.status(await c.get(`/api/board/check?date=${bad}`, "MANAGER"), 400, `check refuses date ${bad}`);

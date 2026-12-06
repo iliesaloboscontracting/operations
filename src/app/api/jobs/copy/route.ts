@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { effectiveTimes, nightOnly } from "@/lib/shiftTimes";
 import { prisma } from "@/lib/prisma";
-import { guard, getCurrentUser } from "@/lib/auth";
+import { guardOrCoordinator, getCurrentUser } from "@/lib/auth";
+import { boardReply } from "@/lib/coordinatorView";
 import { withErrorHandling } from "@/lib/apiHandler";
 import { assertDateOpen } from "@/lib/dayLock";
 import { logBoardEdit } from "@/lib/boardGuard/store";
@@ -34,7 +35,7 @@ import { copySkips } from "@/lib/dayLimit/rules";
 // the target day (every job on it) and reported in dayLimit - "Darnell not copied to Fri 13 – 3-day limit". The rest
 // of the copy goes ahead.
 export const POST = withErrorHandling(async (req: NextRequest) => {
-  const denied = await guard("MANAGER");
+  const denied = await guardOrCoordinator("MANAGER"); // the coordinator too (Ilies, 6 Dec 2026: "Yes, Alex, live board")
   if (denied) return denied;
   const user = await getCurrentUser();
   const { from, to } = await req.json();
@@ -193,5 +194,5 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
     copied++;
   }
   if (copied || merged) await logBoardEdit(user, to, "COPY", `from ${from}: ${copied} job${copied === 1 ? "" : "s"} copied, ${merged} filled in`);
-  return NextResponse.json({ copied, merged, skipped, offHired: [...offHired], dayLimit: limits.notes });
+  return boardReply(NextResponse.json({ copied, merged, skipped, offHired: [...offHired], dayLimit: limits.notes }), user?.role);
 });

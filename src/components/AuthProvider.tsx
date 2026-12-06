@@ -16,6 +16,7 @@ interface AuthCtx {
   user: Me | null;
   loading: boolean;
   canEdit: boolean; // Manager or Admin
+  canEditBoard: boolean; // changes the live board: Manager, Admin or the coordinator (Ilies, 6 Dec 2026: "Yes, Alex, live board")
   isAdmin: boolean;
   timesheetsOnly: boolean; // review-only timesheets access - nothing else
   accountsOnly: boolean; // the invoices inbox (accounts) - nothing else
@@ -30,6 +31,7 @@ const Ctx = createContext<AuthCtx>({
   user: null,
   loading: true,
   canEdit: false,
+  canEditBoard: false,
   isAdmin: false,
   timesheetsOnly: false,
   accountsOnly: false,
@@ -72,6 +74,7 @@ export default function AuthProvider({
         user,
         loading,
         canEdit: user?.role === "ADMIN" || user?.role === "MANAGER",
+        canEditBoard: user?.role === "ADMIN" || user?.role === "MANAGER" || user?.role === "COORDINATOR",
         isAdmin: user?.role === "ADMIN",
         timesheetsOnly: user?.role === "TIMESHEETS",
         accountsOnly: user?.role === "ACCOUNTS",

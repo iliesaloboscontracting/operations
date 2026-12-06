@@ -30,6 +30,7 @@ import UpcomingAlerts from "./UpcomingAlerts";
 import PrestartToday from "./faults/PrestartToday";
 import NeedsAttentionCard from "./findings/NeedsAttentionCard";
 import { useAuth } from "./AuthProvider";
+import CoordinatorProjectForm, { type CoordinatorProject } from "./board/CoordinatorProjectForm";
 import { addDays } from "@/lib/dates";
 import { buildDaySheet, DaySheetJob } from "@/lib/daySheet";
 import DaySheetModal from "./DaySheetModal";
@@ -153,13 +154,17 @@ export default function Board() {
   const refresh = () => Promise.all([loadJobs(), loadResources(), boardGuard.refreshSent()]);
 
   // Viewers can look but not change anything (the server enforces this too).
-  const { canEdit, user } = useAuth();
+  // The coordinator (Alex) changes the live board too (Ilies, 6 Dec 2026: "Yes, Alex, live board") - canEditBoard. What
+  // stays Manager+ keeps canEdit: Export / the day sheet, attach / merge, the flags and cards, the board assistant.
+  const { canEdit, canEditBoard, coordinatorOnly, user } = useAuth();
+  // His project form (6 Dec 2026): "new" or the project being changed; after a new one, the new-job form opens on it.
+  const [projectForm, setProjectForm] = useState<"new" | CoordinatorProject | null>(null);
   // Board drafts (Ilies, 2 Dec 2026): the coordinator's draft for this day, waiting for the owner - a banner, and a
   // warning before the owner sends the day's sheet. Other Managers / Admins export as before.
   // BD-009 (3 Dec 2026): the owner and every Admin / Manager login see that Alex's draft is waiting (only the owner decides).
   const draftWaiting = useDraftWaiting(selectedDate, isOwner(user?.email), user?.role === "ADMIN" || user?.role === "MANAGER");
   function viewOnly() {
-    if (canEdit) return false;
+    if (canEditBoard) return false;
     fail("You have view-only access, so you can't change the board.");
     return true;
   }
@@ -286,7 +291,8 @@ As an Admin you can go over the limit. Why? (kept on record) - or Cancel to leav
     // once it's on no job at all it's retired (soft delete - history kept)
     // rather than left sitting in the Yard.
     const r = resources.find((x) => (x.assignments ?? []).some((a) => a.id === assignmentId));
-    if (r && isQuickLabourHire(r) && (r.assignments ?? []).every((a) => a.id === assignmentId)) {
+    // The coordinator never archives a register item (6 Dec 2026) - his spare tile stays in the Yard and is reused.
+    if (!coordinatorOnly && r && isQuickLabourHire(r) && (r.assignments ?? []).every((a) => a.id === assignmentId)) {
       await fetch(`/api/resources/${r.id}`, { method: "DELETE" });
     }
     await refresh();
@@ -537,7 +543,7 @@ As an Admin you can go over the limit. Why? (kept on record) - or Cancel to leav
         }
       : undefined,
     onEdit: async (j: JobDTO) => {
-      if (!canEdit || !(await boardGuard.confirmEdit())) return;
+      if (!canEditBoard || !(await boardGuard.confirmEdit())) return;
       if (j.virtual) {
         setNewJobPrefill({ projectId: j.projectId!, title: j.title });
         setFromInactiveProject(true);
@@ -572,15 +578,16 @@ As an Admin you can go over the limit. Why? (kept on record) - or Cancel to leav
             )}
           </div>
           <div className="flex gap-2">
-            <button
+            {/* The day sheet stays Manager+ (the coordinator never sends it - Board drafts, 2 Dec 2026). */}
+            {!coordinatorOnly && <button
               onClick={openDaySheet}
               title="Generate the labour, site & truck allocations message for this day"
               className="flex items-center gap-1.5 rounded-lg border border-edge px-3.5 py-2 text-sm font-medium text-gray-300 hover:bg-panel2"
             >
               <Download size={15} />
               Export
-            </button>
-            {canEdit ? (
+            </button>}
+            {canEditBoard ? (
               <>
                 <button
                   onClick={clearBoard}
@@ -597,6 +604,16 @@ As an Admin you can go over the limit. Why? (kept on record) - or Cancel to leav
                   <CalendarClock size={15} />
                   Copy yesterday
                 </button>
+                {coordinatorOnly && (
+                  <button
+                    onClick={() => setProjectForm("new")}
+                    title="Add a project - name, client, address, status, start date and usual hours"
+                    className="flex items-center gap-1.5 rounded-lg border border-edge px-3.5 py-2 text-sm font-medium text-gray-300 hover:bg-panel2"
+                  >
+                    <Plus size={15} />
+                    New project
+                  </button>
+                )}
                 <button
                   onClick={async () => {
                     if (!(await boardGuard.confirmEdit())) return;
@@ -727,6 +744,30 @@ As an Admin you can go over the limit. Why? (kept on record) - or Cancel to leav
           }}
           onDelete={editing === "new" ? undefined : cancelJob}
           onProjectReactivated={() => { refresh(); }}
+          onNewProject={coordinatorOnly ? () => { setEditing(null); setProjectForm("new"); } : undefined}
+          onEditProject={coordinatorOnly ? (id) => {
+            const p = projects.find((x) => x.id === id);
+            if (!p) return;
+            setEditing(null);
+            setProjectForm({ id: p.id, name: p.name, client: p.client, address: p.address, status: p.status });
+          } : undefined}
+        />
+      )}
+
+      {projectForm && (
+        <CoordinatorProjectForm
+          project={projectForm === "new" ? null : projectForm}
+          onSaved={async (saved) => {
+            const adding = projectForm === "new";
+            await Promise.all([loadProjects(), refresh()]);
+            setMessage({ text: adding ? `Project "${saved.name}" added.` : `Project "${saved.name}" saved.` });
+            if (adding) {
+              setNewJobPrefill({ projectId: saved.id, title: saved.name });
+              setFromInactiveProject(false);
+              setEditing("new");
+            }
+          }}
+          onClose={() => setProjectForm(null)}
         />
       )}
 

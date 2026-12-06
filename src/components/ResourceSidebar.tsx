@@ -79,7 +79,7 @@ export default function ResourceSidebar({
   onUnassign: (assignmentId: string) => void;
   onResourcesChanged: () => void | Promise<void>;
 }) {
-  const { canEdit } = useAuth();
+  const { canEdit, canEditBoard } = useAuth(); // canEditBoard: the coordinator too (6 Dec 2026) - only for the labour hire box
   const [dropActive, setDropActive] = useState(false);
   const [addingHire, setAddingHire] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -238,7 +238,7 @@ export default function ResourceSidebar({
         className="rounded-md border border-edge bg-panel2 px-2 py-1.5 text-sm text-gray-200 placeholder:text-gray-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
       />
 
-      {canEdit && (
+      {canEditBoard && (
         <div
           draggable
           onDragStart={onLabourHireDragStart}

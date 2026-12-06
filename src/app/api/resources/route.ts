@@ -10,6 +10,7 @@ import { formOffHireDay, offHiresByStatus } from "@/lib/offHire/rules";
 import { recordOffHire } from "@/lib/offHire/store";
 import { todaySydney } from "@/lib/today";
 import { coordinatorHireWrite, toCoordinatorHire } from "@/lib/coordinatorHire";
+import { toCoordinatorTile } from "@/lib/coordinatorBoard";
 import { fullTimeInputError } from "@/lib/fullTime";
 import { duplicateNameMessage, sameNamePerson } from "@/lib/personNames";
 
@@ -24,7 +25,11 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
   const category = req.nextUrl.searchParams.get("category");
   const user = await getCurrentUser();
   const coordinator = user?.role === "COORDINATOR";
-  if (coordinator && type !== "HIRE") return NextResponse.json({ error: "You don't have permission to do that" }, { status: 403 });
+  // The live board's Yard pool (Ilies, 6 Dec 2026: "Yes, Alex, live board"): with no type or category he gets every
+  // active resource as a money-free board tile (lib/coordinatorBoard.ts toCoordinatorTile - names, kind, role, rego,
+  // hire dates; never a rate, pay field, phone or note). A register by name stays refused, Hire aside.
+  const boardPool = coordinator && !type && !category;
+  if (coordinator && type !== "HIRE" && !boardPool) return NextResponse.json({ error: "You don't have permission to do that" }, { status: 403 });
 
   const resources = await prisma.resource.findMany({
     where: {
@@ -43,6 +48,7 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
     },
   });
 
+  if (boardPool) return NextResponse.json(resources.map((r) => toCoordinatorTile(r)));
   if (coordinator) return NextResponse.json(resources.map(toCoordinatorHire));
   for (const r of resources) toPublicResource(r, user?.role ?? null);
 

@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { guard, getCurrentUser } from "@/lib/auth";
+import { guardOrCoordinator, getCurrentUser } from "@/lib/auth";
 import { withErrorHandling } from "@/lib/apiHandler";
 import { logBoardRemoval } from "@/lib/boardGuard/store";
 import { writeLock } from "@/lib/history/store";
+import { assertDateOpen } from "@/lib/dayLock";
 import { ASSIGNMENT_FOR_SNAPSHOT, allocationSnapshot } from "@/lib/boardGuard/snapshot";
 
 // POST /api/jobs/clear { date: "YYYY-MM-DD" }
@@ -13,7 +14,7 @@ import { ASSIGNMENT_FOR_SNAPSHOT, allocationSnapshot } from "@/lib/boardGuard/sn
 // Keep forever (Ilies, 10 Nov 2026): every allocation removed and every day brief emptied is kept in full in the
 // CLEAR BoardEdit's snapshot, written in the same transaction - nothing goes unrecorded.
 export const POST = withErrorHandling(async (req: NextRequest) => {
-  const denied = await guard("MANAGER");
+  const denied = await guardOrCoordinator("MANAGER"); // the coordinator too (Ilies, 6 Dec 2026: "Yes, Alex, live board")
   if (denied) return denied;
   const user = await getCurrentUser();
 
@@ -28,6 +29,11 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
   const dateFilter = { date: { gte: start, lt: end } };
 
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+  // The coordinator never changes a closed day (6 Dec 2026) - the same dayLock rule as every other board write he makes.
+  if (user.role === "COORDINATOR") {
+    const locked = await assertDateOpen(date);
+    if (locked) return locked;
+  }
   const { cleared, briefsCleared } = await prisma.$transaction(async (tx) => {
     await writeLock(tx); // write lock first, then read what is removed (no deadlock with another writer)
     const rows = await tx.assignment.findMany({ where: { job: { ...dateFilter, cancelledAt: null } }, include: ASSIGNMENT_FOR_SNAPSHOT, orderBy: { createdAt: "asc" } });
