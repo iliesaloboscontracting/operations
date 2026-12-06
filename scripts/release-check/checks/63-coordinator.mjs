@@ -160,6 +160,75 @@ export default {
         if (anyJob) t.status(await send("POST", `/api/jobs/${anyJob.id}/merge-into`, { projectId: pid }), 403, "board: merging a job into a project stays a Manager's");
         t.status(await c.patch(`/api/projects/${pid}`, "MANAGER", { archived: true }), 200, "a Manager archives the test project (clean-up)");
       }
+      // (4c) Security fixes CL-001..CL-006 (Ilies approved 6 Dec 2026) - the coordinator only; a Manager's board is unchanged.
+      if (c.hasPath("src/lib/coordinatorBoardServer.ts")) {
+        const D2 = plusDays(50), D3 = plusDays(51), tag2 = Date.now() % 100000;
+        const mk = async (title, extra = {}) => (await c.post("/api/jobs", "MANAGER", { title, date: D2, shift: "DAY", status: "ACTIVE", dateCheckNote: "release check", ...extra })).json().catch(() => null);
+        const run = await mk(`RC CL running ${tag2}`, { dayBrief: "Tip fee $450 - cash" });
+        const done = await mk(`RC CL completed ${tag2}`, { dayBrief: "Finished - keep" });
+        const people = await c.db.resource.findMany({ where: { type: "PERSONNEL", active: true, maxDaysPerWeek: null, assignments: { none: { job: { date: { in: [new Date(D2), new Date(D3)] } } } } }, select: { id: true }, take: 3 });
+        if (t.ok(!!run?.id && !!done?.id && people.length >= 3, "set-up: a Manager puts two jobs and three people on a day (one job then marked Completed on the copy)")) {
+          const onRun = await (await c.post("/api/assignments", "MANAGER", { jobId: run.id, resourceId: people[0].id })).json().catch(() => null);
+          const onDone = await (await c.post("/api/assignments", "MANAGER", { jobId: done.id, resourceId: people[1].id })).json().catch(() => null);
+          await c.db.job.update({ where: { id: done.id }, data: { status: "COMPLETED" } });
+          // CL-001 / CL-003
+          t.status(await send("PATCH", `/api/jobs/${run.id}`, { projectId: pid ?? "x" }), 400, "CL-001: attaching a live job to a project (PATCH projectId) refused");
+          t.status(await send("PATCH", `/api/jobs/${run.id}`, { colorTag: "orange", cancelledAt: null }), 400, "CL-001: a field off his list refused (400, not dropped)");
+          t.status(await send("PATCH", `/api/jobs/${run.id}`, { siteCode: "RC-999" }), 400, "CL-003: changing a job number refused");
+          t.status(await send("POST", "/api/jobs", { title: "RC CL numbered", date: D2, shift: "NIGHT", siteCode: "RC-1", dateCheckNote: "release check" }), 400, "CL-003: a job number on a new job refused");
+          // CL-002: the completed job and the allocation on it
+          t.status(await send("PATCH", `/api/jobs/${done.id}`, { status: "ACTIVE" }), 403, "CL-002: a completed job's status stays a Manager's");
+          t.status(await send("POST", "/api/assignments", { jobId: done.id, resourceId: people[2].id }), 403, "CL-002: putting someone on a completed job refused");
+          if (onDone?.id) {
+            t.status(await send("PATCH", `/api/assignments/${onDone.id}`, { role: "Leading hand" }), 403, "CL-002: re-roling an allocation on a completed job refused");
+            t.status(await send("PATCH", `/api/assignments/${onDone.id}`, { jobId: run.id }), 403, "CL-002: moving an allocation off a completed job refused");
+            t.status(await send("DELETE", `/api/assignments/${onDone.id}`), 403, "CL-002: taking an allocation off a completed job refused");
+          }
+          if (onRun?.id) t.status(await send("PATCH", `/api/assignments/${onRun.id}`, { jobId: done.id }), 403, "CL-002: moving an allocation onto a completed job refused");
+          t.status(await send("DELETE", `/api/jobs/${done.id}`, { reason: "Release check" }), 403, "CL-002: cancelling a completed job refused");
+          // The days-a-week override stays the Admin's
+          t.status(await send("POST", "/api/assignments", { jobId: run.id, resourceId: people[2].id, overrideReason: "short-staffed" }), 403, "override: through a new allocation refused");
+          if (onRun?.id) t.status(await send("PATCH", `/api/assignments/${onRun.id}`, { role: "Labourer", overrideReason: "short-staffed" }), 403, "override: through an allocation change refused");
+          t.status(await send("PATCH", `/api/jobs/${run.id}`, { date: D3, overrideReason: "short-staffed" }), 403, "override: through a job date move refused");
+          // CL-004: plain short text
+          for (const [what, body] of [["a $ in the date-check reason", { date: D3, dateCheckNote: "client paid $500" }], ["a bidi character in the date-check reason", { date: D3, dateCheckNote: "ok‮note" }],
+            ["a $ in the start time", { startTime: "7am $50" }], ["a bidi character in the start time", { startTime: "7am‮" }], ["a null status", { status: null }]])
+            t.status(await send("PATCH", `/api/jobs/${run.id}`, body), 400, `CL-004: ${what} refused`);
+          t.status(await send("POST", "/api/jobs", { title: "RC CL colour", date: D2, shift: "NIGHT", colorTag: "red", dateCheckNote: "release check" }), 400, "CL-004: a colour off the board's set refused");
+          for (const [what, reason] of [["a $", "Refund $400"], ["a bidi character", "Bad‮reason"], ["too short", "ab"]])
+            t.status(await send("DELETE", `/api/jobs/${run.id}`, { reason }), 400, `CL-004: a cancel reason with ${what} refused`);
+          // Copy a day that has jobs, then clear it (and the day itself): a completed job and the office's brief stay.
+          const cp = await send("POST", "/api/jobs/copy", { from: D2, to: D3 });
+          t.status(cp, 200, "copy: a day with jobs copies");
+          t.status(await send("POST", "/api/jobs/clear", { date: D3 }), 200, "clear: the copied day clears");
+          const cl = await send("POST", "/api/jobs/clear", { date: D2 });
+          t.status(cl, 200, "clear: the day with a completed job");
+          const doneAfter = await c.db.job.findUnique({ where: { id: done.id }, select: { dayBrief: true, status: true, _count: { select: { assignments: true } } } });
+          t.ok(doneAfter?.status === "COMPLETED" && doneAfter.dayBrief === "Finished - keep" && doneAfter._count.assignments === 1, "CL-002: clear leaves a completed job exactly as it was (brief and allocation)", JSON.stringify(doneAfter));
+          const runAfter = await c.db.job.findUnique({ where: { id: run.id }, select: { dayBrief: true, _count: { select: { assignments: true } } } });
+          t.ok(runAfter?.dayBrief === "Tip fee $450 - cash" && runAfter._count.assignments === 0, "CL-005: clear takes the allocations off but keeps a brief holding an amount (the office's)", JSON.stringify(runAfter));
+          t.ok(cl.body?.completedKept === 1 && cl.body?.briefsKept === 1 && /completed job/.test(cl.body?.note ?? "") && /the office's/.test(cl.body?.note ?? ""), "the clear's reply says what was left", JSON.stringify(cl.body));
+          // A closed day: his clear is refused (a Manager's clear is not asserted - unchanged, CL-007 not approved).
+          const closed = await c.db.dayClose.findFirst({ where: { status: "CLOSED" }, select: { date: true } });
+          if (closed) t.status(await send("POST", "/api/jobs/clear", { date: closed.date }), 409, "clear: a closed day refused for him");
+          else t.note("no closed day on the copy - his closed-day clear refusal isn't exercised");
+          t.status(await c.del(`/api/jobs/${run.id}`, "MANAGER", { reason: "Release check clean-up" }), 200, "a Manager cancels the test job (clean-up)");
+        }
+        // CL-006: the Yard and test projects
+        t.status(await send("POST", "/api/projects", { name: "Yard" }), 400, "CL-006: a project named Yard refused");
+        t.status(await send("POST", "/api/projects", { name: "TEST x" }), 400, "CL-006: a project named TEST x refused");
+        const yard = await c.db.project.findFirst({ where: { name: { in: ["Yard", "yard", "YARD"] }, status: { not: "COMPLETED" }, archived: false }, select: { id: true, name: true } });
+        if (yard) {
+          t.status(await send("PATCH", `/api/projects/${yard.id}`, { name: "Yard depot" }), 400, "CL-006: renaming the Yard project refused");
+          t.ok((await c.db.project.findUnique({ where: { id: yard.id }, select: { name: true } }))?.name === yard.name, "the Yard project keeps its name");
+        } else t.note("no open Yard project on the copy - its rename refusal isn't exercised");
+        const site = await send("POST", "/api/projects", { name: `RC CL site ${tag2}`, status: "ACTIVE" });
+        if (t.status(site, 201, "a site project for the rename test") && site.body?.id) {
+          t.status(await send("PATCH", `/api/projects/${site.body.id}`, { name: "TEST rename" }), 400, "CL-006: renaming a site into a test project refused");
+          t.status(await c.patch(`/api/projects/${site.body.id}`, "MANAGER", { archived: true }), 200, "a Manager archives it (clean-up)");
+        }
+      }
+
       // Other logins unchanged.
       for (const who of ["VIEWER", "TIMESHEETS", "ACCOUNTS", "DIRECTOR", "YARD"]) {
         if (!U[who]) continue;

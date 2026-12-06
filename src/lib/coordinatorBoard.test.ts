@@ -9,6 +9,8 @@ import {
   PROJECT_COMPLETED_REFUSED, PROJECT_STATUS_REFUSED, TILE_NEVER, coordinatorAssignmentProblem, coordinatorJobWrite, coordinatorProjectReply,
   coordinatorProjectWrite,
   forCoordinatorBoard, toCoordinatorTile,
+  ATTACH_REFUSED, JOB_COMPLETED_REFUSED, JOB_NUMBER_REFUSED, NOT_A_SITE_NAME, NOT_A_SITE_RENAME, OVERRIDE_REFUSED, briefIsTheOffices,
+  coordinatorCancelProblem,
 } from "./coordinatorBoard";
 
 const stored = { name: "Smith St", client: "CD Constructions", address: "1 Smith St", status: "ACTIVE", archived: false };
@@ -140,4 +142,63 @@ test("an allocation: no role, or a short plain role - never an amount or hidden 
   assert.equal(err(coordinatorAssignmentProblem({ role: "Lead​" })).error, PLAIN_TEXT);
   assert.equal(err(coordinatorAssignmentProblem({ role: "Lead\nhand" })).error, PLAIN_TEXT);
   assert.equal(err(coordinatorAssignmentProblem({ role: "Lead $50" })).error, NO_AMOUNTS_IN_TEXT);
+});
+
+// ---------- security fixes CL-001..CL-006 (Ilies approved 6 Dec 2026) ----------
+
+const liveJob = { title: "Smith St", client: "CD", siteCode: "26_171", siteAddress: "1 Smith St", dayBrief: "Strip-out", status: "ACTIVE" };
+
+test("CL-001: a change to a live job carries only his fields; attaching to a project is refused", () => {
+  const ok = coordinatorJobWrite({ date: "2026-12-08", shift: "NIGHT", startTime: "9pm", endTime: "5am", status: "INACTIVE", notRunning: true, sortOrder: 3, dateCheckNote: "client asked" }, liveJob);
+  assert.ok("body" in ok, JSON.stringify(ok));
+  assert.deepEqual(err(coordinatorJobWrite({ projectId: "p1" }, liveJob)), { error: ATTACH_REFUSED, status: 400 });
+  for (const k of ["colorTag", "cancelledAt", "dateCheckBy", "createdAt", "id"]) assert.equal(err(coordinatorJobWrite({ [k]: "x" }, liveJob)).status, 400, k);
+  // A new job keeps its project.
+  assert.ok("body" in coordinatorJobWrite({ projectId: "p1", title: "Smith St", date: "2026-12-08" }, null));
+  // The days-a-week override still meets the Admin-only refusal - on a job move and an allocation.
+  assert.deepEqual(err(coordinatorJobWrite({ date: "2026-12-09", overrideReason: "short-staffed" }, liveJob)), { error: OVERRIDE_REFUSED, status: 403 });
+  assert.deepEqual(err(coordinatorAssignmentProblem({ jobId: "j", resourceId: "r", overrideReason: "short-staffed" })), { error: OVERRIDE_REFUSED, status: 403 });
+  assert.equal(err(coordinatorJobWrite({ notRunning: "yes" }, liveJob)).status, 400);
+  assert.equal(err(coordinatorJobWrite({ shift: "EVENING" }, liveJob)).status, 400);
+  assert.equal(err(coordinatorJobWrite({ date: "2026-02-31" }, liveJob)).status, 400);
+  assert.equal(err(coordinatorJobWrite({ sortOrder: "1" }, liveJob)).status, 400);
+});
+
+test("CL-002: a completed job stays a Manager's", () => {
+  assert.deepEqual(err(coordinatorJobWrite({ startTime: "6am" }, { ...liveJob, status: "COMPLETED" })), { error: JOB_COMPLETED_REFUSED, status: 403 });
+});
+
+test("CL-003: the job number is the project's - sent back unchanged is fine, anything else refused", () => {
+  assert.deepEqual(coordinatorJobWrite({ siteCode: "26_171", startTime: "6am" }, liveJob), { body: { startTime: "6am" } });
+  assert.deepEqual(err(coordinatorJobWrite({ siteCode: "26_999" }, liveJob)), { error: JOB_NUMBER_REFUSED, status: 400 });
+  assert.deepEqual(err(coordinatorJobWrite({ siteCode: null }, liveJob)), { error: JOB_NUMBER_REFUSED, status: 400 });
+  assert.deepEqual(err(coordinatorJobWrite({ title: "Smith St", date: "2026-12-08", siteCode: "26_171" }, null)), { error: JOB_NUMBER_REFUSED, status: 400 });
+  assert.ok("body" in coordinatorJobWrite({ title: "Smith St", date: "2026-12-08", siteCode: "" }, null));
+});
+
+test("CL-004: times, the date-check reason and a cancel reason are short plain text; a status is never null; the board's colours", () => {
+  for (const v of ["7am $50", "7am‮", "7am\nx", "x".repeat(17)]) assert.equal(err(coordinatorJobWrite({ startTime: v }, liveJob)).status, 400, v);
+  assert.ok("body" in coordinatorJobWrite({ startTime: null, endTime: "" }, liveJob));
+  for (const v of ["client paid $500", "ok​", "x".repeat(201)]) assert.equal(err(coordinatorJobWrite({ dateCheckNote: v }, liveJob)).status, 400, v);
+  for (const v of [null, 5, "", "COMPLETED"]) assert.equal(err(coordinatorJobWrite({ status: v }, liveJob)).status, 400, String(v));
+  assert.ok("body" in coordinatorJobWrite({ title: "Smith St", date: "2026-12-08", colorTag: "purple" }, null));
+  assert.equal(err(coordinatorJobWrite({ title: "Smith St", date: "2026-12-08", colorTag: "red;x" }, null)).status, 400);
+  assert.equal(coordinatorCancelProblem({ reason: "Client postponed" }), null);
+  for (const v of [undefined, "", "ab", "x".repeat(301), "Refund $400", "Bad‮reason"]) assert.equal(err(coordinatorCancelProblem({ reason: v })).status, 400, String(v));
+});
+
+test("CL-005: a day brief holding an amount is the office's", () => {
+  assert.equal(briefIsTheOffices("Tip fee $450 - cash"), true);
+  assert.equal(briefIsTheOffices("Bring the long ladder"), false);
+  assert.equal(briefIsTheOffices(null), false);
+});
+
+test("CL-006: the Yard and test projects - never made, never renamed, nothing renamed into one", () => {
+  for (const name of ["Yard", "yard", "TEST x", "Test project"]) assert.deepEqual(err(coordinatorProjectWrite({ name }, null)), { error: NOT_A_SITE_NAME, status: 400 }, name);
+  assert.deepEqual(err(coordinatorProjectWrite({ name: "Yard" }, stored)), { error: NOT_A_SITE_NAME, status: 400 });
+  const yard = { ...stored, name: "Yard" };
+  assert.deepEqual(err(coordinatorProjectWrite({ name: "Yard 2" }, yard)), { error: NOT_A_SITE_RENAME, status: 400 });
+  assert.deepEqual(coordinatorProjectWrite({ name: "Yard", address: "2 Depot Rd" }, yard), { body: { address: "2 Depot Rd" } });
+  assert.ok("body" in coordinatorProjectWrite({ name: "Yarra St" }, null));
+  assert.ok("body" in coordinatorProjectWrite({ name: "Testing Lab fitout" }, null));
 });

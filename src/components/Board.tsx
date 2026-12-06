@@ -191,7 +191,8 @@ export default function Board() {
           projectId: project.id,
           title: project.name,
           client: project.client,
-          siteCode: project.jobNo,
+          // The job number is the project's; the coordinator never sends one (CL-003, 6 Dec 2026).
+          ...(coordinatorOnly ? {} : { siteCode: project.jobNo }),
           date: selectedDate,
           // Night-only projects (e.g. Coles, Mt Hutton) go on as a night shift with
           // their night hours (24 Oct 2026 - they were landing as blank day shifts).
@@ -347,11 +348,11 @@ As an Admin you can go over the limit. Why? (kept on record) - or Cancel to leav
       body: JSON.stringify({ date: selectedDate }),
     });
     if (!res.ok) return fail(await serverErrorMessage(res, "Couldn't clear the board. Try again."));
-    const { cleared, briefsCleared } = await res.json();
+    const { cleared, briefsCleared, note } = (await res.json()) as { cleared: number; briefsCleared: number; note?: string };
     setMessage({
       text: `Cleared ${cleared} allocation${cleared === 1 ? "" : "s"} and ${briefsCleared} day brief${
         briefsCleared === 1 ? "" : "s"
-      } from the board.`,
+      } from the board.${note ? ` ${note}` : ""}`, // the coordinator: what was left (a completed job, the office's briefs)
     });
     await refresh();
   }

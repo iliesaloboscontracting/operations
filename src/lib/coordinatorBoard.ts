@@ -15,6 +15,8 @@
 import { UNSAFE_TEXT } from "./unsafeText";
 import { NO_AMOUNTS_IN_TEXT, shownText, strippedTextWrite, withoutAmounts } from "./coordinatorHire";
 import { isISODate } from "./dateRules";
+import { assertNoMoney } from "./moneyGuard";
+import { isNotASite } from "./findings/config";
 
 type Problem = { error: string; status: number };
 type Body = Record<string, unknown>;
@@ -33,6 +35,8 @@ export const PROJECT_STATUS_REFUSED = "From here a project is Active or Stand do
 export const PROJECT_COMPLETED_REFUSED = "A completed project is changed by a Manager or Admin.";
 export const PROJECT_ARCHIVED_REFUSED = "An archived project is changed by a Manager or Admin.";
 export const PLAIN_TEXT = "Use plain letters and numbers - no hidden characters.";
+export const NOT_A_SITE_NAME = "That name is kept for the Yard or a test project - use the site's own name.";
+export const NOT_A_SITE_RENAME = "The Yard and test projects keep their names - a Manager or Admin changes those.";
 
 export type StoredProject = { name: unknown; client?: unknown; address?: unknown; status?: unknown; archived?: unknown };
 
@@ -68,6 +72,10 @@ export function coordinatorProjectWrite(body: unknown, existing: StoredProject |
     const w = strippedTextWrite(f, s || null, existing ? { stored: existing[f] } : null);
     if (w === "unchanged") continue;
     if (w !== "ok") return w;
+    // CL-006: the Yard and test projects are not sites (lib/findings/config.ts NOT_A_SITE) - he never makes one, never
+    // renames one, and never renames a site into one.
+    if (f === "name" && existing && isNotASite(String(existing.name ?? ""))) return { error: NOT_A_SITE_RENAME, status: 400 };
+    if (f === "name" && isNotASite(s)) return { error: NOT_A_SITE_NAME, status: 400 };
     out[f] = s || null;
   }
   if (!existing && !out.name) return { error: "Give the project a name.", status: 400 };
@@ -99,14 +107,72 @@ export function coordinatorProjectReply(p: Record<string, unknown>) {
 
 export const COORDINATOR_JOB_STATUSES: readonly string[] = ["ACTIVE", "INACTIVE"];
 export const JOB_STATUS_REFUSED = "From here a job is Active or Stand down - a Manager marks a job complete.";
-export const JOB_TEXT_FIELDS: readonly string[] = ["title", "client", "siteCode", "siteAddress", "dayBrief"];
+export const JOB_TEXT_FIELDS: readonly string[] = ["title", "client", "siteAddress", "dayBrief"];
+// CL-001 (Ilies approved 6 Dec 2026): what a change to a live job may carry from him - anything else is refused (400),
+// never dropped. overrideReason stays on the list so it reaches the Admin-only refusal (403), not a 400.
+export const COORDINATOR_JOB_PATCH_FIELDS: readonly string[] = [
+  "title", "client", "siteAddress", "dayBrief", "date", "shift", "startTime", "endTime", "status", "notRunning", "sortOrder",
+  "dateCheckNote", "overrideReason",
+];
+// The board's own two colours (a day job orange, a night job purple - lib/boardOps.ts, jobs/copy).
+export const BOARD_COLOURS: readonly string[] = ["orange", "purple"];
+export const JOB_COMPLETED_REFUSED = "A completed job is changed by a Manager.";
+export const JOB_NUMBER_REFUSED = "The job number is set by a Manager or Admin (it's the project's).";
+export const ATTACH_REFUSED = "Attaching a job to a project is done by a Manager or Admin.";
+export const OVERRIDE_REFUSED = "Only an Admin can go over a days-a-week limit."; // lib/dayLimit/rules.ts overrideDecision
+export const DATE_NOTE_MAX = 200; // as a board draft's (lib/boardDraft/rules.ts)
+export const CANCEL_REASON_MIN = 3;
+export const CANCEL_REASON_MAX = 300;
+
+// CL-004: a short typed box - optional, one line, no hidden characters, no "$" / amount, at most `max` characters.
+function plainLine(v: unknown, label: string, max: number, min = 0): Problem | null {
+  if (v == null || v === "") return min ? { error: `${label} is needed.`, status: 400 } : null;
+  if (typeof v !== "string") return { error: `${label} must be text.`, status: 400 };
+  if (UNSAFE_TEXT.test(v) || /[\r\n\t]/.test(v)) return { error: PLAIN_TEXT, status: 400 };
+  const s = v.trim();
+  if (min && s.length < min) return { error: `${label} is too short.`, status: 400 };
+  if (s.length > max) return { error: `${label} is too long (${max} characters at most).`, status: 400 };
+  if (/[$＄﹩]/.test(s) || !assertNoMoney(s)) return { error: NO_AMOUNTS_IN_TEXT, status: 400 };
+  return null;
+}
 
 // A job body he sent (new job: `existing` null; a change: the stored job) -> the body for lib/boardOps.ts, or why not.
 // Everything else about the job goes through the board's own checks, exactly as for a Manager.
 export function coordinatorJobWrite(body: unknown, existing: Record<string, unknown> | null): { body: Body } | Problem {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "Send the job's details.", status: 400 };
   const b = { ...(body as Body) };
-  if ("status" in b && b.status != null && !COORDINATOR_JOB_STATUSES.includes(String(b.status))) return { error: JOB_STATUS_REFUSED, status: 400 };
+  // CL-002: a completed job stays a Manager's.
+  if (existing?.status === "COMPLETED") return { error: JOB_COMPLETED_REFUSED, status: 403 };
+  if (existing) {
+    // CL-001: a change carries only his fields. Attaching to a project (projectId) is a Manager's.
+    if ("projectId" in b) return { error: ATTACH_REFUSED, status: 400 };
+    const other = Object.keys(b).filter((k) => k !== "siteCode" && !COORDINATOR_JOB_PATCH_FIELDS.includes(k));
+    if (other.length) return { error: `Only the job's name, client, address, day, shift, times, day brief and status can be changed from here (not ${other.join(", ")}).`, status: 400 };
+  }
+  // CL-001 / the days-a-week limit: only an Admin goes over it.
+  if ("overrideReason" in b) return { error: OVERRIDE_REFUSED, status: 403 };
+  // CL-003: the job number is the project's - a Manager sets it. Sent back unchanged on a change is fine (dropped).
+  if ("siteCode" in b) {
+    const v = b.siteCode ?? "";
+    if (existing ? v !== (existing.siteCode ?? "") : v !== "") return { error: JOB_NUMBER_REFUSED, status: 400 };
+    delete b.siteCode;
+  }
+  // CL-004: a status is Active or Stand down - never null, never anything else.
+  if ("status" in b && (typeof b.status !== "string" || !COORDINATOR_JOB_STATUSES.includes(b.status))) return { error: JOB_STATUS_REFUSED, status: 400 };
+  if ("colorTag" in b && !(typeof b.colorTag === "string" && BOARD_COLOURS.includes(b.colorTag))) return { error: "Pick one of the board's colours.", status: 400 };
+  if ("shift" in b && b.shift !== "DAY" && b.shift !== "NIGHT") return { error: "A shift is Day or Night.", status: 400 };
+  if ("date" in b && !isISODate(b.date)) return { error: "Pick a real day (YYYY-MM-DD).", status: 400 };
+  if ("notRunning" in b && typeof b.notRunning !== "boolean") return { error: "Running or not is a yes / no.", status: 400 };
+  if ("sortOrder" in b && !(typeof b.sortOrder === "number" && Number.isInteger(b.sortOrder) && Math.abs(b.sortOrder) <= 100000)) return { error: "The order on the board must be a whole number.", status: 400 };
+  for (const [f, label] of [["startTime", "Start time"], ["endTime", "Finish time"]] as const) {
+    if (!(f in b)) continue;
+    const bad = plainLine(b[f], label, TIME_MAX);
+    if (bad) return bad;
+  }
+  if ("dateCheckNote" in b) {
+    const bad = plainLine(b.dateCheckNote, "The reason", DATE_NOTE_MAX);
+    if (bad) return bad;
+  }
   for (const f of JOB_TEXT_FIELDS) {
     if (!(f in b) || b[f] == null) continue;
     if (typeof b[f] !== "string") return { error: "Job details must be text.", status: 400 };
@@ -121,10 +187,17 @@ export function coordinatorJobWrite(body: unknown, existing: Record<string, unkn
   return { body: b };
 }
 
+// CL-004: cancelling a live job - the reason as a board draft's cancel (3-300 characters, plain, no amount).
+export function coordinatorCancelProblem(body: unknown): Problem | null {
+  const reason = body && typeof body === "object" ? (body as Body).reason : undefined;
+  return plainLine(reason, "The reason", CANCEL_REASON_MAX, CANCEL_REASON_MIN);
+}
+
 // An allocation he puts on, moves or re-roles: the role is a short plain word (the board's dropdown), never an amount.
 // Everything else (closed day, off-hired gear, the days-a-week limit - which only an Admin may go over) is the board's.
 export function coordinatorAssignmentProblem(body: unknown): Problem | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "Send the allocation.", status: 400 };
+  if ("overrideReason" in (body as Body)) return { error: OVERRIDE_REFUSED, status: 403 };
   const role = (body as Body).role;
   if (role == null || role === "") return null;
   if (typeof role !== "string" || role.length > 40) return { error: "Pick a role from the list.", status: 400 };
@@ -132,6 +205,9 @@ export function coordinatorAssignmentProblem(body: unknown): Problem | null {
   if (role.includes("$")) return { error: NO_AMOUNTS_IN_TEXT, status: 400 };
   return null;
 }
+
+// CL-005: clearing a day, a day brief holding an amount he only sees stripped stays (it's the office's).
+export const briefIsTheOffices = (stored: string | null | undefined) => typeof stored === "string" && shownText("notes", stored) !== stored;
 
 // ---------- what he reads ----------
 

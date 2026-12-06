@@ -187,7 +187,8 @@ export default function JobFormModal({
       title,
       // Left blank, a job takes its client from the project - same as its hours do.
       client: v.client || project?.client || null,
-      siteCode: v.siteCode || project?.jobNo || null,
+      // The coordinator never sends a job number - it's the project's (CL-003, 6 Dec 2026).
+      ...(coordinatorOnly ? {} : { siteCode: v.siteCode || project?.jobNo || null }),
       siteAddress: v.siteAddress || project?.address || null,
       date,
       shift,

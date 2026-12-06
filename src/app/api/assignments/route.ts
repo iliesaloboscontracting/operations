@@ -4,6 +4,7 @@ import { withErrorHandling } from "@/lib/apiHandler";
 import { addAssignment } from "@/lib/boardOps";
 import { boardReply } from "@/lib/coordinatorView";
 import { coordinatorAssignmentProblem } from "@/lib/coordinatorBoard";
+import { completedJobRefusal } from "@/lib/coordinatorBoardServer";
 
 // POST /api/assignments -> drag a resource onto a job
 // body: { jobId, resourceId, role?, overrideReason? }
@@ -19,6 +20,8 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
   if (user?.role === "COORDINATOR") {
     const bad = coordinatorAssignmentProblem(body);
     if (bad) return NextResponse.json({ error: bad.error }, { status: bad.status });
+    const done = await completedJobRefusal([body.jobId]); // CL-002
+    if (done) return done;
   }
   return boardReply(await addAssignment(user, body), user?.role);
 });
