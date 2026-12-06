@@ -888,7 +888,7 @@ business, without becoming unnecessarily complicated.
   CE-003, Ilies: "Approve all, fix then deploy", HO-004 "Hide file names from Alex"; `src/lib/handover/`, runbook
   `docs/handover/HANDOVER-SYNC.md`): `scripts/laptop/handover-scan.ps1` - run by the task "Operations Hand-over Scan"
   (as Ilies, logged on only, 6am + every 2 h, 30-minute limit; the script's sending fits in it, HO-006) from a
-  reviewed, hash-checked COPY in `%LOCALAPPDATA%\OperationsHandover\` (HO-005) - lists the folder's sub-folders and
+  reviewed, hash-checked COPY in `C:\Users\ilies\OperationsHandover\` (HO-005; moved from %LOCALAPPDATA% on 6 Dec 2026 - files a Claude session writes under AppData land in the Claude app's private copy, which Task Scheduler can't see, so every run failed 1-6 Dec) - lists the folder's sub-folders and
   their file NAMES only (never contents; read-only on OneDrive; at most 500, with `folderTotal` / `truncated`, HO-007)
   and puts one JSON file (`handover-scan.v1`, <= 512 KB) in `/srv/handover-inbox/handover-latest.json` over the
   existing ssh key (`sudo install -o root -g operations -m 640 /dev/stdin` + `mv`; the inbox is root-owned, group

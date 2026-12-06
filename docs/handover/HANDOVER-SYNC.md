@@ -54,14 +54,14 @@ contents). It doesn't need to be in the backup: the next scan rebuilds it, and t
 
 ### 2. Install the reviewed copy of the script on the laptop (HO-005)
 
-The scheduled task runs a **copy** in `%LOCALAPPDATA%\OperationsHandover\`, not the file in the shared code folder,
+The scheduled task runs a **copy** in `C:\Users\ilies\OperationsHandover\` (moved there 6 Dec 2026 - see the note below), not the file in the shared code folder,
 so a later edit in the code folder can't change what runs without a review. Copy it from the code folder when it's on
 the reviewed commit, and check the hashes match:
 
 ```powershell
 $repo = "C:\Users\ilies\Documents\operations"
 $src = "$repo\scripts\laptop\handover-scan.ps1"
-$dst = "$env:LOCALAPPDATA\OperationsHandover"
+$dst = "$env:USERPROFILE\OperationsHandover"   # NOT %LOCALAPPDATA% - see the note below
 git -C $repo status --porcelain -- scripts/laptop/handover-scan.ps1   # must print nothing (no local edits)
 git -C $repo log -1 --format=%H -- scripts/laptop/handover-scan.ps1   # the commit the review approved
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
@@ -74,16 +74,22 @@ Copy-Item -LiteralPath $src -Destination "$dst\handover-scan.ps1" -Force
 **Re-copy it (and check the hash again) after every approved change to the script** - the task keeps running the old
 copy until then.
 
+**Never install it under `%LOCALAPPDATA%` from a Claude session (6 Dec 2026).** The Claude desktop app is a packaged
+Windows app: files it writes under AppData go to its own private copy
+(`AppData\Local\Packages\Claude_...\LocalCache\Local\...`), which Task Scheduler can't see. The 1 Dec install did that,
+so every scheduled run failed from 1 to 6 Dec (exit 0xFFFD0000, nothing in the log). The script still keeps its own
+log and JSON in `%LOCALAPPDATA%\OperationsHandover` - the task writes those itself, so that is the real folder.
+
 ### 3. Try the scan first (no ssh), then one real run
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\OperationsHandover\handover-scan.ps1" -DryRun
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\OperationsHandover\handover-scan.ps1" -DryRun
 ```
 
 It prints `dry run: <N> folders (of <total>), <bytes> bytes -> ...\AppData\Local\OperationsHandover\handover-latest.json`.
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\OperationsHandover\handover-scan.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\OperationsHandover\handover-scan.ps1"
 Get-Content "$env:LOCALAPPDATA\OperationsHandover\handover-scan-log.txt" -Tail 3
 ```
 
@@ -111,8 +117,8 @@ Paste into a normal (not elevated) PowerShell:
 
 ```powershell
 $taskName = "Operations Hand-over Scan"
-$script = "$env:LOCALAPPDATA\OperationsHandover\handover-scan.ps1"
-$action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`""
+$script = "$env:USERPROFILE\OperationsHandover\handover-scan.ps1"
+$action = New-ScheduledTaskAction -Execute "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`""
 $trigger = New-ScheduledTaskTrigger -Daily -At 6:00AM
 $trigger.Repetition = (New-ScheduledTaskTrigger -Once -At 6:00AM -RepetitionInterval (New-TimeSpan -Hours 2) -RepetitionDuration (New-TimeSpan -Hours 16)).Repetition
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopOnIdleEnd -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
