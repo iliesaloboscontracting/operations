@@ -332,7 +332,9 @@ export default {
     t.ok(cl.status === 200 && si.status === 201 && curOpen === 1, "PS-030: a close while a sign-in is added - both go through, one current ledger", `${cl.status}/${si.status}, ${curOpen} current`);
     const [c1, c2] = await Promise.all([1, 2].map(() => c.post("/api/day-close", "MANAGER", { date: raceDay, action: "close" })));
     const cur2 = await db.allocationCost.count({ where: { date: raceDay, jobId: raceClose.id, supersededAt: null } });
-    t.ok(c1.status === 200 && c2.status === 200 && cur2 === 1, "PS-030: two closes at once - both answer, still ONE current ledger", `${c1.status}/${c2.status}, ${cur2} current`);
+    // 7 Dec 2026: the day is already closed by the race above, so a close is refused (409) - re-costing is the Admin's
+    // "Re-cost closed days"; still ONE current ledger, nothing re-written.
+    t.ok(c1.status === 409 && c2.status === 409 && cur2 === 1, "a close of an already-closed day is refused (409, both at once) - still ONE current ledger", `${c1.status}/${c2.status}, ${cur2} current`);
     t.status(await c.post("/api/day-close", "ADMIN", { date: raceDay, action: "reopen", reason: note }), 200, "(the race day re-opened again)");
     // A cancel racing a sign-in on the same job: never both.
     const raceJob = await mkJob(addDays(c.today, 62));

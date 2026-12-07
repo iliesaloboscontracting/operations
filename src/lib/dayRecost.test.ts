@@ -11,3 +11,12 @@ test("re-cost: a real range and a reason", () => {
   assert.match(recostInputError("2026-01-01", "2026-12-31", "why") ?? "", new RegExp(`${RECOST_MAX_DAYS} days`));
   assert.match(recostInputError(undefined, "2026-12-04", "why") ?? "", /Pick/);
 });
+
+test("a closed day is never closed again (Ilies 7 Dec 2026) - refused before and under the write lock", async () => {
+  const { readFileSync } = await import("node:fs");
+  const r = readFileSync("src/app/api/day-close/route.ts", "utf8");
+  const tx = r.slice(r.indexOf("prisma.$transaction", r.indexOf("await planDayCosts(date)")));
+  assert.ok(r.indexOf('?.status === "CLOSED") return already()') < r.indexOf("await planDayCosts(date)"), "refused before the costs are worked out");
+  assert.ok(tx.indexOf("writeLock(tx)") < tx.indexOf('before?.status === "CLOSED"') && tx.indexOf('before?.status === "CLOSED"') < tx.indexOf("writeDayCosts("), "and again under the lock, before anything is written");
+  assert.match(r, /status: 409/);
+});
