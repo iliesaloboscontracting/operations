@@ -41,7 +41,7 @@ const safeText = (s: string | null) => (s && BANK_OR_TFN.test(s) ? "(see Account
 
 // The rows added under the timesheet - same columns from the left, amounts as plain numbers so the sheet can add them.
 export function reimbursementRows(list: WeekReimbursement[]): CsvRow[] {
-  const out: CsvRow[] = [[], ["REIMBURSEMENTS - from Accounts -> Reimbursements (still to pay, and paid ones bought this week)"]];
+  const out: CsvRow[] = [[], ["REIMBURSEMENTS - from Accounts -> Reimbursements (still to pay and paid ones bought this week)"]];
   if (!list.length) return [...out, ["None"]];
   out.push(["Employee", "Date bought", "What", "Supplier", "Ref", "Amount inc GST", "Status"]);
   let total = 0;
