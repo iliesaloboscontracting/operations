@@ -11,7 +11,15 @@ import type { DayHoursDTO } from "@/lib/payroll/store";
 
 const primary = "flex w-full items-center justify-center gap-2 rounded-xl bg-brand-600 px-4 py-3 text-base font-semibold text-white disabled:opacity-50";
 const sydneyDay = (offset = 0) => new Date(Date.now() + offset * 86_400_000).toLocaleDateString("en-CA", { timeZone: "Australia/Sydney" });
-const dayLabel = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("en-AU", { weekday: "long", day: "numeric", month: "short" });
+// Offsets (0 = today, -1 = yesterday ...) back to Monday of last week, Sydney time.
+const dayOffsets = () => {
+  const dow = new Date(`${sydneyDay()}T00:00:00Z`).getUTCDay(); // 0 Sun .. 6 Sat
+  const sinceMonday = (dow + 6) % 7; // Mon 0 .. Sun 6
+  return Array.from({ length: sinceMonday + 8 }, (_, i) => -i);
+};
+const chipLabel = (o: number) =>
+  o === 0 ? "Today" : o === -1 ? "Yesterday" : new Date(`${sydneyDay(o)}T00:00:00`).toLocaleDateString("en-AU", { weekday: "short", day: "numeric" });
+const dayLabel = (d: string) =>new Date(`${d}T00:00:00`).toLocaleDateString("en-AU", { weekday: "long", day: "numeric", month: "short" });
 
 // Fix 2b (2 Nov 2026): before approving today, anyone still signed in - sign them all out now, or one at the time
 // they left (earlier today). Never a time in the future; the office still changes anything else.
@@ -79,9 +87,11 @@ export default function ApproveHours({ api, onDone }: { api: string; onDone: (me
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-semibold text-gray-100">Approve hours</h1>
-      <div className="flex gap-2">
-        {[0, -1].map((o) => (
-          <button key={o} onClick={() => setDate(sydneyDay(o))} className={`rounded-full border px-3 py-1.5 text-sm ${date === sydneyDay(o) ? "border-brand-500 bg-brand-600/30 text-brand-100" : "border-edge text-gray-300"}`}>{o === 0 ? "Today" : "Yesterday"}</button>
+      {/* Every day from Monday last week to today (7 Dec 2026, Ilies: "I need the guys to be able to approve last
+          weeks hours") - the server already takes any past day; only Today / Yesterday were offered here. */}
+      <div className="flex flex-wrap gap-2">
+        {dayOffsets().map((o) => (
+          <button key={o} onClick={() => setDate(sydneyDay(o))} className={`rounded-full border px-3 py-1.5 text-sm ${date === sydneyDay(o) ? "border-brand-500 bg-brand-600/30 text-brand-100" : "border-edge text-gray-300"}`}>{chipLabel(o)}</button>
         ))}
       </div>
       <p className="text-sm text-gray-400">{dayLabel(date)} - check each person&apos;s hours and approve. Flag anyone who isn&apos;t right; the office sorts it out.</p>
