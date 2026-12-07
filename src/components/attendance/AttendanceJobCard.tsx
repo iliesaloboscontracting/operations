@@ -171,7 +171,7 @@ export default function AttendanceJobCard({
         )}
       </div>
 
-      {!point && supervisor && <SupervisorStrip job={job} date={date} supervisor={supervisor} />}
+      {!point && supervisor && <SupervisorStrip job={job} date={date} supervisor={supervisor} canApprove={canEdit} onChanged={onChanged} />}
 
       {error && <div className="bg-red-900/30 px-3.5 py-1.5 text-xs text-red-300">{error}</div>}
 
@@ -375,14 +375,32 @@ export default function AttendanceJobCard({
 
 // The supervisor's "Approve hours" for this job and day (18 Nov 2026, Ilies: Managers and Admins see it). Information
 // only - nothing here blocks or changes anything. The same comparison accounts' Payroll uses (lib/payroll/rules.ts).
-function SupervisorStrip({ job, date, supervisor }: { job: AttendanceJob; date: string; supervisor: NonNullable<AttendanceData["supervisor"]> }) {
+function SupervisorStrip({ job, date, supervisor, canApprove, onChanged }: { job: AttendanceJob; date: string; supervisor: NonNullable<AttendanceData["supervisor"]>; canApprove: boolean; onChanged: () => void }) {
   const a = supervisor.byJobDay[`${job.id}|${date}`];
   const live = job.rows.filter((r) => r.status !== "REJECTED");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  // The office approves too (7 Dec 2026, Ilies) - the same approval the supervisor makes on their link.
+  async function approve() {
+    if (!confirm(`Approve the hours for ${job.label} on ${date}, as they show now?`)) return;
+    setBusy(true); setErr(null);
+    const res = await apiFetch("/api/attendance/approve-hours", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jobId: job.id, date }) });
+    setBusy(false);
+    if (!res.ok) return setErr(await serverErrorMessage(res, "Couldn't approve the hours."));
+    onChanged();
+  }
+  const approveBtn = (label: string) => canApprove && live.length > 0 && (
+    <button onClick={approve} disabled={busy} className="ml-2 rounded-md bg-emerald-700 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-emerald-600 disabled:opacity-50" data-testid="office-approve-hours">
+      {busy ? "Approving..." : label}
+    </button>
+  );
+  const errLine = err && <div className="text-[11px] text-red-300">{err}</div>;
   if (!a) {
     if (!live.length) return null;
     return (
       <div className="border-b border-edge/70 bg-amber-500/5 px-3.5 py-1.5 text-xs text-amber-300" data-testid="supervisor-strip">
-        Hours not approved by the supervisor yet
+        Hours not approved by the supervisor yet {approveBtn("Approve hours")}
+        {errLine}
       </div>
     );
   }
@@ -395,6 +413,8 @@ function SupervisorStrip({ job, date, supervisor }: { job: AttendanceJob; date: 
     <div className={`border-b border-edge/70 px-3.5 py-1.5 text-xs ${extra.length ? "bg-orange-500/5 text-orange-300" : "bg-emerald-500/5 text-emerald-400"}`} data-testid="supervisor-strip">
       <span className="font-semibold">✓ Hours approved by {a.by}</span> · {fmt(a.at)}
       {extra.length > 0 && <span> · {extra.join(" · ")}</span>}
+      {(a.changed > 0 || a.notIn > 0) && approveBtn("Approve again")}
+      {errLine}
       {a.note && <div className="text-[11px] text-gray-400">Supervisor&apos;s note: &ldquo;{a.note}&rdquo;</div>}
     </div>
   );
