@@ -18,8 +18,10 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
   );
 });
 
+const ALREADY_CLOSED = "This day is already closed. To work its costs out again, an Admin uses Re-cost closed days on Day Review.";
+
 // POST /api/day-close { date, action: "close" | "reopen", reason? }
-// Close: Manager+. Re-open: Admin only, with a reason (D2, 2026-09-28).
+// Close: Manager+, an OPEN day only (a closed day -> 409). Re-open: Admin only, with a reason (D2, 2026-09-28).
 export const POST = withErrorHandling(async (req: NextRequest) => {
   const denied = await guard("MANAGER");
   if (denied) return denied;
@@ -58,12 +60,19 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
   // transaction takes the write lock, checks the day still reads the same, then closes, supersedes the earlier ledger
   // (kept) and writes the new one with the day's history. If the day changed meanwhile it is worked out once more;
   // changed again -> 409, nothing written.
+  // 7 Dec 2026 (Ilies: "tighten the manager close"): a day already CLOSED is never closed again - that used to re-cost
+  // it quietly with no reason. Re-costing a closed day is an Admin's, with a reason: Day Review -> "Re-cost closed days"
+  // (/api/day-close/recost). Checked before the costs are worked out and again under the write lock (two closes at
+  // once: one closes, the other gets this 409).
+  const already = () => NextResponse.json({ error: ALREADY_CLOSED }, { status: 409 });
+  if ((await prisma.dayClose.findUnique({ where: { date }, select: { status: true } }))?.status === "CLOSED") return already();
   for (let attempt = 0; attempt < 2; attempt++) {
     const plan = await planDayCosts(date);
     const close = await prisma.$transaction(async (tx) => {
       await writeLock(tx);
-      if ((await dayFingerprint(tx, date)) !== plan.fingerprint) return null;
       const before = await tx.dayClose.findUnique({ where: { date } });
+      if (before?.status === "CLOSED") return "ALREADY" as const;
+      if ((await dayFingerprint(tx, date)) !== plan.fingerprint) return null;
       const row = await tx.dayClose.upsert({
         where: { date },
         create: { date, status: "CLOSED", closedBy: user!.name, closedAt: new Date() },
@@ -73,6 +82,7 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
       await writeDayCosts(tx, date, plan.rows, `Closed again by ${user!.name}`);
       return row;
     });
+    if (close === "ALREADY") return already();
     if (close) return NextResponse.json(close);
   }
   return NextResponse.json({ error: "The day changed while closing - try again." }, { status: 409 });
