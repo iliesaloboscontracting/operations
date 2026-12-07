@@ -37,7 +37,11 @@ export default {
     const ex = await c.get(`/api/accounts/timesheets/export?week=${week}`, "ACCOUNTS");
     const csv = await ex.text();
     t.ok(ex.status === 200 && /text\/csv/.test(ex.headers.get("content-type") ?? "") && /attachment/.test(ex.headers.get("content-disposition") ?? ""), "ACCOUNTS downloads the CSV", ex.status);
-    t.ok(!unsafe(csv), "export passes the payroll file check (no $, BSB, TFN, ABA, rates)");
+    // 7 Dec 2026 (Ilies): reimbursements, with amounts, are listed after the hours - the hours part is still checked.
+    const at = csv.indexOf("\nREIMBURSEMENTS - from Accounts");
+    const hoursPart = at < 0 ? csv : csv.slice(0, at);
+    t.ok(!unsafe(hoursPart), "the hours part passes the payroll file check (no $, BSB, TFN, ABA, rates)");
+    t.ok(at >= 0 && !/\b(bsb|account number|tfn|tax file|aba)\b/i.test(csv.slice(at)), "the reimbursements section is there, with no bank / tax-file words");
     t.ok(csv.includes("Employee,Role,Date,Day,Site / place,Sign in,Sign out,Unpaid break (min),Hours,Of which tip run (h),Travel (h),Travel paid (h),Status,Notes"), "the timesheet export's columns");
     const opsCsv = await (await c.get(`/api/timesheets/export?week=${week}`, "MANAGER")).text();
     t.ok(opsCsv.split("\n").length === csv.split("\n").length, "same rows as the Managers' export", `${opsCsv.split("\n").length} vs ${csv.split("\n").length}`);

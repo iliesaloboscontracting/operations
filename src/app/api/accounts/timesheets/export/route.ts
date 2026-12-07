@@ -5,6 +5,8 @@ import { isISODate } from "@/lib/dateRules";
 import { todaySydney } from "@/lib/today";
 import { exportLines, weekStartOf } from "@/lib/timesheets";
 import { accountsTimesheetCsv } from "@/lib/accountsTimesheets";
+import { reimbursementRows, weekReimbursements } from "@/lib/timesheetReimbursements";
+import { csvCell } from "@/lib/payroll/rules";
 
 // GET /api/accounts/timesheets/export?week=YYYY-MM-DD -> the week's staff timesheet as a CSV for payroll, from the
 // Accounts screen. The same file as the Managers' "Export for accounts" (lib/timesheets.ts timesheetCsv): a locked
@@ -19,7 +21,10 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
   // Sick / Not in days (23 Nov 2026) ride along as a text marker with no hours.
   const csv = accountsTimesheetCsv(weekStart, lines, approval, travel, tipRuns, absences);
   if (csv == null) return NextResponse.json({ error: "This week's timesheet has something that looks like bank, tax or rate details in a note - not sent. Ask the office to check it." }, { status: 409 });
-  return new NextResponse("﻿" + csv, {
+  // Reimbursements (7 Dec 2026, Ilies: amounts in every export): added AFTER the hours part has passed fileIsSafe -
+  // the hours stay checked exactly as before; this section is accounts' own Reimbursements list, with its amounts.
+  const tail = reimbursementRows(await weekReimbursements(weekStart)).map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+  return new NextResponse("﻿" + csv + tail, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": `attachment; filename="Lobos timesheet week ${weekStart}${approval ? "" : " DRAFT"}.csv"`,

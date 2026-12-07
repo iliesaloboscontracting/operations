@@ -4,6 +4,7 @@ import { withErrorHandling } from "@/lib/apiHandler";
 import { isISODate } from "@/lib/dateRules";
 import { todaySydney } from "@/lib/today";
 import { exportLines, timesheetCsv, weekStartOf } from "@/lib/timesheets";
+import { reimbursementRows, weekReimbursements } from "@/lib/timesheetReimbursements";
 
 // GET /api/timesheets/export?week=YYYY-MM-DD -> the week's staff timesheet as
 // a CSV spreadsheet for accounts. An approved week exports exactly what was
@@ -15,7 +16,9 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
   const weekStart = weekStartOf(q && isISODate(q) ? q : todaySydney());
   const { approval, lines, travel, tipRuns, absences } = await exportLines(weekStart);
   // Sick / Not in days (23 Nov 2026) ride along as a text marker with no hours.
-  const csv = timesheetCsv(weekStart, lines, approval, travel, { tipRuns, absences });
+  // Reimbursements (7 Dec 2026, Ilies): listed under the hours, with their amounts - only Managers / Admins export here.
+  const tail = reimbursementRows(await weekReimbursements(weekStart));
+  const csv = timesheetCsv(weekStart, lines, approval, travel, { tipRuns, absences, tail });
   return new NextResponse("﻿" + csv, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
