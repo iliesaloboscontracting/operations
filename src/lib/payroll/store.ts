@@ -379,8 +379,17 @@ export type DayHoursDTO = { date: string; jobs: { jobId: string; label: string; 
 // The supervisor's jobs on a day (on the board for them), with everyone who signed in. Names and hours only.
 export async function dayHoursForLink(link: ResolvedLink, date: string): Promise<DayHoursDTO> {
   if (!link.person.id) return { date, jobs: [] };
+  return dayHoursForJobs({ date: new Date(`${date}T00:00:00.000Z`), cancelledAt: null, assignments: { some: { resourceId: link.person.id } } }, date);
+}
+
+// The same, for jobs picked by the office (7 Dec 2026: the office approves hours too) - one job, by id.
+export async function dayHoursForJob(jobId: string, date: string): Promise<DayHoursDTO> {
+  return dayHoursForJobs({ id: jobId, date: new Date(`${date}T00:00:00.000Z`), cancelledAt: null }, date);
+}
+
+async function dayHoursForJobs(where: NonNullable<Parameters<typeof prisma.job.findMany>[0]>["where"], date: string): Promise<DayHoursDTO> {
   const jobs = await prisma.job.findMany({
-    where: { date: new Date(`${date}T00:00:00.000Z`), cancelledAt: null, assignments: { some: { resourceId: link.person.id } } },
+    where,
     select: { id: true, title: true, shift: true, project: { select: { name: true, unpaidBreakMinutes: true } } },
   });
   const atts = jobs.length ? await prisma.siteAttendance.findMany({
@@ -423,6 +432,43 @@ export async function approveDay(link: ResolvedLink, b: Record<string, unknown>)
   const past = date < todaySydney();
   if (!past && job.crew.some((c) => !c.out)) return { error: "Someone hasn't signed out yet - sign them out first.", status: 409 };
   if (!past && job.crew.some((c) => c.toConfirm)) return { error: "Confirm the poster sign-ins first.", status: 409 };
+  const snapshot = approvalSnapshot(job, b);
+  if (!assertNoMoney(JSON.stringify(snapshot))) return { error: "No dollar figures in a note, please.", status: 400 };
+  await prisma.hoursApproval.create({
+    data: { jobId, date, siteLinkId: link.id, approvedBy: link.person.name, approvedByResourceId: link.person.id, snapshot: JSON.stringify(snapshot), note: typeof b.note === "string" ? b.note.trim().slice(0, 300) || null : null },
+  });
+  const flagged = snapshot.filter((s) => s.flag).length;
+  return { ok: true, message: `Hours approved for ${job.label}${flagged ? ` - ${flagged} flagged for the office` : ""}.` };
+}
+
+// The office approves a job's hours for a day (7 Dec 2026, Ilies: "i need a button to be able to approve hours from the
+// office aswell"). Managers / Admins on the Sign-ins page, never Operations AI (the route refuses it). The same snapshot
+// and rules as the supervisor's link - today waits for everyone to sign out and posters to be confirmed; a past day is
+// approved with a missing sign-out / unconfirmed poster flagged. Stored as an ordinary HoursApproval (append-only; the
+// latest one counts) with siteLinkId "office:<user id>", so Payroll, Timesheets and the link read it as before.
+export const OFFICE_APPROVAL_PREFIX = "office:";
+export async function approveDayFromOffice(user: { id: string; name: string }, b: Record<string, unknown>): Promise<{ ok: true; message: string } | Problem> {
+  const date = String(b.date ?? ""), jobId = String(b.jobId ?? "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date + "T00:00:00Z"))) return { error: "Pick the day.", status: 400 };
+  if (date > todaySydney()) return { error: "That day hasn't happened yet.", status: 400 };
+  const day = await dayHoursForJob(jobId, date);
+  const job = day.jobs.find((j) => j.jobId === jobId);
+  if (!job) return { error: "Nobody signed in on that job that day - nothing to approve.", status: 404 };
+  const past = date < todaySydney();
+  if (!past && job.crew.some((c) => !c.out)) return { error: "Someone hasn't signed out yet - sign them out first.", status: 409 };
+  if (!past && job.crew.some((c) => c.toConfirm)) return { error: "Confirm the poster sign-ins first.", status: 409 };
+  const snapshot = approvalSnapshot(job, {});
+  if (!assertNoMoney(JSON.stringify(snapshot))) return { error: "Something on this job's sign-ins looks like a dollar figure - check the names.", status: 400 };
+  const note = typeof b.note === "string" ? b.note.trim().slice(0, 300) || null : null;
+  if (note && !assertNoMoney(note)) return { error: "No dollar figures in a note, please.", status: 400 };
+  await prisma.hoursApproval.create({
+    data: { jobId, date, siteLinkId: OFFICE_APPROVAL_PREFIX + user.id, approvedBy: `${user.name} (office)`, approvedByResourceId: null, snapshot: JSON.stringify(snapshot), note },
+  });
+  const flagged = snapshot.filter((s) => s.flag).length;
+  return { ok: true, message: `Hours approved for ${job.label}${flagged ? ` - ${flagged} flagged` : ""}.` };
+}
+
+function approvalSnapshot(job: DayHoursDTO["jobs"][number], b: Record<string, unknown>): ApprovalSnapshotLine[] {
   const flagsIn = b.flags && typeof b.flags === "object" ? (b.flags as Record<string, unknown>) : {};
   const snapshot: ApprovalSnapshotLine[] = job.crew.map((c) => {
     const own = typeof flagsIn[c.attendanceId] === "string" ? (flagsIn[c.attendanceId] as string).trim().slice(0, 200) : "";
@@ -430,12 +476,7 @@ export async function approveDay(link: ResolvedLink, b: Record<string, unknown>)
     const f = [own, auto].filter(Boolean).join(" · ").slice(0, 300);
     return { attendanceId: c.attendanceId, name: c.name, company: c.company, in: c.in, out: c.out, hours: c.hours, ...(f ? { flag: f } : {}) };
   });
-  if (!assertNoMoney(JSON.stringify(snapshot))) return { error: "No dollar figures in a note, please.", status: 400 };
-  await prisma.hoursApproval.create({
-    data: { jobId, date, siteLinkId: link.id, approvedBy: link.person.name, approvedByResourceId: link.person.id, snapshot: JSON.stringify(snapshot), note: typeof b.note === "string" ? b.note.trim().slice(0, 300) || null : null },
-  });
-  const flagged = snapshot.filter((s) => s.flag).length;
-  return { ok: true, message: `Hours approved for ${job.label}${flagged ? ` - ${flagged} flagged for the office` : ""}.` };
+  return snapshot;
 }
 
 // For /timesheets: Victoria's latest decision per person this week (status and note only).

@@ -65,5 +65,20 @@ export default {
     t.ok(later.body?.supervisor?.byJobDay?.[`${J}|${D}`]?.changed === 1, "the job's strip counts 1 changed since");
     const ts2 = await c.json(`/api/timesheets?week=${D}`, "MANAGER");
     t.ok(ts2.body?.supervisor?.[pick.id]?.state === "CHANGED", "Timesheets show it changed too");
+
+    // 7 Dec 2026 (Ilies): the office approves hours too - Managers / Admins, never Operations AI or the coordinator.
+    const body = { jobId: J, date: D };
+    for (const who of ["COORDINATOR", "TIMESHEETS", "ACCOUNTS", "VIEWER"]) t.status(await c.post("/api/attendance/approve-hours", who, body), 403, `${who} can't approve hours from the office`);
+    if (c.users?.OPS_AI) t.status(await c.post("/api/attendance/approve-hours", "OPS_AI", body), 403, "Operations AI can't approve hours");
+    t.status(await c.post("/api/attendance/approve-hours", "MANAGER", { jobId: J, date: "2099-01-01" }), 400, "a future day is refused");
+    t.status(await c.post("/api/attendance/approve-hours", "MANAGER", { jobId: "rc-none", date: D }), 404, "a job with nobody signed in is refused");
+    const ok = await c.post("/api/attendance/approve-hours", "MANAGER", body);
+    t.status(ok, 200, "a Manager approves the day's hours from the office");
+    const again = await c.json(`/api/attendance?date=${D}`, "MANAGER");
+    const od = again.body?.supervisor?.byJobDay?.[`${J}|${D}`];
+    t.ok(/\(office\)$/.test(od?.by ?? "") && od.changed === 0 && od.notIn === 0, "the strip now shows approved by the office, nothing changed since", JSON.stringify(od));
+    t.ok(again.body?.supervisor?.byLine?.[pick.id]?.state === "APPROVED", "the changed line is approved again");
+    const row = await db.hoursApproval.findFirst({ where: { jobId: J, date: D }, orderBy: { approvedAt: "desc" } });
+    t.ok(row?.siteLinkId?.startsWith("office:") && row.approvedByResourceId === null && (await db.hoursApproval.count({ where: { jobId: J, date: D } })) === 2, "kept as a new approval (office:<user>), the supervisor's still there");
   },
 };
