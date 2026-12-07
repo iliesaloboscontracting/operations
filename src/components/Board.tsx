@@ -308,7 +308,7 @@ As an Admin you can go over the limit. Why? (kept on record) - or Cancel to leav
       body: JSON.stringify({ from: addDays(selectedDate, -1), to: selectedDate }),
     });
     if (!res.ok) return fail(await serverErrorMessage(res, "Couldn't copy yesterday's plan."));
-    const { copied, merged, skipped = [], offHired = [], dayLimit = [] } = (await res.json()) as { copied: number; merged: number; skipped?: { name: string; on: string }[]; offHired?: string[]; dayLimit?: string[] };
+    const { copied, merged, skipped = [], offHired = [], dayLimit = [], note } = (await res.json()) as { copied: number; merged: number; skipped?: { name: string; on: string }[]; offHired?: string[]; dayLimit?: string[]; note?: string };
     const parts = [];
     if (copied) parts.push(`copied ${copied} job${copied > 1 ? "s" : ""}`);
     if (merged) parts.push(`filled in crew on ${merged} existing job${merged > 1 ? "s" : ""}`);
@@ -318,7 +318,8 @@ As an Admin you can go over the limit. Why? (kept on record) - or Cancel to leav
     // Days-a-week limit (12 Nov 2026): "Darnell not copied to Fri 13 – 3-day limit" - shown in red so it's seen.
     if (dayLimit.length) parts.push(dayLimit.join(", "));
     setMessage({
-      text: parts.length ? `Yesterday: ${parts.join(", ")}.` : "Nothing new to copy from yesterday.",
+      // The coordinator's copy leaves a completed job alone and says so (CL-010, 7 Dec 2026).
+      text: (parts.length ? `Yesterday: ${parts.join(", ")}.` : "Nothing new to copy from yesterday.") + (note ? ` ${note}` : ""),
       error: dayLimit.length > 0 || undefined,
     });
     await refresh();

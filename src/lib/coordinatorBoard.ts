@@ -123,6 +123,8 @@ export const OVERRIDE_REFUSED = "Only an Admin can go over a days-a-week limit."
 export const DATE_NOTE_MAX = 200; // as a board draft's (lib/boardDraft/rules.ts)
 export const CANCEL_REASON_MIN = 3;
 export const CANCEL_REASON_MAX = 300;
+// CL-011 (Ilies approved 7 Dec 2026): a job is never named as the Yard or a test job (lib/findings/config.ts NOT_A_SITE).
+export const NOT_A_SITE_JOB = "That name is kept for the Yard or a test job - use the site's own name.";
 
 // CL-004: a short typed box - optional, one line, no hidden characters, no "$" / amount, at most `max` characters.
 function plainLine(v: unknown, label: string, max: number, min = 0): Problem | null {
@@ -183,6 +185,8 @@ export function coordinatorJobWrite(body: unknown, existing: Record<string, unkn
     if (w === "unchanged") { delete b[f]; continue; }
     if (w !== "ok") return w;
     if (s.includes("$")) return { error: NO_AMOUNTS_IN_TEXT, status: 400 };
+    // CL-011: a new or changed title never names the Yard or a test job (an unchanged one was dropped above).
+    if (f === "title" && isNotASite(s.trim())) return { error: NOT_A_SITE_JOB, status: 400 };
   }
   return { body: b };
 }
@@ -204,6 +208,12 @@ export function coordinatorAssignmentProblem(body: unknown): Problem | null {
   if (UNSAFE_TEXT.test(role) || /[\r\n\t]/.test(role)) return { error: PLAIN_TEXT, status: 400 };
   if (role.includes("$")) return { error: NO_AMOUNTS_IN_TEXT, status: 400 };
   return null;
+}
+
+// CL-010 (Ilies approved 7 Dec 2026): copying a day, a COMPLETED job already on the target day gets nothing added - it's
+// a Manager's - and the reply says how many were kept, as his clear does.
+export function completedKeptNote(n: number): string | null {
+  return n ? `${n} completed job${n === 1 ? "" : "s"} left as ${n === 1 ? "it is" : "they are"} - a Manager's.` : null;
 }
 
 // CL-005: clearing a day, a day brief holding an amount he only sees stripped stays (it's the office's).

@@ -11,6 +11,7 @@ import {
   forCoordinatorBoard, toCoordinatorTile,
   ATTACH_REFUSED, JOB_COMPLETED_REFUSED, JOB_NUMBER_REFUSED, NOT_A_SITE_NAME, NOT_A_SITE_RENAME, OVERRIDE_REFUSED, briefIsTheOffices,
   coordinatorCancelProblem,
+  NOT_A_SITE_JOB, completedKeptNote,
 } from "./coordinatorBoard";
 
 const stored = { name: "Smith St", client: "CD Constructions", address: "1 Smith St", status: "ACTIVE", archived: false };
@@ -201,4 +202,24 @@ test("CL-006: the Yard and test projects - never made, never renamed, nothing re
   assert.deepEqual(coordinatorProjectWrite({ name: "Yard", address: "2 Depot Rd" }, yard), { body: { address: "2 Depot Rd" } });
   assert.ok("body" in coordinatorProjectWrite({ name: "Yarra St" }, null));
   assert.ok("body" in coordinatorProjectWrite({ name: "Testing Lab fitout" }, null));
+});
+
+// ---------- retest fixes CL-010, CL-011 (Ilies approved 7 Dec 2026) ----------
+
+test("CL-010: his copy reports the completed jobs it left alone, in his clear's words", () => {
+  assert.equal(completedKeptNote(0), null);
+  assert.equal(completedKeptNote(1), "1 completed job left as it is - a Manager's.");
+  assert.equal(completedKeptNote(3), "3 completed jobs left as they are - a Manager's.");
+});
+
+test("CL-011: a job is never named as the Yard or a test job - new or renamed; an unchanged name is fine", () => {
+  for (const title of ["TEST x", "Test job", "Yard", " yard "]) {
+    assert.deepEqual(err(coordinatorJobWrite({ title, date: "2026-12-08" }, null)), { error: NOT_A_SITE_JOB, status: 400 }, title);
+    assert.deepEqual(err(coordinatorJobWrite({ title }, liveJob)), { error: NOT_A_SITE_JOB, status: 400 }, title);
+  }
+  // Sent back as it is on a job already named so (the Yard's own job): unchanged, dropped - not refused.
+  assert.deepEqual(coordinatorJobWrite({ title: "Yard", startTime: "6am" }, { ...liveJob, title: "Yard" }), { body: { startTime: "6am" } });
+  // A new job with no title of its own (it takes the project's) and ordinary site names still pass.
+  assert.ok("body" in coordinatorJobWrite({ projectId: "p1", date: "2026-12-08" }, null));
+  for (const title of ["Yarra St", "Testing Lab fitout"]) assert.ok("body" in coordinatorJobWrite({ title }, liveJob), title);
 });

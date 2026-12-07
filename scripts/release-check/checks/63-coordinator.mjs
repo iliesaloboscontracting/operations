@@ -228,6 +228,35 @@ export default {
           t.status(await c.patch(`/api/projects/${site.body.id}`, "MANAGER", { archived: true }), 200, "a Manager archives it (clean-up)");
         }
       }
+      // (4d) Retest fixes CL-010, CL-011 (Ilies approved 7 Dec 2026) - the coordinator only.
+      if (c.hasPath("src/lib/coordinatorBoardServer.ts")) {
+        const D4 = plusDays(55), D5 = plusDays(56), tag3 = Date.now() % 100000, title = `RC CL copy ${tag3}`;
+        const mkOn = async (date) => (await c.post("/api/jobs", "MANAGER", { title, date, shift: "DAY", status: "ACTIVE", dateCheckNote: "release check" })).json().catch(() => null);
+        const src = await mkOn(D4);
+        const dst = await mkOn(D5);
+        const ppl = await c.db.resource.findMany({ where: { type: "PERSONNEL", active: true, maxDaysPerWeek: null, assignments: { none: { job: { date: { in: [new Date(D4), new Date(D5)] } } } } }, select: { id: true }, take: 2 });
+        if (t.ok(!!src?.id && !!dst?.id && ppl.length >= 2, "set-up: a Manager puts the same one-off job on two days, one person on each (the target then marked Completed on the copy)")) {
+          await c.post("/api/assignments", "MANAGER", { jobId: src.id, resourceId: ppl[0].id });
+          await c.post("/api/assignments", "MANAGER", { jobId: dst.id, resourceId: ppl[1].id });
+          await c.db.job.update({ where: { id: dst.id }, data: { status: "COMPLETED" } });
+          const count = async () => (await c.db.job.findUnique({ where: { id: dst.id }, select: { _count: { select: { assignments: true } } } }))?._count.assignments;
+          const before = await count();
+          // CL-010: his copy leaves the completed target job alone and says so.
+          const cp = await send("POST", "/api/jobs/copy", { from: D4, to: D5 });
+          t.status(cp, 200, "CL-010: his copy onto a day with a completed job runs");
+          t.ok(before === 1 && (await count()) === 1, "CL-010: the completed job's allocations are unchanged by his copy", JSON.stringify({ before, after: await count() }));
+          t.ok(cp.body?.completedKept === 1 && /1 completed job left as it is - a Manager's/.test(cp.body?.note ?? ""), "CL-010: his copy's reply reports the completed job as kept", JSON.stringify(cp.body));
+          // CL-011: a job is never named as a test job - changed or new.
+          t.status(await send("PATCH", `/api/jobs/${src.id}`, { title: "TEST x" }), 400, "CL-011: renaming a job to TEST x refused");
+          t.ok((await c.db.job.findUnique({ where: { id: src.id }, select: { title: true } }))?.title === title, "...and the job keeps its name");
+          t.status(await send("POST", "/api/jobs", { title: "TEST x", date: D4, shift: "NIGHT", dateCheckNote: "release check" }), 400, "CL-011: a new job named TEST x refused");
+          // A Manager's copy is unchanged (CL-010 is his only): it still fills the completed job in.
+          const mcp = await c.post("/api/jobs/copy", "MANAGER", { from: D4, to: D5 });
+          const mbody = await mcp.json().catch(() => ({}));
+          t.ok(mcp.status === 200 && (await count()) === 2 && !("completedKept" in mbody), "a Manager's copy is unchanged - it fills the completed job in as before", JSON.stringify({ status: mcp.status, after: await count() }));
+          t.status(await c.del(`/api/jobs/${src.id}`, "MANAGER", { reason: "Release check clean-up" }), 200, "a Manager cancels the source job (clean-up)");
+        }
+      }
 
       // Other logins unchanged.
       for (const who of ["VIEWER", "TIMESHEETS", "ACCOUNTS", "DIRECTOR", "YARD"]) {
