@@ -6,7 +6,7 @@
 // login sees the names, "Signature hidden").
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
-import { Printer } from "lucide-react";
+import { FileText, Printer } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
 import { PRINT_CSS } from "@/lib/siteDocs/browser";
@@ -35,7 +35,11 @@ export default function SwmsSheetPage({ params: paramsP }: { params: Promise<{ i
       <style>{PRINT_CSS}</style>
       <div className="mb-3 flex items-center justify-between">
         <Link href={siteDocumentsHref(r.project?.id)} className="text-xs text-brand-400 hover:underline">← Documents - Site documents</Link>
+        <div className="flex items-center gap-2">
+          {/* The SWMS itself - the whole method, not just who signed it (Ilies, 8 Dec 2026). */}
+          <a href={`/api/site-documents/files/${r.file.id}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-brand-500 px-3 py-1.5 text-xs font-semibold text-brand-300 hover:bg-brand-600/20"><FileText size={14} /> Open the SWMS (v{r.file.version})</a>
         <button onClick={() => window.print()} className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white"><Printer size={14} /> Print / Save as PDF</button>
+        </div>
       </div>
       <article id="print-sheet" className="w-full max-w-[210mm] rounded-md border border-gray-300 bg-white p-6 text-gray-900 shadow-soft">
         <header className="keep mb-4 flex items-start justify-between gap-4 border-b-2 border-gray-800 pb-3">

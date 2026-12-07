@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, FileWarning, Loader2, RefreshCw, Users } from "lucide-react";
+import { CheckCircle2, FileText, FileWarning, Loader2, RefreshCw, Users } from "lucide-react";
 import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
 import { siteDocumentsHref } from "@/lib/documentsTabs";
 import { dayLabel } from "@/lib/siteDocs/signoff";
@@ -19,6 +19,8 @@ type Project = {
 type Board = { from: string; to: string; projects: Project[]; totals: { projects: number; toSign: number; noSwms: number } };
 
 const when = (iso: string) => new Date(iso).toLocaleString("en-AU", { timeZone: "Australia/Sydney", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+// The day it was uploaded, in Sydney (a morning upload is still the previous day in UTC).
+const issued = (iso: string) => new Date(iso).toLocaleDateString("en-AU", { timeZone: "Australia/Sydney", weekday: "short", day: "numeric", month: "short" }).replace(",", "");
 const ROLE_LABEL: Record<string, string> = { CREW: "Crew", SUPERVISOR: "Supervisor", SUBCONTRACTOR: "Subcontractor - not signed in" };
 
 export default function SwmsSignoff({ focusProjectId }: { focusProjectId: string | null }) {
@@ -65,10 +67,22 @@ export default function SwmsSignoff({ focusProjectId }: { focusProjectId: string
             <h3 className="font-semibold text-gray-100">{p.name}</h3>
             {p.jobNo && <span className="text-xs text-gray-500">{p.jobNo}</span>}
             <span className="text-xs text-gray-500">· from {dayLabel(p.firstDay)}{p.days.length > 1 ? ` (${p.days.length} days)` : ""}</span>
-            {p.swms
-              ? <a href={`/site-documents/swms/${p.swms.id}`} className="ml-auto text-xs text-sky-400 hover:underline">SWMS v{p.swms.version} · sign-on register</a>
-              : <a href={siteDocumentsHref(p.id)} className="ml-auto text-xs text-sky-400 hover:underline">Upload a SWMS</a>}
+            {!p.swms && <a href={siteDocumentsHref(p.id)} className="ml-auto text-xs text-sky-400 hover:underline">Upload a SWMS</a>}
           </div>
+          {/* The current SWMS itself - the whole method - and who has signed it (Ilies, 8 Dec 2026: "Dont just give me the
+              signed page but also the whole methodology aswell"). Older versions stay on Site documents. */}
+          {p.swms && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-panel2 px-3 py-2 text-xs">
+              <a href={`/api/site-documents/files/${p.swms.id}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-md bg-brand-600 px-2.5 py-1 font-semibold text-white hover:bg-brand-500">
+                <FileText size={13} /> Open the SWMS
+              </a>
+              <span className="min-w-0 text-gray-300"><span className="font-semibold">v{p.swms.version} (current)</span> · {p.swms.title} · issued {issued(p.swms.uploadedAt)}</span>
+              <span className="ml-auto flex gap-3">
+                <a href={`/site-documents/swms/${p.swms.id}`} className="text-sky-400 hover:underline">Sign-on register</a>
+                <a href={siteDocumentsHref(p.id)} className="text-sky-400 hover:underline">All versions</a>
+              </span>
+            </div>
+          )}
           {!p.swms ? (
             <p className="mt-2 flex items-center gap-1.5 text-sm text-amber-300"><FileWarning size={14} /> No SWMS uploaded - nothing for the crew to sign in the app ({p.booked} booked).</p>
           ) : p.needs.length === 0 ? (
