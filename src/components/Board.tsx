@@ -21,6 +21,7 @@ import {
 import DateTabs from "./DateTabs";
 import ResourceSidebar from "./ResourceSidebar";
 import { TicketFlagsProvider } from "./compliance/TicketFlags";
+import { SwmsFlagsProvider } from "./siteDocs/SwmsFlags";
 import { FaultFlagsProvider } from "./faults/FaultFlags";
 import JobGridHeader from "./JobGridHeader";
 import JobRow from "./JobRow";
@@ -88,6 +89,8 @@ export default function Board() {
     window.history.replaceState(window.history.state, "", url);
   }, [selectedDate, dateRestored]);
   const [jobs, setJobs] = useState<JobDTO[]>([]);
+  // The board's allocations as one string - the SWMS "not signed" marks reload when someone is put on or taken off a job.
+  const swmsFlagKey = useMemo(() => jobs.flatMap((j) => j.assignments.map((a) => `${j.id}:${a.resourceId}`)).join(","), [jobs]);
   const [resources, setResources] = useState<ResourceDTO[]>([]);
   const [projects, setProjects] = useState<ProjectDTO[]>([]);
   const [loading, setLoading] = useState(true);
@@ -562,6 +565,8 @@ As an Admin you can go over the limit. Why? (kept on record) - or Cancel to leav
     <TicketFlagsProvider enabled={canEdit}>
     {/* Open vehicle & plant faults (pre-start checks, 8 Nov 2026): the same, information only. */}
     <FaultFlagsProvider enabled={canEdit}>
+    {/* SWMS not signed (8 Dec 2026): people on a site who haven't signed its current SWMS - information only. */}
+    <SwmsFlagsProvider enabled={canEditBoard} date={selectedDate} refresh={swmsFlagKey}>
     <div className="flex h-full flex-col">
       <BoardSummaryProvider value={slim.ctx}>
       <header className={`border-b border-edge px-4 lg:px-6 ${c ? "py-2" : "py-4"}`}>
@@ -800,6 +805,7 @@ As an Admin you can go over the limit. Why? (kept on record) - or Cancel to leav
 
       {canEdit && <CommandAssistant resources={resources} boardRows={boardRows} onAssign={handleAssign} />}
     </div>
+    </SwmsFlagsProvider>
     </FaultFlagsProvider>
     </TicketFlagsProvider>
   );

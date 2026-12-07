@@ -17,8 +17,9 @@ test("each role sees exactly the parts its API lets in", () => {
     const tabs = documentsTabsFor(r);
     assert.equal(tabs.includes("search"), canSearch({ role: r }), `${r} search`);
     assert.equal(tabs.includes("site"), mayReadSiteDocs(r), `${r} site documents`);
+    assert.equal(tabs.includes("signoff"), mayReadSiteDocs(r), `${r} SWMS sign-off`);
   }
-  for (const r of ["ADMIN", "MANAGER", "COORDINATOR"]) assert.deepEqual(documentsTabsFor(r), ["search", "site"], r);
+  for (const r of ["ADMIN", "MANAGER", "COORDINATOR"]) assert.deepEqual(documentsTabsFor(r), ["search", "site", "signoff"], r);
   for (const r of ["VIEWER", "TIMESHEETS", "ACCOUNTS", "DIRECTOR", "YARD", "", null, undefined, "admin"]) assert.deepEqual(documentsTabsFor(r), [], String(r));
 });
 
