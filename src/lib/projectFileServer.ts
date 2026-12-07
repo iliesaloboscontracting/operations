@@ -3,14 +3,14 @@ import { prisma } from "./prisma";
 import { addDays } from "./dates";
 import { todaySydney } from "./today";
 import { isCompletionValue, isSupervisorRole, moneyError, moneyProblems, MONEY_GUARDED_KEYS } from "./projectFile";
-import { OFFICE_ROLE } from "./resource";
+import { isOfficeContact } from "./resource";
 import { projectDateError } from "./dateRules";
 
 // Server-side Project File rules (see lib/projectFile.ts for the shared ones).
 
 // Checks a project create/update before it's written: no dollar figures in
 // anything that can go out to crew or clients, and the office contact must be
-// a Personnel-register entry with the Office role. Returns the problem (message
+// a Personnel-register entry with the Office role or category. Returns the problem (message
 // and HTTP status), or null when it's fine to save. projectFileError is the
 // plain form (also used by applyProjectPatch, lib/recordPatch.ts);
 // validateProjectFile wraps it as a response for the routes.
@@ -28,10 +28,11 @@ export async function projectFileError(data: Record<string, unknown>, existing?:
   if (typeof data.officeContactId === "string") {
     const r = await prisma.resource.findUnique({
       where: { id: data.officeContactId },
-      select: { type: true, role: true },
+      select: { type: true, role: true, category: true },
     });
-    if (!r || r.type !== "PERSONNEL" || r.role !== OFFICE_ROLE) {
-      return { error: "The office contact must be someone in the Personnel register with the Office role.", status: 400 };
+    // Office role OR Office category (7 Dec 2026) - see isOfficeContact in lib/resource.ts.
+    if (!r || !isOfficeContact(r)) {
+      return { error: "The office contact must be someone in the Personnel register with the Office role or in the Office category.", status: 400 };
     }
   }
   return null;

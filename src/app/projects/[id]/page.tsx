@@ -11,7 +11,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
 import { PROJECT_FORM_FIELDS } from "@/lib/projectFormFields";
 import { fmtDay } from "@/lib/dates";
-import { isOfficeStaff } from "@/lib/resource";
+import { isOfficeContact } from "@/lib/resource";
 import {
   COMPLETION_TBC,
   parseSources,
@@ -499,7 +499,7 @@ export default function ProjectFilePage({ params: paramsP }: { params: Promise<{
     if (!canEdit) return;
     apiFetch("/api/resources?type=PERSONNEL")
       .then((r) => (r.ok ? r.json() : []))
-      .then((rs: ResourceDTO[]) => setOfficeStaff(rs.filter(isOfficeStaff)));
+      .then((rs: ResourceDTO[]) => setOfficeStaff(rs.filter(isOfficeContact)));
   }, [canEdit]);
 
   // Saves Project File fields plus their source notes (merged into the
@@ -891,7 +891,7 @@ function OverviewFields({
         </select>
         {officeStaff.length === 0 && (
           <p className="mt-1 flex items-center gap-1 text-[11px] text-gray-500">
-            <UserRound size={11} /> Add office staff in Labour with the role “Office” to pick them here.
+            <UserRound size={11} /> Add office staff in Labour with the role or category “Office” to pick them here.
           </p>
         )}
         <input className={srcInput} placeholder="Source (document and revision) — optional" value={v.srcOffice} onChange={set("srcOffice")} />

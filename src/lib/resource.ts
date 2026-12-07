@@ -99,6 +99,13 @@ export function isOfficeStaff(r: { type: string; role?: string | null }) {
   return r.type === "PERSONNEL" && r.role === OFFICE_ROLE;
 }
 
+// Who can be a project's Lobos office contact (7 Dec 2026, Ilies: "fix the office contact check"): anyone on the Labour
+// register with the Office role OR in the Office category - office staff who also supervise on site (role Supervisor,
+// category Office - Ilies himself since 2 Dec) stay pickable. isOfficeStaff (kept off the board) is unchanged.
+export function isOfficeContact(r: { type: string; role?: string | null; category?: string | null }) {
+  return r.type === "PERSONNEL" && (r.role === OFFICE_ROLE || r.category === OFFICE_ROLE);
+}
+
 // Where a crew role sits in the on-site hierarchy - lower number is more senior.
 // Used to order a job's crew top tier to bottom once they're assigned. A role
 // with no rank (not set, or not one of CREW_ROLE_OPTIONS) sorts last.
