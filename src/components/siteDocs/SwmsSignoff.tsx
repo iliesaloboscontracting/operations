@@ -36,7 +36,9 @@ export default function SwmsSignoff({ focusProjectId }: { focusProjectId: string
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     if (!board || !focusProjectId) return;
-    document.getElementById(`signoff-${focusProjectId}`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    // After the list has painted (an alert opens the tab on one site).
+    const t = window.setTimeout(() => document.getElementById(`signoff-${focusProjectId}`)?.scrollIntoView({ block: "start" }), 50);
+    return () => window.clearTimeout(t);
   }, [board, focusProjectId]);
 
   if (err) return <p className="text-sm text-red-300">{err}</p>;
