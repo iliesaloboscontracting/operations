@@ -6,6 +6,7 @@ import { ExternalLink, Loader2, RefreshCw, Search } from "lucide-react";
 import PageShell from "@/components/PageShell";
 import { useAuth } from "@/components/AuthProvider";
 import SiteDocsOffice from "@/components/siteDocs/SiteDocsOffice";
+import SwmsSignoff from "@/components/siteDocs/SwmsSignoff";
 import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
 import { snippetParts } from "@/lib/docsearch/query";
 import { DOCUMENTS_TABS, cleanProjectId, documentsTabsFor, pickDocumentsTab, type DocumentsTab } from "@/lib/documentsTabs";
@@ -18,7 +19,7 @@ import { DOCUMENTS_TABS, cleanProjectId, documentsTabsFor, pickDocumentsTab, typ
 //     person's own Microsoft permission again.
 //   - Site documents (25 Nov 2026, was /site-documents): plans, SWMS + register, pre-starts, toolbox talks, the topic
 //     of the week. Managers, Admins and the coordinator. Never incidents.
-// The address says which part: ?tab=search | ?tab=site (and ?projectId= for Site documents). Without one it opens on
+// The address says which part: ?tab=search | ?tab=site | ?tab=signoff (and ?projectId= for Site documents / sign-off). Without one it opens on
 // Search when search is connected, otherwise on Site documents.
 type Hit = { id: string; name: string; folder: string; path: string; webUrl: string | null; modified: string | null; revision: string | null; snippet: string };
 type Status = {
@@ -63,7 +64,7 @@ function DocumentsPage() {
     try {
       const u = new URL(window.location.href);
       u.searchParams.set("tab", t);
-      if (t !== "site") u.searchParams.delete("projectId");
+      if (t === "search") u.searchParams.delete("projectId");
       window.history.replaceState(null, "", u);
     } catch { /* not allowed - fine */ }
   };
@@ -73,6 +74,7 @@ function DocumentsPage() {
   return (
     <PageShell title="Documents" subtitle={tab === "site"
       ? "Site documents: plans, SWMS and their sign-on register, pre-starts and toolbox talks from the supervisors' links."
+      : tab === "signoff" ? "SWMS sign-off: who is booked on each site today and the next 7 days and hasn't signed its current SWMS, and who has."
       : "Search SWMS, scopes, drawings and contracts in the approved SharePoint folders. Opening a document goes through SharePoint's own permissions."}>
       {allowed.length > 1 && (
         <div className="mb-3 flex gap-1" role="tablist" aria-label="Documents">
@@ -83,6 +85,7 @@ function DocumentsPage() {
       )}
       {tab === null ? <p className="text-sm text-gray-500">Loading...</p>
         : tab === "site" ? <SiteDocsOffice initialProjectId={projectId} />
+        : tab === "signoff" ? <SwmsSignoff focusProjectId={projectId} />
         : <SearchPanel st={st} loadStatus={loadStatus} />}
     </PageShell>
   );

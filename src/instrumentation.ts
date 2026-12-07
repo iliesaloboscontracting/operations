@@ -12,6 +12,7 @@ export async function register() {
     const { alertDueReminders } = await import("./lib/requestReminders");
     const { remindAtFinish } = await import("./lib/signOutReminders");
     const { alertShiftStart } = await import("./lib/shiftStartAlert");
+    const { swmsSignTick } = await import("./lib/siteDocs/signoffStore");
     const { recordWeeklySnapshot } = await import("./lib/insights/snapshot");
     const { runFindings } = await import("./lib/findings/store");
     const { nightlyXeroSync } = await import("./lib/xero/live/service");
@@ -46,6 +47,10 @@ export async function register() {
       // link (SHIFT_START_ALERT=off stops it); at the finish, crew still signed in (SIGNOUT_REMINDER=off stops it).
       alertShiftStart().catch((e) => console.error("shift start alert", e instanceof Error ? e.message : "failed"));
       remindAtFinish().catch((e) => console.error("sign-out reminder check", e instanceof Error ? e.message : "failed"));
+      // SWMS sign-off (8 Dec 2026): from 5pm for tomorrow's board and from 6am for today's, people booked on a site who
+      // haven't signed its current SWMS - the owner, that day's supervisors and the person's own link, once per person +
+      // version + window (every 5 min at most). SWMS_SIGN_ALERTS=off stops it.
+      swmsSignTick().catch((e) => console.error("swms sign alerts", e instanceof Error ? e.message : "failed"));
       // Supervisors on the Daily log (every one with DAILY_LOG_PILOT_LINKS=all): no log by 19:00 (Task K). Off when it's empty.
       remindDailyLogs().catch((e) => console.error("daily log reminder check", e));
       // Controlled changes (LCI phase 4): proposals not decided in time expire. Nothing is pushed.

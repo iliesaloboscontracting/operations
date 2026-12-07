@@ -6,6 +6,7 @@ import { columnFor, CREW_ROLE_OPTIONS, isLabourHire } from "@/lib/resource";
 import HireTag from "./HireTag";
 import { TicketFlagBadge } from "./compliance/TicketFlags";
 import { FaultFlagBadge } from "./faults/FaultFlags";
+import { SwmsFlagBadge } from "./siteDocs/SwmsFlags";
 import DayLimitTag from "./board/DayLimitTag";
 import FullTimeMark from "./board/FullTimeMark";
 import { CHIP_ROLE_TEXT, CHIP_TONE, chipKind, withFullTimeTitle } from "@/lib/fullTime";
@@ -69,6 +70,7 @@ export default function AssignedChip({
       {/* Hired plant / equipment / tools: who it's from and when it's due back. */}
       {column === "hire" && <HireTag resource={r} className="max-w-[9rem]" />}
       {isCrew && <TicketFlagBadge resourceId={r.id} />}
+      {isCrew && !labourHire && <SwmsFlagBadge jobId={assignment.jobId} resourceId={r.id} />}
       {isCrew && <DayLimitTag limit={r.maxDaysPerWeek} />}
       {!isCrew && <FaultFlagBadge resourceId={r.id} />}
       {conflict > 0 && <span className="text-amber-300">⚠</span>}
