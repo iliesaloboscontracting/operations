@@ -1,5 +1,5 @@
 import { fmtDay } from "./dates";
-import { quoteOfDay } from "./stoicQuotes";
+import { quoteOfDay, quoteCredit } from "./stoicQuotes";
 
 // Builds the "Labour, Site & Truck Allocations" broadcast the guys get every shift -
 // one message covering every running job for the day, in the crew's own format
@@ -139,7 +139,7 @@ export function buildDaySheet(jobs: DaySheetJob[], date: string) {
   );
 
   parts.push(
-    [RULE, "⚔️ *STOIC QUOTE OF THE DAY*", "", `"${q.quote}"`, "", `— ${q.author} · ${q.source}`].join("\n")
+    [RULE, "⚔️ *QUOTE OF THE DAY*", "", `"${q.quote}"`, "", quoteCredit(q)].join("\n")
   );
 
   parts.push(
