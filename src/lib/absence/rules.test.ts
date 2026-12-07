@@ -179,7 +179,7 @@ test("the exports carry a text marker with no hours, and still pass the payroll 
   assert.doesNotMatch(pay.slice(pay.indexOf("Absences (Sick / Annual leave / Unpaid absence) - marked by the office")), /a\.note/, "the summary rows never read the note");
   // The approval locks the marks into the week's snapshot; both exports pass them through.
   assert.match(src("../../app/api/timesheets/route.ts"), /const snapshot: TimesheetSnapshot = \{ weekStart, lines, travel, tipRuns, absences \}/);
-  assert.match(src("../../app/api/timesheets/export/route.ts"), /timesheetCsv\(weekStart, lines, approval, travel, \{ tipRuns, absences \}\)/);
+  assert.match(src("../../app/api/timesheets/export/route.ts"), /timesheetCsv\(weekStart, lines, approval, travel, \{ tipRuns, absences, tail \}\)/);
   assert.match(src("../../app/api/accounts/timesheets/export/route.ts"), /accountsTimesheetCsv\(weekStart, lines, approval, travel, tipRuns, absences\)/);
   assert.match(src("../timesheets.ts"), /const shownAbsences = snap \? snap\.absences \?\? \[\] : absencesNow/, "a locked week shows the marks it was approved with");
 });
