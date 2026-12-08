@@ -8,6 +8,10 @@ import { effectiveStatus, money, REGISTER_ROLE_OPTIONS, STATUS_LABEL, STATUS_OPT
 import { useAuth } from "@/components/AuthProvider";
 import FullTimeMark from "@/components/board/FullTimeMark";
 import { isFullTime } from "@/lib/fullTime";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { apiFetch } from "@/lib/apiFetch";
+import { isAgentLogin } from "@/lib/people/agent";
 
 const CATEGORIES = ["Office", "Site Manager", "Truck Driver", "Labourer"];
 const SECTION_TITLES: Record<string, string> = {
@@ -84,14 +88,24 @@ const FULL_TIME_FIELD: FieldDef = {
 };
 
 export default function LabourPage() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, canEdit, user } = useAuth();
+  // A person's page (8 Dec 2026): Managers and Admins click a name to see everything we hold on them - never the
+  // Building Agent login (its page would refuse anyway).
+  const people = canEdit && !isAgentLogin(user?.email);
+  const [checks, setChecks] = useState<{ id: string; name: string; count: number }[]>([]);
+  useEffect(() => {
+    if (!people) return;
+    apiFetch("/api/labour/checks").then(async (r) => { if (r.ok) setChecks((await r.json()).people ?? []); }).catch(() => {});
+  }, [people]);
 
   const columns: RegColumn<ResourceDTO>[] = [
     {
       label: "Name",
       render: (r) => (
         <span className="inline-flex items-center gap-1.5">
-          <span className="font-medium">{r.name}</span>
+          {people ? (
+            <Link href={`/labour/${r.id}`} onClick={(e) => e.stopPropagation()} className="font-medium text-brand-200 hover:underline" data-testid="person-link">{r.name}</Link>
+          ) : <span className="font-medium">{r.name}</span>}
           {isFullTime(r) && <FullTimeMark />}
         </span>
       ),
@@ -131,7 +145,13 @@ export default function LabourPage() {
     <RegisterPage<ResourceDTO>
       config={{
         title: "Labour",
-        subtitle: "Our own crew.",
+        subtitle: people ? "Our own crew. Click a name for their tickets, photos and details." : "Our own crew.",
+        header: () => checks.length > 0 ? (
+          <div className="mb-3 rounded-xl border border-amber-500/40 bg-amber-900/20 px-3 py-2 text-sm text-amber-100" data-testid="ticket-checks">
+            Ticket photos from phones to check:{" "}
+            {checks.map((c, i) => <span key={c.id}>{i > 0 && ", "}<Link href={`/labour/${c.id}`} className="font-medium underline">{c.name}</Link>{c.count > 1 ? ` (${c.count})` : ""}</span>)}
+          </div>
+        ) : null,
         addLabel: "Add worker",
         itemNoun: "worker",
         api: "/api/resources",

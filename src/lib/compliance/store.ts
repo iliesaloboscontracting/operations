@@ -12,6 +12,13 @@ import {
   onboardingProgress, ticketLabel, worstState,
 } from "./rules";
 import { assetKindLabel, isAssetKind, isAssetResource, reminderCategory } from "../assets/rules";
+import { recordChanges, writeChanges, type HistoryCtx } from "../history/store";
+
+// Who made a ticket / photo / address change, for the change history (8 Dec 2026 - keep everything forever): the
+// accounts screen by default, the person page (/labour/:id) when it says so.
+export type ChangedBy = { id?: string | null; source?: string };
+const ctxOf = (by: string, who?: ChangedBy): HistoryCtx => ({ by: { id: who?.id ?? null, name: by }, source: who?.source ?? "Accounts - compliance" });
+const TICKET_FIELDS = ["kind", "label", "number", "issueDate", "expiryDate", "notes", "status", "archivedReason", "replacesId"] as const;
 
 type Problem = { error: string; status: number };
 const bad = (error: string, status = 400): Problem => ({ error, status });
@@ -112,7 +119,7 @@ async function syncTicket(db: Parameters<typeof syncReminder>[0], ticketId: stri
   await syncReminder(db, "WORKER_TICKET", t.id, { active: t.status === "ACTIVE" && t.resource.active, expiryDate: t.expiryDate, title: ticketTitle(t.resource.name, t) }, by);
 }
 
-export async function createTicket(by: string, b: Record<string, unknown>): Promise<{ id: string } | Problem> {
+export async function createTicket(by: string, b: Record<string, unknown>, who?: ChangedBy): Promise<{ id: string } | Problem> {
   const resourceId = text(b.resourceId, 40);
   const person = resourceId ? await prisma.resource.findUnique({ where: { id: resourceId }, select: { type: true, active: true } }) : null;
   if (!person || person.type !== "PERSONNEL") return bad("Pick a worker from the Labour register.");
@@ -128,8 +135,11 @@ export async function createTicket(by: string, b: Record<string, unknown>): Prom
   }
   const id = await prisma.$transaction(async (tx) => {
     const t = await tx.workerTicket.create({ data: { ...d, resourceId, replacesId, createdBy: by } });
+    await recordChanges(tx, "WorkerTicket", t.id, null, t, ctxOf(by, who), TICKET_FIELDS);
     if (replacesId) {
-      await tx.workerTicket.update({ where: { id: replacesId }, data: { status: "ARCHIVED", archivedReason: "Renewed", updatedBy: by } });
+      const before = await tx.workerTicket.findUniqueOrThrow({ where: { id: replacesId } });
+      const after = await tx.workerTicket.update({ where: { id: replacesId }, data: { status: "ARCHIVED", archivedReason: "Renewed", updatedBy: by } });
+      await recordChanges(tx, "WorkerTicket", replacesId, before, after, ctxOf(by, who), ["status", "archivedReason"]);
       await syncTicket(tx, replacesId, by);
     }
     await syncTicket(tx, t.id, by);
@@ -139,7 +149,7 @@ export async function createTicket(by: string, b: Record<string, unknown>): Prom
 }
 
 // EDIT (fields) | ARCHIVE { reason } | RESTORE
-export async function actOnTicket(by: string, id: string, b: Record<string, unknown>): Promise<{ ok: true } | Problem> {
+export async function actOnTicket(by: string, id: string, b: Record<string, unknown>, who?: ChangedBy): Promise<{ ok: true } | Problem> {
   const t = await prisma.workerTicket.findUnique({ where: { id } });
   if (!t) return bad("That ticket isn't there any more.", 404);
   const action = String(b.action ?? "EDIT").toUpperCase();
@@ -163,13 +173,14 @@ export async function actOnTicket(by: string, id: string, b: Record<string, unkn
     if (issue && expiry && expiry < issue) return bad("The expiry date is before the issue date.");
   } else return bad("Unknown action.");
   await prisma.$transaction(async (tx) => {
-    await tx.workerTicket.update({ where: { id }, data: { ...data, updatedBy: by } });
+    const after = await tx.workerTicket.update({ where: { id }, data: { ...data, updatedBy: by } });
+    await recordChanges(tx, "WorkerTicket", id, t, after, ctxOf(by, who), Object.keys(data));
     await syncTicket(tx, id, by);
   });
   return { ok: true };
 }
 
-export async function saveOnboarding(by: string, resourceId: string, b: Record<string, unknown>): Promise<{ ok: true } | Problem> {
+export async function saveOnboarding(by: string, resourceId: string, b: Record<string, unknown>, who?: ChangedBy): Promise<{ ok: true } | Problem> {
   const person = await prisma.resource.findUnique({ where: { id: resourceId }, select: { type: true } });
   if (!person || person.type !== "PERSONNEL") return bad("That worker isn't in the Labour register.", 404);
   const data: Record<string, unknown> = {};
@@ -197,7 +208,11 @@ export async function saveOnboarding(by: string, resourceId: string, b: Record<s
     data.abn = abn || null;
   }
   if ("xeroSetUp" in b) data.xeroSetUp = b.xeroSetUp === true;
-  await prisma.workerOnboarding.upsert({ where: { resourceId }, create: { ...data, resourceId, updatedBy: by }, update: { ...data, updatedBy: by } });
+  await prisma.$transaction(async (tx) => {
+    const before = await tx.workerOnboarding.findUnique({ where: { resourceId } });
+    const after = await tx.workerOnboarding.upsert({ where: { resourceId }, create: { ...data, resourceId, updatedBy: by }, update: { ...data, updatedBy: by } });
+    await recordChanges(tx, "WorkerOnboarding", after.id, before, after, ctxOf(by, who), Object.keys(data));
+  });
   return { ok: true };
 }
 
@@ -321,7 +336,7 @@ export async function actOnDocument(by: string, id: string, b: Record<string, un
 
 // ---------- files ----------
 
-export async function addFile(by: string, b: Record<string, unknown>): Promise<{ id: string } | Problem> {
+export async function addFile(by: string, b: Record<string, unknown>, who?: ChangedBy): Promise<{ id: string } | Problem> {
   const ticketId = text(b.ticketId, 40) || null, documentId = text(b.documentId, 40) || null;
   if (!!ticketId === !!documentId) return bad("Attach the file to one ticket or one document.");
   if (ticketId && !(await prisma.workerTicket.findUnique({ where: { id: ticketId }, select: { id: true } }))) return bad("That ticket isn't there any more.", 404);
@@ -331,15 +346,17 @@ export async function addFile(by: string, b: Record<string, unknown>): Promise<{
   const saved = await saveComplianceFile(b.dataUrl, originalName);
   if ("error" in saved) return bad(saved.error);
   const row = await prisma.complianceFile.create({ data: { fileName: saved.fileName, originalName, mime: saved.mime, size: saved.size, ticketId, documentId, uploadedBy: by } });
+  if (ticketId) await writeChanges(prisma, "WorkerTicket", ticketId, [{ field: "photo", before: null, after: `${originalName} added` }], ctxOf(by, who));
   return { id: row.id };
 }
 
 // "Remove" hides the file from the record; the file stays on disk and the row stays (never deleted).
-export async function removeFile(by: string, id: string): Promise<{ ok: true } | Problem> {
+export async function removeFile(by: string, id: string, who?: ChangedBy): Promise<{ ok: true } | Problem> {
   const f = await prisma.complianceFile.findUnique({ where: { id } });
   if (!f) return bad("That file isn't there any more.", 404);
   if (f.removedAt) return bad("It's already removed.", 409);
   await prisma.complianceFile.update({ where: { id }, data: { removedAt: new Date(), removedBy: by } });
+  if (f.ticketId) await writeChanges(prisma, "WorkerTicket", f.ticketId, [{ field: "photo", before: f.originalName, after: "(removed - the file is kept)" }], ctxOf(by, who));
   return { ok: true };
 }
 

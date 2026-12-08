@@ -13,6 +13,7 @@ export const HISTORY_MODELS = [
   "LabourHireCompany", // the companies on the hire sign-in list (13 Nov 2026)
   "Bin", "BinMovement", // the bin register and bin deliveries / pick-ups - office corrections, tip dockets (23 Nov 2026)
   "TipperLoad", // tipper loads from the drivers' links - office corrections, cancels, tip dockets (27 Nov 2026)
+  "WorkerTicket", "WorkerOnboarding", // a person's tickets / licences, their photos, address and emergency contact (8 Dec 2026)
 ] as const;
 export type HistoryModel = (typeof HISTORY_MODELS)[number];
 export const isHistoryModel = (m: unknown): m is HistoryModel => typeof m === "string" && (HISTORY_MODELS as readonly string[]).includes(m);

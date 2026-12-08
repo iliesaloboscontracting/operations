@@ -37,6 +37,10 @@ export const HISTORY_RULES: Record<HistoryModel, Rule> = {
   Bin: { canRead: managerUp }, // the bin register (23 Nov 2026) - Managers / Admins; the coordinator only views the Bins page
   BinMovement: { canRead: managerUp }, // bin deliveries / pick-ups: office corrections and tip docket decisions
   TipperLoad: { canRead: managerUp }, // tipper loads (27 Nov 2026): office corrections, cancels and tip docket decisions
+  // A person's tickets, photos, address and emergency contact (8 Dec 2026): read on the person page only
+  // (/api/labour/:id - Managers / Admins, never the Building Agent login), never through the shared history route.
+  WorkerTicket: { canRead: () => false },
+  WorkerOnboarding: { canRead: () => false },
 };
 
 export const canReadHistory = (model: HistoryModel, role: string | null | undefined) => !!role && HISTORY_RULES[model].canRead(role);

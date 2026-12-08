@@ -7,7 +7,7 @@ import CrewMessages from "@/components/site/CrewMessages";
 import { HowToLink } from "@/components/site/HowToGuide";
 import { SIGNIN_GUIDE } from "@/lib/howTo";
 import { howtoVideoPath } from "@/lib/howtoVideos";
-import { Camera, Car, CirclePlay, Clock, Home, Loader2, LogIn, LogOut, Truck } from "lucide-react";
+import { Camera, Car, CirclePlay, Clock, IdCard, Home, Loader2, LogIn, LogOut, Truck } from "lucide-react";
 import { serverErrorMessage } from "@/lib/apiFetch";
 import { resizePhoto } from "@/lib/imageResize";
 import { claimHoursPass, deviceId, forgetMe, ME_KEY, PASS_KEY, saveHoursPass, store, useQuietGps } from "@/lib/signinDevice";
@@ -324,9 +324,15 @@ function SameShift({ ask, busy, onAnswer, onCancel }: { ask: ShiftAsk; busy: boo
 // My hours (30 Nov 2026): the phone owner's own week - its own page, so the sign-in here is never reset or held up.
 function MyHoursLink() {
   return (
-    <a href="/site/in/hours" className="flex items-center justify-center gap-2 rounded-xl border border-edge bg-panel px-4 py-3 text-sm font-medium text-brand-300" data-testid="my-hours-link">
-      <Clock size={16} /> My hours
-    </a>
+    <div className="grid grid-cols-2 gap-2">
+      <a href="/site/in/hours" className="flex items-center justify-center gap-2 rounded-xl border border-edge bg-panel px-4 py-3 text-sm font-medium text-brand-300" data-testid="my-hours-link">
+        <Clock size={16} /> My hours
+      </a>
+      {/* My tickets (8 Dec 2026): the same pass - their own tickets, and a photo of one sent for the office to check. */}
+      <a href="/site/in/tickets" className="flex items-center justify-center gap-2 rounded-xl border border-edge bg-panel px-4 py-3 text-sm font-medium text-brand-300" data-testid="my-tickets-link">
+        <IdCard size={16} /> My tickets
+      </a>
+    </div>
   );
 }
 

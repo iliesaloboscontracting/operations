@@ -230,18 +230,23 @@ export default function RegisterPage<T extends { id: string }>({
                 ))}
               </div>
               {list.map((row) => (
-                <button
+                // A div acting as a button (not a <button>), so a column may hold its own link - e.g. Labour's name opens
+                // the person's page (8 Dec 2026) - without nesting a link inside a button.
+                <div
                   key={row.id}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => canEdit && setEditing(row)}
+                  onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); if (canEdit) setEditing(row); } }}
                   style={gridStyle}
-                  className="grid w-full gap-3 border-b border-edge/60 bg-panel px-3.5 py-2.5 text-left text-sm text-gray-200 last:border-0 hover:bg-panel2/60"
+                  className="grid w-full cursor-pointer gap-3 border-b border-edge/60 bg-panel px-3.5 py-2.5 text-left text-sm text-gray-200 last:border-0 hover:bg-panel2/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
                 >
                   {config.columns.map((c) => (
                     <div key={c.label} className="min-w-0 truncate">
                       {c.render(row) ?? <span className="text-gray-600">—</span>}
                     </div>
                   ))}
-                </button>
+                </div>
               ))}
             </div>
           </div>

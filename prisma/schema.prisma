@@ -3715,3 +3715,33 @@ model HandoverScan {
 
   @@index([at])
 }
+
+// A ticket / licence photo a worker sent from their own phone ("My tickets", Ilies 8 Dec 2026: "click of the guys
+// names and have all their information.. tickets with photos of the tickets licences ..." -> "Worker sends from
+// phone", Admins + Managers check). The phone is proven by the "my hours" pass (lib/signin.ts makeHoursPass - a
+// supervisor-QR sign-in of that person on that phone). It waits as "Sent by worker - check" on the person page until an
+// Admin / Manager confirms it onto one of their tickets (a ComplianceFile row is made pointing at the same stored file)
+// or marks it not right (with why). Never deleted, the file never removed. Plain ids (no relations) like the other
+// append-style tables. The photo lives in COMPLIANCE_FILE_DIR with the office's ticket files.
+model TicketSubmission {
+  id               String    @id @default(cuid())
+  resourceId       String // the Labour-register person the pass is for
+  ticketId         String? // one of their own tickets they said it's for
+  kind             String? // or the kind of a new one (compliance/rules TICKET_KINDS)
+  note             String? // what they typed (200, no "$", no TFN / bank)
+  fileName         String    @unique // in COMPLIANCE_FILE_DIR (compliance/files.ts saveComplianceFile)
+  mime             String
+  size             Int
+  sha256           String
+  deviceId         String
+  status           String    @default("PENDING") // PENDING | CONFIRMING (a moment, while a new ticket is made) | CONFIRMED | REJECTED
+  decidedAt        DateTime?
+  decidedBy        String?
+  decidedById      String?
+  reason           String? // REJECTED: why
+  complianceFileId String?   @unique // CONFIRMED: the ComplianceFile row made for it
+  createdAt        DateTime  @default(now())
+
+  @@index([resourceId, createdAt])
+  @@index([status, createdAt])
+}

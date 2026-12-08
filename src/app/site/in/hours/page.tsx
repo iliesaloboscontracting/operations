@@ -69,7 +69,7 @@ export default function MyHoursPage() {
     <div className="mx-auto min-h-screen max-w-md px-4 pb-10 pt-5">
       <div className="mb-5 flex items-center justify-between">
         <SiteBrand />
-        <span className="text-sm text-gray-400">My hours</span>
+        <span className="text-sm text-gray-400">My hours · <a href="/site/in/tickets" className="text-brand-300" data-testid="hours-to-tickets">My tickets</a></span>
       </div>
       {!ready ? null : !pass ? (
         <div className="rounded-xl border border-edge bg-panel p-5 text-center text-sm text-gray-300" data-testid="my-hours-no-pass">{NO_PASS}</div>

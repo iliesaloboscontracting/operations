@@ -12,9 +12,11 @@ export type TicketDTO = {
   expiryDate: string | null; status: string; archivedReason: string | null; notes: string | null;
 };
 
-export default function TicketForm({ resourceId, ticket, renewing, onDone, onCancel }: {
-  resourceId: string; ticket?: TicketDTO; renewing?: boolean; onDone: () => void; onCancel: () => void;
+// apiBase: the person page (8 Dec 2026) saves through /api/labour/:id (Managers / Admins); accounts through /api/compliance.
+export default function TicketForm({ resourceId, ticket, renewing, onDone, onCancel, apiBase }: {
+  resourceId: string; ticket?: TicketDTO; renewing?: boolean; onDone: () => void; onCancel: () => void; apiBase?: string;
 }) {
+  const base = apiBase ?? "/api/compliance";
   const editing = ticket && !renewing;
   const [f, setF] = useState({
     kind: ticket?.kind ?? "WHITE_CARD", label: ticket?.label ?? "", number: renewing ? "" : ticket?.number ?? "",
@@ -29,8 +31,8 @@ export default function TicketForm({ resourceId, ticket, renewing, onDone, onCan
     setBusy(true);
     setError(null);
     const res = editing
-      ? await apiFetch(`/api/compliance/tickets/${ticket!.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "EDIT", ...f }) })
-      : await apiFetch("/api/compliance/tickets", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...f, resourceId, replacesId: renewing ? ticket!.id : undefined }) });
+      ? await apiFetch(`${base}/tickets/${ticket!.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "EDIT", ...f }) })
+      : await apiFetch(`${base}/tickets`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...f, resourceId, replacesId: renewing ? ticket!.id : undefined }) });
     setBusy(false);
     if (!res.ok) return setError(await serverErrorMessage(res, "Couldn't save the ticket."));
     onDone();

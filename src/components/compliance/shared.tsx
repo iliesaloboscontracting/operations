@@ -27,7 +27,9 @@ export function StateChip({ state }: { state: State }) {
 }
 
 // Files on a ticket or document: open in a new tab (behind the login), attach, or remove (hidden, never deleted).
-export function Files({ files, owner, onChanged }: { files: FileDTO[]; owner: { ticketId: string } | { documentId: string }; onChanged: () => void }) {
+// apiBase: the person page (8 Dec 2026) uses /api/labour/:id (Managers / Admins); accounts /api/compliance.
+export function Files({ files, owner, onChanged, apiBase }: { files: FileDTO[]; owner: { ticketId: string } | { documentId: string }; onChanged: () => void; apiBase?: string }) {
+  const base = apiBase ?? "/api/compliance";
   const ref = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +47,7 @@ export function Files({ files, owner, onChanged }: { files: FileDTO[]; owner: { 
         r.readAsDataURL(file);
       });
       if (fileTooLarge(dataUrlBytes(dataUrl))) { setError(UPLOAD_TOO_LARGE); setBusy(false); if (ref.current) ref.current.value = ""; return; }
-      const res = await apiFetch("/api/compliance/files", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...owner, dataUrl, originalName: file.name }) });
+      const res = await apiFetch(`${base}/files`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...owner, dataUrl, originalName: file.name }) });
       if (!res.ok) setError(await serverErrorMessage(res, "Couldn't attach the file."));
       else onChanged();
     } catch {
@@ -57,7 +59,7 @@ export function Files({ files, owner, onChanged }: { files: FileDTO[]; owner: { 
 
   async function remove(id: string) {
     if (!confirm("Remove this file from the record? (It's kept in the archive, not deleted.)")) return;
-    const res = await apiFetch(`/api/compliance/files/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "REMOVE" }) });
+    const res = await apiFetch(`${base}/files/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "REMOVE" }) });
     if (!res.ok) setError(await serverErrorMessage(res, "Couldn't remove it."));
     else onChanged();
   }
@@ -67,7 +69,7 @@ export function Files({ files, owner, onChanged }: { files: FileDTO[]; owner: { 
       {files.map((f) => (
         <span key={f.id} className="inline-flex items-center gap-1 rounded-full border border-edge px-2 py-0.5 text-xs text-gray-300">
           <FileText size={12} />
-          <a href={`/api/compliance/files/${f.id}`} target="_blank" rel="noopener noreferrer" className="max-w-[12rem] truncate hover:underline">{f.originalName}</a>
+          <a href={`${base}/files/${f.id}`} target="_blank" rel="noopener noreferrer" className="max-w-[12rem] truncate hover:underline">{f.originalName}</a>
           <button onClick={() => remove(f.id)} className="text-gray-500 hover:text-red-300" title="Remove from the record">×</button>
         </span>
       ))}
