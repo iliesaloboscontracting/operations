@@ -6,8 +6,8 @@ import { clientIp } from "@/lib/throttle";
 import { hit } from "@/lib/myHours/rules";
 import { passStillGood } from "@/lib/myHours/store";
 import { resourceIdOfPass } from "@/lib/myHours/rules";
-import { NO_TICKET_PASS, SEND_LIMITS } from "@/lib/people/rules";
-import { phoneTickets, sendFromPhone } from "@/lib/people/store";
+import { MY_TICKETS_OFF, NO_TICKET_PASS, PHONE_MAX_BODY, SEND_LIMITS } from "@/lib/people/rules";
+import { phoneAllowed, phoneTickets, sendFromPhone } from "@/lib/people/store";
 
 // POST /api/site/in/tickets - "My tickets" (Ilies, 8 Dec 2026: ticket photos "Worker sends from phone"): a
 // Labour-register person's own tickets on their own phone, and a photo of one sent for the office to check.
@@ -19,10 +19,13 @@ import { phoneTickets, sendFromPhone } from "@/lib/people/store";
 // happened to their own sends - never a ticket number, an address, another person or a dollar figure (linkSafe).
 const g = globalThis as unknown as { __myTicketsHits?: Map<string, { n: number; at: number }> };
 const hits = (g.__myTicketsHits ??= new Map());
-const MAX_BODY = 10 * 1024 * 1024;
+// PP2-007 (Ilies approved 8 Dec 2026): a shrunk phone photo is 1-2 MB - nothing over 4 MB is read.
+const MAX_BODY = PHONE_MAX_BODY;
 const TOO_MANY = "Too many tries - wait a minute.";
 
 export const POST = withErrorHandling(async (req: NextRequest) => {
+  // PP2-006 (Ilies approved 8 Dec 2026): MY_TICKETS=off switches the phone side off; the office page keeps working.
+  if ((process.env.MY_TICKETS ?? "").trim().toLowerCase() === "off") return send({ error: MY_TICKETS_OFF, off: true }, 503);
   if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY) return send({ error: "That photo is too big - take it again." }, 413);
   if (!hit(hits, `ip:${clientIp(req.headers)}`, SEND_LIMITS.perMinutePerAddress)) return send({ error: TOO_MANY }, 429);
   const body = await req.json().catch(() => undefined);
@@ -38,6 +41,8 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
   const limit = action === "LIST" ? SEND_LIMITS.listPerMinutePerPass : SEND_LIMITS.perMinutePerPass;
   if (!hit(hits, `${action}:${pass.passKey}|${deviceId}`, limit)) return send({ error: TOO_MANY }, 429);
   if (!(await passStillGood(pass.passKey, deviceId))) return send({ error: NO_TICKET_PASS }, 401);
+  // PP2-005 / PP2-002: only an active crew member (switched off on the register, office staff, directors: nothing).
+  if (!(await phoneAllowed(resourceId))) return send({ error: NO_TICKET_PASS }, 401);
   if (action === "SEND") {
     const out = await sendFromPhone(resourceId, deviceId, b);
     if ("error" in out) return send({ error: out.error }, out.status);

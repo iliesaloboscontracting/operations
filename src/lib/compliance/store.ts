@@ -18,7 +18,7 @@ import { recordChanges, writeChanges, type HistoryCtx } from "../history/store";
 // accounts screen by default, the person page (/labour/:id) when it says so.
 export type ChangedBy = { id?: string | null; source?: string };
 const ctxOf = (by: string, who?: ChangedBy): HistoryCtx => ({ by: { id: who?.id ?? null, name: by }, source: who?.source ?? "Accounts - compliance" });
-const TICKET_FIELDS = ["kind", "label", "number", "issueDate", "expiryDate", "notes", "status", "archivedReason", "replacesId"] as const;
+export const TICKET_FIELDS = ["kind", "label", "number", "issueDate", "expiryDate", "notes", "status", "archivedReason", "replacesId"] as const;
 
 type Problem = { error: string; status: number };
 const bad = (error: string, status = 400): Problem => ({ error, status });
@@ -120,8 +120,15 @@ async function syncTicket(db: Parameters<typeof syncReminder>[0], ticketId: stri
 }
 
 export async function createTicket(by: string, b: Record<string, unknown>, who?: ChangedBy): Promise<{ id: string } | Problem> {
+  return prisma.$transaction((tx) => createTicketIn(tx, by, b, who));
+}
+
+type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+// The same, inside the caller's transaction (PP2-003, Ilies approved 8 Dec 2026: a phone photo confirmed as a new ticket
+// is all-or-nothing). Reads and writes go through tx; a Problem is returned before anything is written.
+export async function createTicketIn(tx: Tx, by: string, b: Record<string, unknown>, who?: ChangedBy): Promise<{ id: string } | Problem> {
   const resourceId = text(b.resourceId, 40);
-  const person = resourceId ? await prisma.resource.findUnique({ where: { id: resourceId }, select: { type: true, active: true } }) : null;
+  const person = resourceId ? await tx.resource.findUnique({ where: { id: resourceId }, select: { type: true, active: true } }) : null;
   if (!person || person.type !== "PERSONNEL") return bad("Pick a worker from the Labour register.");
   const p = parseTicket(b, false);
   if (isProblem(p)) return p;
@@ -130,10 +137,10 @@ export async function createTicket(by: string, b: Record<string, unknown>, who?:
   if (d.issueDate && d.expiryDate && d.expiryDate < d.issueDate) return bad("The expiry date is before the issue date.");
   const replacesId = text(b.replacesId, 40) || null;
   if (replacesId) {
-    const old = await prisma.workerTicket.findUnique({ where: { id: replacesId } });
+    const old = await tx.workerTicket.findUnique({ where: { id: replacesId } });
     if (!old || old.resourceId !== resourceId || old.status !== "ACTIVE") return bad("The ticket being renewed isn't an active ticket for this worker.");
   }
-  const id = await prisma.$transaction(async (tx) => {
+  const id = await (async () => {
     const t = await tx.workerTicket.create({ data: { ...d, resourceId, replacesId, createdBy: by } });
     await recordChanges(tx, "WorkerTicket", t.id, null, t, ctxOf(by, who), TICKET_FIELDS);
     if (replacesId) {
@@ -144,7 +151,7 @@ export async function createTicket(by: string, b: Record<string, unknown>, who?:
     }
     await syncTicket(tx, t.id, by);
     return t.id;
-  });
+  })();
   return { id };
 }
 

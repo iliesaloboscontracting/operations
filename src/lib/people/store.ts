@@ -5,12 +5,15 @@
 import { createHash } from "node:crypto";
 import { prisma } from "../prisma";
 import { todaySydney } from "../today";
-import { addFile, actOnTicket, createTicket, removeFile, saveOnboarding, workerDetail, type ChangedBy } from "../compliance/store";
+import { TICKET_FIELDS, addFile, actOnTicket, createTicket, createTicketIn, removeFile, saveOnboarding, workerDetail, type ChangedBy } from "../compliance/store";
 import { readComplianceFile, saveComplianceFile } from "../compliance/files";
 import { expiryState, ticketKindLabel, ticketLabel } from "../compliance/rules";
 import { writeChanges } from "../history/store";
 import { beginUpload, oneAtATime } from "../uploadCaps";
-import { DETAIL_KEYS, OFFICE_STATUS_TEXT, SEND_LIMITS, SEND_STATUS_TEXT, detailsOnly, parseRejectReason, parseSend, sydneyDay, type SendStatus } from "./rules";
+import {
+  DETAIL_KEYS, NOT_CREW_LOGIN_ROLES, OFFICE_STATUS_TEXT, PHONE_MAX_DATAURL, SEND_LIMITS, SEND_STATUS_TEXT, VIEW_DEDUPE_MS, detailsOnly, isCrew,
+  parseRejectReason, parseSend, sydneyDay, type SendStatus,
+} from "./rules";
 
 type Problem = { error: string; status: number };
 type Who = { id: string; name: string };
@@ -19,21 +22,43 @@ const bad = (error: string, status = 400): Problem => ({ error, status });
 const PAGE = "Person page";
 const by = (w: Who): ChangedBy => ({ id: w.id, source: PAGE });
 
-async function isPerson(id: string) {
+// PP2-002 (Ilies, 8 Dec 2026: "crew only"): a Labour-register person who is site crew - never the Office group or
+// anyone holding an Admin / Director login (lib/people/rules.ts isCrew).
+const adminLogins = () => prisma.user.findMany({ where: { active: true, role: { in: NOT_CREW_LOGIN_ROLES } }, select: { role: true, email: true, name: true, personnelId: true } });
+export async function isPerson(id: string) {
   if (!ID.test(id)) return false;
-  const r = await prisma.resource.findUnique({ where: { id }, select: { type: true } });
-  return r?.type === "PERSONNEL";
+  const r = await prisma.resource.findUnique({ where: { id }, select: { id: true, type: true, category: true, name: true, email: true } });
+  return r?.type === "PERSONNEL" && isCrew(r, await adminLogins());
+}
+// The Labour page's links: the crew among the register.
+export async function crewIds(): Promise<string[]> {
+  const [people, logins] = await Promise.all([
+    prisma.resource.findMany({ where: { type: "PERSONNEL" }, select: { id: true, category: true, name: true, email: true } }),
+    adminLogins(),
+  ]);
+  return people.filter((p) => isCrew(p, logins)).map((p) => p.id);
+}
+
+// PP2-008 (Ilies, 8 Dec 2026: "yes"): who opened a person's page, a ticket file or a phone photo - append-only, the same
+// login + person + item within 10 minutes once. Never stops the page if it can't be written.
+export async function logView(user: { id: string; name: string }, resourceId: string, what: "PAGE" | "FILE" | "SENT", itemId: string | null = null) {
+  try {
+    const recent = await prisma.personPageView.findFirst({ where: { userId: user.id, resourceId, what, itemId, createdAt: { gte: new Date(Date.now() - VIEW_DEDUPE_MS) } }, select: { id: true } });
+    if (!recent) await prisma.personPageView.create({ data: { userId: user.id, userName: user.name.slice(0, 120), resourceId, what, itemId } });
+  } catch {
+    /* the record of who looked never blocks the look itself */
+  }
 }
 async function ownTicket(resourceId: string, ticketId: string) {
-  if (!ID.test(ticketId)) return null;
+  if (!ID.test(ticketId) || !(await isPerson(resourceId))) return null;
   const t = await prisma.workerTicket.findUnique({ where: { id: ticketId }, select: { id: true, resourceId: true, status: true, kind: true, label: true } });
   return t && t.resourceId === resourceId ? t : null;
 }
 
 // ---------- the office page ----------
 
-export async function personProfile(id: string) {
-  if (!ID.test(id)) return null;
+export async function personProfile(id: string, opts: { owner?: boolean } = {}) {
+  if (!(await isPerson(id))) return null;
   const detail = await workerDetail(id);
   if (!detail) return null;
   const r = await prisma.resource.findUnique({
@@ -72,7 +97,13 @@ export async function personProfile(id: string) {
   const pName = new Map(projects.map((p) => [p.id, p.name])), fTitle = new Map(files.map((f) => [f.id, f.title]));
   const ticketIds = detail.tickets.map((t) => t.id);
   const history = await prisma.recordChange.findMany({
-    where: { OR: [{ model: "WorkerTicket", recordId: { in: ticketIds.length ? ticketIds : ["-"] } }, ...(detail.onboarding ? [{ model: "WorkerOnboarding", recordId: detail.onboarding.id }] : [])] },
+    // PP2-001: only what this page shows - never accounts' ABN, employment type, Xero, contract / policy dates or notes.
+    where: {
+      OR: [
+        { model: "WorkerTicket", recordId: { in: ticketIds.length ? ticketIds : ["-"] }, field: { in: [...TICKET_FIELDS, "photo"] } },
+        ...(detail.onboarding ? [{ model: "WorkerOnboarding", recordId: detail.onboarding.id, field: { in: [...DETAIL_KEYS] } }] : []),
+      ],
+    },
     orderBy: { changedAt: "desc" },
     take: 150,
   });
@@ -102,6 +133,10 @@ export async function personProfile(id: string) {
       id: h.id, at: h.changedAt, by: h.changedBy, field: h.field, before: h.before, after: h.after,
       what: h.model === "WorkerOnboarding" ? "Details" : ticketName.get(h.recordId) ?? "Ticket",
     })),
+    // PP2-008: who opened this page / its photos - the owner only.
+    views: opts.owner
+      ? (await prisma.personPageView.findMany({ where: { resourceId: id }, orderBy: { createdAt: "desc" }, take: 100 })).map((v) => ({ id: v.id, at: v.createdAt, by: v.userName, what: v.what }))
+      : null,
     today,
   };
 }
@@ -131,11 +166,12 @@ export async function addPersonFile(who: Who, id: string, b: Record<string, unkn
 }
 
 async function ownFile(id: string, fileId: string) {
-  if (!ID.test(fileId)) return null;
+  if (!ID.test(fileId) || !(await isPerson(id))) return null;
   const f = await prisma.complianceFile.findUnique({ where: { id: fileId }, include: { ticket: { select: { resourceId: true } } } });
   return f && !f.removedAt && f.ticket?.resourceId === id ? f : null;
 }
 export async function personFile(id: string, fileId: string) {
+  if (!(await isPerson(id))) return null;
   const f = await ownFile(id, fileId);
   if (!f) return null;
   const bytes = await readComplianceFile(f.fileName).catch(() => null);
@@ -149,7 +185,7 @@ export async function removePersonFile(who: Who, id: string, fileId: string) {
 // ---------- photos sent from the worker's phone ----------
 
 export async function sentPhoto(id: string, subId: string) {
-  if (!ID.test(subId)) return null;
+  if (!ID.test(subId) || !(await isPerson(id))) return null;
   const s = await prisma.ticketSubmission.findUnique({ where: { id: subId } });
   if (!s || s.resourceId !== id) return null;
   const bytes = await readComplianceFile(s.fileName).catch(() => null);
@@ -157,63 +193,52 @@ export async function sentPhoto(id: string, subId: string) {
 }
 
 // CONFIRM { ticketId } (one of theirs) | CONFIRM { newTicket: { kind, label, number, issueDate, expiryDate } } |
-// REJECT { reason }. Conditional on it still waiting (two taps / two people -> 409).
+// REJECT { reason }. Conditional on it still waiting (two taps / two people -> 409). PP2-003 (Ilies approved 8 Dec 2026):
+// a confirm is all-or-nothing - the status, a new ticket, the file row and the history in ONE transaction.
+class Refused extends Error { constructor(readonly problem: Problem) { super(problem.error); } }
 export async function decideSent(who: Who, id: string, subId: string, b: Record<string, unknown>): Promise<{ ok: true } | Problem> {
-  if (!ID.test(subId)) return bad("not found", 404);
+  if (!ID.test(subId) || !(await isPerson(id))) return bad("not found", 404);
   const s = await prisma.ticketSubmission.findUnique({ where: { id: subId } });
   if (!s || s.resourceId !== id) return bad("not found", 404);
-  if (s.status !== "PENDING") return bad("Someone has already dealt with this photo.", 409);
+  if (s.status !== "PENDING" && s.status !== "CONFIRMING") return bad("Someone has already dealt with this photo.", 409);
   const action = String(b.action ?? "").toUpperCase();
+  const taken = bad("Someone has already dealt with this photo.", 409);
   if (action === "REJECT") {
     const r = parseRejectReason(b.reason);
     if ("error" in r) return bad(r.error);
-    const n = await prisma.ticketSubmission.updateMany({ where: { id: subId, status: "PENDING" }, data: { status: "REJECTED", decidedAt: new Date(), decidedBy: who.name.slice(0, 120), decidedById: who.id, reason: r.reason } });
-    return n.count ? { ok: true } : bad("Someone has already dealt with this photo.", 409);
+    const n = await prisma.ticketSubmission.updateMany({ where: { id: subId, status: { in: ["PENDING", "CONFIRMING"] } }, data: { status: "REJECTED", decidedAt: new Date(), decidedBy: who.name.slice(0, 120), decidedById: who.id, reason: r.reason } });
+    return n.count ? { ok: true } : taken;
   }
   if (action !== "CONFIRM") return bad("Unknown action.");
-  let ticketId = typeof b.ticketId === "string" ? b.ticketId : "";
-  if (ticketId) {
-    if (!(await ownTicket(id, ticketId))) return bad("That ticket isn't on this person.", 404);
-  } else {
-    const nt = b.newTicket && typeof b.newTicket === "object" ? (b.newTicket as Record<string, unknown>) : null;
-    if (!nt) return bad("Pick the ticket it goes on, or add it as a new ticket.");
-    // Claim it first so a second confirm can't make a second ticket; put it back if the ticket can't be made.
-    const claim = await prisma.ticketSubmission.updateMany({ where: { id: subId, status: "PENDING" }, data: { status: "CONFIRMING" } });
-    if (!claim.count) return bad("Someone has already dealt with this photo.", 409);
-    const putBack = () => prisma.ticketSubmission.updateMany({ where: { id: subId, status: "CONFIRMING" }, data: { status: "PENDING" } });
-    let made: Awaited<ReturnType<typeof createTicket>>;
-    try {
-      made = await createTicket(who.name, { ...nt, resourceId: id }, by(who));
-    } catch (e) {
-      await putBack();
-      throw e;
-    }
-    if ("error" in made) {
-      await putBack();
-      return made;
-    }
-    ticketId = made.id;
-    return finishConfirm(who, id, s, ticketId, "CONFIRMING");
-  }
-  return finishConfirm(who, id, s, ticketId, "PENDING");
-}
-
-async function finishConfirm(who: Who, id: string, s: { id: string; fileName: string; mime: string; size: number }, ticketId: string, from: string): Promise<{ ok: true } | Problem> {
+  const ticketId = typeof b.ticketId === "string" ? b.ticketId : "";
+  const nt = b.newTicket && typeof b.newTicket === "object" ? (b.newTicket as Record<string, unknown>) : null;
+  if (ticketId && !(await ownTicket(id, ticketId))) return bad("That ticket isn't on this person.", 404);
+  if (!ticketId && !nt) return bad("Pick the ticket it goes on, or add it as a new ticket.");
   const person = await prisma.resource.findUnique({ where: { id }, select: { name: true } });
-  const done = await prisma.$transaction(async (tx) => {
-    const n = await tx.ticketSubmission.updateMany({ where: { id: s.id, status: from }, data: { status: "CONFIRMED", decidedAt: new Date(), decidedBy: who.name.slice(0, 120), decidedById: who.id } });
-    if (!n.count) return false;
-    const file = await tx.complianceFile.create({
-      data: {
-        fileName: s.fileName, originalName: `Ticket photo from ${person?.name ?? "worker"}'s phone.${s.fileName.split(".").pop()}`.slice(0, 120),
-        mime: s.mime, size: s.size, ticketId, uploadedBy: `${person?.name ?? "Worker"} (phone), checked by ${who.name}`.slice(0, 160),
-      },
+  try {
+    await prisma.$transaction(async (tx) => {
+      const n = await tx.ticketSubmission.updateMany({ where: { id: subId, status: { in: ["PENDING", "CONFIRMING"] } }, data: { status: "CONFIRMED", decidedAt: new Date(), decidedBy: who.name.slice(0, 120), decidedById: who.id } });
+      if (!n.count) throw new Refused(taken);
+      let target = ticketId;
+      if (!target) {
+        const made = await createTicketIn(tx, who.name, { ...nt, resourceId: id }, by(who));
+        if ("error" in made) throw new Refused(made);
+        target = made.id;
+      }
+      const file = await tx.complianceFile.create({
+        data: {
+          fileName: s.fileName, originalName: `Ticket photo from ${person?.name ?? "worker"}'s phone.${s.fileName.split(".").pop()}`.slice(0, 120),
+          mime: s.mime, size: s.size, ticketId: target, uploadedBy: `${person?.name ?? "Worker"} (phone), checked by ${who.name}`.slice(0, 160),
+        },
+      });
+      await tx.ticketSubmission.update({ where: { id: subId }, data: { complianceFileId: file.id, ticketId: s.ticketId ?? target } });
+      await writeChanges(tx, "WorkerTicket", target, [{ field: "photo", before: null, after: "Photo from the worker's phone - checked and added" }], { by: { id: who.id, name: who.name }, source: PAGE });
     });
-    await tx.ticketSubmission.update({ where: { id: s.id }, data: { complianceFileId: file.id } });
-    await writeChanges(tx, "WorkerTicket", ticketId, [{ field: "photo", before: null, after: "Photo from the worker's phone - checked and added" }], { by: { id: who.id, name: who.name }, source: PAGE });
-    return true;
-  });
-  return done ? { ok: true } : bad("Someone has already dealt with this photo.", 409);
+  } catch (e) {
+    if (e instanceof Refused) return e.problem;
+    throw e;
+  }
+  return { ok: true };
 }
 
 // The Labour page's "Ticket photos to check" line: who has photos waiting.
@@ -228,7 +253,16 @@ export async function waitingChecks() {
 // ---------- the phone ("My tickets") ----------
 
 // Their own tickets - names, expiry dates and whether a photo is on file - and what they've sent. Never a number.
+// PP2-005 / PP2-002: the phone side works only for an ACTIVE crew member (someone switched off on the register, the
+// Office group or an Admin / Director login gets nothing).
+export async function phoneAllowed(resourceId: string) {
+  if (!ID.test(resourceId)) return false;
+  const r = await prisma.resource.findUnique({ where: { id: resourceId }, select: { active: true } });
+  return !!r?.active && (await isPerson(resourceId));
+}
+
 export async function phoneTickets(resourceId: string) {
+  if (!(await phoneAllowed(resourceId))) return null;
   const today = todaySydney();
   const [r, tickets, subs] = await Promise.all([
     prisma.resource.findUnique({ where: { id: resourceId }, select: { name: true, type: true } }),
@@ -259,6 +293,8 @@ export async function sendFromPhone(resourceId: string, deviceId: string, b: Rec
   const p = parseSend(b);
   if ("error" in p) return bad(p.error);
   if (typeof b.dataUrl !== "string" || !IMAGE.test(b.dataUrl)) return bad("Send a photo of the ticket.");
+  if (b.dataUrl.length > PHONE_MAX_DATAURL) return bad("That photo is too big - take it again.", 413);
+  if (!(await phoneAllowed(resourceId))) return bad("not allowed", 401);
   if (p.ticketId) {
     const t = await ownTicket(resourceId, p.ticketId);
     if (!t || t.status !== "ACTIVE") return bad("Pick which ticket it is.");

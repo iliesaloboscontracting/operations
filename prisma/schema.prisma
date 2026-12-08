@@ -3745,3 +3745,19 @@ model TicketSubmission {
   @@index([resourceId, createdAt])
   @@index([status, createdAt])
 }
+
+// Who opened a person's page, a ticket photo / PDF or a photo from their phone (PP2-008, Ilies approved 8 Dec 2026:
+// "PP2-008 yes"). Append-only - only ever added, never changed or deleted. The same login, person and item within 10
+// minutes is one row (a page's thumbnails don't make dozens). Read by the owner only, on the person page.
+model PersonPageView {
+  id         String   @id @default(cuid())
+  userId     String
+  userName   String
+  resourceId String // the Labour-register person
+  what       String // PAGE | FILE | SENT
+  itemId     String? // the ComplianceFile / TicketSubmission id
+  createdAt  DateTime @default(now())
+
+  @@index([resourceId, createdAt])
+  @@index([userId, createdAt])
+}

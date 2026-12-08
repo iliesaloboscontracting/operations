@@ -93,9 +93,11 @@ export default function LabourPage() {
   // Building Agent login (its page would refuse anyway).
   const people = canEdit && !isAgentLogin(user?.email);
   const [checks, setChecks] = useState<{ id: string; name: string; count: number }[]>([]);
+  // PP2-002 ("crew only"): only crew names link - office staff and directors don't have a person page.
+  const [crew, setCrew] = useState<Set<string>>(new Set());
   useEffect(() => {
     if (!people) return;
-    apiFetch("/api/labour/checks").then(async (r) => { if (r.ok) setChecks((await r.json()).people ?? []); }).catch(() => {});
+    apiFetch("/api/labour/checks").then(async (r) => { if (r.ok) { const j = await r.json(); setChecks(j.people ?? []); setCrew(new Set(j.crew ?? [])); } }).catch(() => {});
   }, [people]);
 
   const columns: RegColumn<ResourceDTO>[] = [
@@ -103,7 +105,7 @@ export default function LabourPage() {
       label: "Name",
       render: (r) => (
         <span className="inline-flex items-center gap-1.5">
-          {people ? (
+          {people && crew.has(r.id) ? (
             <Link href={`/labour/${r.id}`} onClick={(e) => e.stopPropagation()} className="font-medium text-brand-200 hover:underline" data-testid="person-link">{r.name}</Link>
           ) : <span className="font-medium">{r.name}</span>}
           {isFullTime(r) && <FullTimeMark />}

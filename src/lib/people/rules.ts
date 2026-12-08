@@ -23,7 +23,7 @@ export function detailsOnly(b: Record<string, unknown>): Record<string, unknown>
 }
 
 // What a phone may send, and how often.
-export const SEND_LIMITS = { perDay: 10, perMinutePerPass: 6, perMinutePerAddress: 60, listPerMinutePerPass: 30, note: 200 } as const;
+export const SEND_LIMITS = { perDay: 10, perMinutePerPass: 12, perMinutePerAddress: 60, listPerMinutePerPass: 30, note: 200 } as const;
 
 const DOLLAR = /[$＄﹩]/;
 const ID = /^[A-Za-z0-9_-]{10,40}$/;
@@ -68,3 +68,25 @@ export const NO_TICKET_PASS = "Sign in on your supervisor's QR first - then your
 
 // The Sydney day a moment falls on (the daily send cap).
 export const sydneyDay = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+
+// ---------- crew only (PP2-002, Ilies 8 Dec 2026: "crew only") ----------
+// The page (and My tickets) cover site crew: never the Office group, and never anyone who holds an Admin or Director
+// login (the directors, the owner) - matched on the login's register link, its email or its name, so a missing link
+// doesn't let one through.
+export const NOT_CREW_CATEGORIES = ["Office"];
+export const NOT_CREW_LOGIN_ROLES = ["ADMIN", "DIRECTOR"];
+const norm = (s: string | null | undefined) => (s ?? "").normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
+export function isCrew(
+  p: { id: string; category: string | null; name: string; email: string | null },
+  logins: { role: string; email: string; name: string; personnelId: string | null }[],
+): boolean {
+  if (p.category && NOT_CREW_CATEGORIES.includes(p.category)) return false;
+  return !logins.some((u) => NOT_CREW_LOGIN_ROLES.includes(u.role) && (u.personnelId === p.id || (!!p.email && norm(u.email) === norm(p.email)) || (!!p.name && norm(u.name) === norm(p.name))));
+}
+export const NOT_CREW = "This page is for site crew - office staff and directors' details stay with accounts.";
+export const MY_TICKETS_OFF = "My tickets is switched off at the moment - ask the office.";
+// PP2-007: a phone photo after the phone shrinks it is about 1-2 MB; refuse anything far bigger before reading it.
+export const PHONE_MAX_BODY = 4 * 1024 * 1024;
+export const PHONE_MAX_DATAURL = 5_600_000; // ~4 MB of photo as base64
+// PP2-008: the same login, person and item within this long is one "opened" row.
+export const VIEW_DEDUPE_MS = 10 * 60_000;

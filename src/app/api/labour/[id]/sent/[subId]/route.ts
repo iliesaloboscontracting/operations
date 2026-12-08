@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { withErrorHandling } from "@/lib/apiHandler";
 import { fileReply, guardPeople, reply } from "@/lib/people/access";
-import { decideSent, sentPhoto } from "@/lib/people/store";
+import { decideSent, logView, sentPhoto } from "@/lib/people/store";
 
 // A ticket photo the worker sent from their phone.
 // GET -> the photo. POST { action: CONFIRM, ticketId } | { action: CONFIRM, newTicket } | { action: REJECT, reason }.
@@ -12,7 +12,9 @@ export const GET = withErrorHandling(async (_req: NextRequest, { params }: Ctx) 
   if ("denied" in g) return g.denied;
   const { id, subId } = await params;
   const f = await sentPhoto(id, subId);
-  return f ? fileReply(f.bytes, f.mime, "ticket-photo") : reply({ error: "not found" }, 404);
+  if (!f) return reply({ error: "not found" }, 404);
+  await logView(g.user, id, "SENT", subId);
+  return fileReply(f.bytes, f.mime, "ticket-photo");
 });
 
 export const POST = withErrorHandling(async (req: NextRequest, { params }: Ctx) => {

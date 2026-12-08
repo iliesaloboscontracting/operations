@@ -41,3 +41,24 @@ test("the daily send cap counts Sydney days", () => {
   assert.equal(sydneyDay(new Date("2026-12-08T13:30:00Z")), "2026-12-09"); // 00:30 Sydney (AEDT)
   assert.equal(sydneyDay(new Date("2026-12-08T12:30:00Z")), "2026-12-08");
 });
+
+import { isCrew } from "./rules";
+import { looksLikeWebp } from "../compliance/files";
+
+test("PP2-002 crew only: never the Office group or anyone with an Admin / Director login (link, email or name)", () => {
+  const p = (x: Partial<{ id: string; category: string | null; name: string; email: string | null }>) => ({ id: "r1", category: "Labourer", name: "Sam Crew", email: "sam@x.com", ...x });
+  const login = (x: Partial<{ role: string; email: string; name: string; personnelId: string | null }>) => ({ role: "ADMIN", email: "boss@x.com", name: "Boss Person", personnelId: null, ...x });
+  assert.equal(isCrew(p({}), []), true);
+  assert.equal(isCrew(p({ category: "Office" }), []), false);
+  assert.equal(isCrew(p({}), [login({ personnelId: "r1" })]), false);
+  assert.equal(isCrew(p({}), [login({ email: " SAM@x.com " })]), false);
+  assert.equal(isCrew(p({}), [login({ role: "DIRECTOR", name: "sam  crew" })]), false);
+  assert.equal(isCrew(p({}), [login({ role: "MANAGER", name: "Sam Crew" })]), true, "a Manager's own register record stays crew");
+  assert.equal(isCrew(p({ email: null }), [login({ email: "" })]), true, "no email on either side is not a match");
+});
+
+test("PP2-004: a WebP needs RIFF and WEBP, not just RIFF", () => {
+  assert.equal(looksLikeWebp(Buffer.from("RIFF\x00\x00\x00\x00WEBPVP8 ", "latin1")), true);
+  assert.equal(looksLikeWebp(Buffer.from("RIFF\x00\x00\x00\x00<html><script>", "latin1")), false);
+  assert.equal(looksLikeWebp(Buffer.from("RIFF", "latin1")), false);
+});

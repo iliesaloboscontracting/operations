@@ -26,6 +26,7 @@ type Profile = {
   sent: Sent[];
   swms: { id: string; project: string; title: string; version: number; role: string; at: string }[];
   history: { id: string; at: string; by: string; field: string; before: string | null; after: string | null; what: string }[];
+  views: { id: string; at: string; by: string; what: string }[] | null; // PP2-008: the owner only
   today: string;
 };
 
@@ -55,7 +56,7 @@ export default function PersonPage({ params }: { params: Promise<{ id: string }>
 
   const load = useCallback(() => apiFetch(base).then(async (r) => {
     if (r.ok) { setP(await r.json()); setProblem(null); }
-    else setProblem(r.status === 404 ? "That person isn't in the Labour register." : await serverErrorMessage(r, "Couldn't open this page."));
+    else setProblem(r.status === 404 ? "There's no person page for them - it's for site crew on the Labour register (office staff and directors' details stay with accounts)." : await serverErrorMessage(r, "Couldn't open this page."));
   }), [base]);
   useEffect(() => { load(); }, [load]);
 
@@ -224,6 +225,12 @@ export default function PersonPage({ params }: { params: Promise<{ id: string }>
           <h2 className={`${h2} inline-flex items-center gap-1.5`}><History size={14} /> Change history</h2>
           <button className={btn} onClick={() => setShowHistory(!showHistory)}>{showHistory ? "Hide" : `Show (${p.history.length})`}</button>
         </div>
+        {showHistory && p.views && (
+          <div className="border-b border-edge/60 px-3 py-2 text-xs text-gray-400" data-testid="person-views">
+            <div className="mb-1 font-semibold text-gray-300">Who opened this page or its photos (only you see this)</div>
+            {p.views.length === 0 ? "Nobody yet." : p.views.map((v) => <div key={v.id}>{when(v.at)} · {v.by} · {v.what === "PAGE" ? "the page" : v.what === "FILE" ? "a ticket photo / PDF" : "a photo from their phone"}</div>)}
+          </div>
+        )}
         {showHistory && (
           <div className="max-h-96 divide-y divide-edge/60 overflow-y-auto text-xs">
             {p.history.length === 0 && <p className="px-3 py-3 text-gray-500">No changes recorded yet.</p>}

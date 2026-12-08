@@ -126,6 +126,59 @@ export default {
     t.ok(pg.status === 200 && !/Application error/.test(pg.text), "the My tickets page opens with no login", pg.status);
     t.status(await c.get(`/labour/${A.id}`, "MANAGER"), 200, "the person page loads");
 
+    // (5) Security fixes PP2-001..PP2-008 (Ilies approved 8 Dec 2026: "approve PP2-001 to PP2-007, crew only, PP2-008 yes").
+    // PP2-001: accounts' own fields never reach the person page's history.
+    t.status(await c.put(`/api/compliance/workers/${A.id}`, "ACCOUNTS", { abn: "51824753556", employmentType: "CASUAL", notes: "accounts-only note rc123", address: "2 Other St" }), 200, "accounts edit ABN, employment type and notes on their own screen");
+    const h1 = (await c.json(base, "MANAGER")).body?.history ?? [];
+    t.ok(!h1.some((h) => ["abn", "employmentType", "notes", "xeroSetUp", "contractSigned", "policiesSigned"].includes(h.field)) && !JSON.stringify(h1).includes("51824753556") && !JSON.stringify(h1).includes("accounts-only note"),
+      "PP2-001: the person page's history never shows ABN, employment type, Xero or accounts' notes", h1.map((h) => h.field).join(","));
+    t.ok(h1.some((h) => h.field === "address" && h.after === "2 Other St"), "...the address change still shows");
+    // PP2-002: crew only - an Office person and a register record matching an Admin login have no person page.
+    const O = await mk("o"); await db.resource.update({ where: { id: O.id }, data: { category: "Office" } });
+    t.status(await c.get(`/api/labour/${O.id}`, "MANAGER"), 404, "PP2-002: an Office person has no person page (Managers)");
+    t.status(await c.get(`/api/labour/${O.id}`, "ADMIN"), 404, "...nor for Admins");
+    const adminName = c.users.ADMIN?.name;
+    if (adminName) {
+      const L = await db.resource.create({ data: { type: "PERSONNEL", category: "Labourer", role: "General labour", status: "AVAILABLE", name: adminName } }); people.push(L.id);
+      t.status(await c.get(`/api/labour/${L.id}`, "MANAGER"), 404, "PP2-002: a register record matching an Admin login (by name) has no person page");
+      const crewList = (await c.json("/api/labour/checks", "MANAGER")).body?.crew ?? [];
+      t.ok(crewList.includes(A.id) && !crewList.includes(O.id) && !crewList.includes(L.id), "...and the Labour page links crew names only");
+    }
+    // PP2-003: a new-ticket confirm is all-or-nothing; two at once make one ticket.
+    const n1 = await tix({ action: "SEND", pass, deviceId: dev("a"), kind: "CPR", dataUrl: png(6) });
+    const n2 = await tix({ action: "SEND", pass, deviceId: dev("a"), kind: "HEIGHTS", dataUrl: png(7) });
+    t.ok(n1.status === 200 && n2.status === 200, "two more phone photos sent (CPR, heights)");
+    const pend = ((await c.json(base, "MANAGER")).body?.sent ?? []).filter((x) => x.status === "PENDING");
+    const cpr = pend.find((x) => x.kind === "CPR"), hts = pend.find((x) => x.kind === "HEIGHTS");
+    const before = await db.workerTicket.count({ where: { resourceId: A.id } });
+    t.status(await c.post(`${base}/sent/${cpr?.id}`, "MANAGER", { action: "CONFIRM", newTicket: { kind: "CPR", issueDate: "2026-05-01", expiryDate: "2026-01-01" } }), 400, "PP2-003: a new ticket that can't be made (expiry before issue) - refused");
+    const cprRow = await db.ticketSubmission.findUnique({ where: { id: cpr?.id ?? "-" } });
+    t.ok(cprRow?.status === "PENDING" && (await db.workerTicket.count({ where: { resourceId: A.id } })) === before, "...nothing made, the photo still waiting", cprRow?.status);
+    const both = await Promise.all([1, 2].map(() => c.post(`${base}/sent/${hts?.id}`, "MANAGER", { action: "CONFIRM", newTicket: { kind: "HEIGHTS", expiryDate: "2029-06-30" } })));
+    const codes = both.map((r) => r.status).sort().join(",");
+    t.ok(codes === "200,409" && (await db.workerTicket.count({ where: { resourceId: A.id, kind: "HEIGHTS" } })) === 1, "PP2-003: two confirms at once - one ticket, one 409", codes);
+    // PP2-004: a fake WebP (RIFF + HTML) is refused; accounts' file route sends a CSP.
+    const fakeWebp = "data:image/webp;base64," + Buffer.from("RIFF\x10\x00\x00\x00<html><script>alert(1)</script>", "latin1").toString("base64");
+    t.status(await c.post(`${base}/files`, "MANAGER", { ticketId, dataUrl: fakeWebp, originalName: "x.webp" }), 400, "PP2-004: a fake WebP from the office: refused");
+    t.status(await tix({ action: "SEND", pass, deviceId: dev("a"), kind: "SILICA", dataUrl: fakeWebp }), 400, "PP2-004: a fake WebP from the phone: refused");
+    const acc = await c.get(`/api/compliance/files/${fileId}`, "ACCOUNTS");
+    t.ok(acc.status === 200 && /default-src 'none'/.test(acc.headers.get("content-security-policy") ?? ""), "PP2-004: accounts' file route sends a CSP", acc.status);
+    // PP2-007: nothing over 4 MB is read.
+    const big = await c.req("POST", "/api/site/in/tickets", null, { action: "SEND", pass, deviceId: dev("a"), kind: "SILICA", dataUrl: "data:image/png;base64," + "A".repeat(4_400_000) });
+    t.status(big, 413, "PP2-007: a body over 4 MB: 413");
+    // PP2-008: who opened the page - the owner sees it, nobody else.
+    const ownerView = (await c.json(base, "OWNER")).body?.views;
+    t.ok(Array.isArray(ownerView) && ownerView.some((v) => v.what === "PAGE") && ownerView.some((v) => v.what === "SENT"), "PP2-008: the owner sees who opened the page and the phone photos", JSON.stringify((ownerView ?? []).slice(0, 3)));
+    t.ok((await c.json(base, "ADMIN")).body?.views === null && (await c.json(base, "MANAGER")).body?.views === null, "...other Admins and Managers don't");
+    const views = await db.personPageView.count({ where: { resourceId: A.id, what: "PAGE" } });
+    await c.json(base, "MANAGER");
+    t.ok((await db.personPageView.count({ where: { resourceId: A.id, what: "PAGE" } })) === views, "...the same login opening it again within 10 minutes is one row");
+    // PP2-005: someone switched off on the register loses My tickets.
+    await db.resource.update({ where: { id: A.id }, data: { active: false } });
+    t.status(await tix({ action: "LIST", pass, deviceId: dev("a") }), 401, "PP2-005: switched off on the register - LIST 401");
+    t.status(await tix({ action: "SEND", pass, deviceId: dev("a"), kind: "SILICA", dataUrl: png(8) }), 401, "...SEND 401");
+    await db.resource.update({ where: { id: A.id }, data: { active: true } });
+
     // (4) No money on the phone; nothing called outside.
     const leaked = phone.filter((b) => !noMoney(b));
     t.ok(leaked.length === 0, `no $ figure in any of the ${phone.length} phone replies`, `${leaked.length} with $`);

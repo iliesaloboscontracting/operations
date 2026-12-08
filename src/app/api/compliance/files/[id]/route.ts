@@ -20,6 +20,8 @@ export const GET = withErrorHandling(async (_req: NextRequest, { params }: { par
       "Content-Disposition": `inline; filename="${name}"`,
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
+      // PP2-004 (8 Dec 2026): nothing in the file may load or run; images also sandboxed (a sandboxed PDF won't open in Chrome).
+      "Content-Security-Policy": f.mime.startsWith("image/") ? "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox" : "default-src 'none'; object-src 'none'; frame-ancestors 'self'",
     },
   });
 });

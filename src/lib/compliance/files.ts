@@ -17,8 +17,9 @@ const TYPES: Record<string, { ext: string; max: number }> = {
   "image/webp": { ext: "webp", max: UPLOAD_FILE_MAX },
 };
 const BY_EXT = Object.fromEntries(Object.entries(TYPES).map(([mime, t]) => [t.ext, mime]));
-// webp isn't in invoiceFiles' content check; a RIFF header is enough here.
-const looksRight = (ext: string, b: Buffer) => (ext === "webp" ? b.subarray(0, 4).toString("ascii") === "RIFF" : contentMatches(ext, b));
+// webp isn't in invoiceFiles' content check: "RIFF" at 0-3 and "WEBP" at 8-11 (PP2-004, Ilies approved 8 Dec 2026).
+export const looksLikeWebp = (b: Buffer) => b.length >= 12 && b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP";
+const looksRight = (ext: string, b: Buffer) => (ext === "webp" ? looksLikeWebp(b) : contentMatches(ext, b));
 
 export function complianceFileDir() {
   return process.env.COMPLIANCE_FILE_DIR || path.resolve(process.cwd(), "..", "operations-compliance-files");
