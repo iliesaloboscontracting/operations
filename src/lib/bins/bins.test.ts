@@ -212,3 +212,14 @@ test("our bin sends nothing; the kill switch BIN_ALERTS=off stops the alert", ()
   assert.equal(binAlertsOn({ BIN_ALERTS: "off" }), false);
   assert.equal(binAlertsOn({ BIN_ALERTS: " OFF " }), false);
 });
+test("Completed projects stay on the bins list while a bin is on site or for 60 days after a board day (Ilies 8 Dec 2026)", async () => {
+  const { binProjectWhere, COMPLETED_BIN_DAYS } = await import("./rules");
+  const now = new Date("2026-12-08T04:00:00Z");
+  const w = binProjectWhere(now, ["p1"]);
+  assert.equal(w.archived, false);
+  assert.deepEqual(w.OR[0], { status: { in: ["ACTIVE", "INACTIVE"] } });
+  const done = w.OR[1] as { status: string; OR: [{ id: { in: string[] } }, { jobs: { some: { cancelledAt: null; date: { gte: Date } } } }] };
+  assert.equal(done.status, "COMPLETED");
+  assert.deepEqual(done.OR[0], { id: { in: ["p1"] } });
+  assert.equal(done.OR[1].jobs.some.date.gte.toISOString(), new Date(now.getTime() - COMPLETED_BIN_DAYS * 864e5).toISOString());
+});

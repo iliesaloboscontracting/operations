@@ -53,6 +53,21 @@ export const canMove = (from: string, to: string) => (MOVES[from as BinStatus] ?
 // Which jobs can take a bin / tipper load on a link (1 Dec 2026, Ilies: "Both" - Myer was set Inactive and Arvin could
 // not record a delivery): Active and Inactive - an Inactive job can still have bins on site. Never Completed or archived.
 export const BIN_JOB_STATUSES = ["ACTIVE", "INACTIVE"] as const;
+// 8 Dec 2026 (Ilies: "for bins services the drivers should be able to access them without them being on the board" -
+// Myer was set Completed and the driver couldn't pick it): a Completed project (never archived) stays on the bins /
+// tipper-load list while it still has a bin on site, or for COMPLETED_BIN_DAYS after its last board day - so the last
+// bins can be dropped off and collected without reopening the job or putting it on the board.
+export const COMPLETED_BIN_DAYS = 60;
+export function binProjectWhere(now: Date, onSiteProjectIds: string[]) {
+  const since = new Date(now.getTime() - COMPLETED_BIN_DAYS * 24 * 3600_000);
+  return {
+    archived: false,
+    OR: [
+      { status: { in: [...BIN_JOB_STATUSES] } },
+      { status: "COMPLETED", OR: [{ id: { in: onSiteProjectIds } }, { jobs: { some: { cancelledAt: null, date: { gte: since } } } }] },
+    ],
+  };
+}
 export const LIMITS = { photosPerMove: 2, photosPerLinkPerDay: 40, movesPerLinkPerDay: 40 };
 
 const ID = /^[a-z0-9]{20,40}$/;
