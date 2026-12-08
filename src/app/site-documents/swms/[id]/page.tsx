@@ -6,7 +6,7 @@
 // login sees the names, "Signature hidden").
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
-import { FileText, Printer } from "lucide-react";
+import { Download, FileText, Printer } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
 import { PRINT_CSS } from "@/lib/siteDocs/browser";
@@ -38,6 +38,8 @@ export default function SwmsSheetPage({ params: paramsP }: { params: Promise<{ i
         <div className="flex items-center gap-2">
           {/* The SWMS itself - the whole method, not just who signed it (Ilies, 8 Dec 2026). */}
           <a href={`/api/site-documents/files/${r.file.id}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-brand-500 px-3 py-1.5 text-xs font-semibold text-brand-300 hover:bg-brand-600/20"><FileText size={14} /> Open the SWMS (v{r.file.version})</a>
+          {/* The SWMS with the sign-on pages added at the end (Ilies, 8 Dec 2026: "if or when i need to export it i can and its signed"). */}
+          {!r.signaturesHidden && <a href={`/api/site-documents/files/${r.file.id}/signed`} className="inline-flex items-center gap-1.5 rounded-lg border border-brand-500 px-3 py-1.5 text-xs font-semibold text-brand-300 hover:bg-brand-600/20"><Download size={14} /> Export signed SWMS (PDF)</a>}
         <button onClick={() => window.print()} className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white"><Printer size={14} /> Print / Save as PDF</button>
         </div>
       </div>

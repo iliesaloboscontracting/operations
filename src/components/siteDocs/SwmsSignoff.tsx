@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, FileText, FileWarning, Loader2, RefreshCw, Users } from "lucide-react";
+import { CheckCircle2, Download, FileText, FileWarning, Loader2, RefreshCw, Users } from "lucide-react";
 import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
 import { siteDocumentsHref } from "@/lib/documentsTabs";
 import { dayLabel } from "@/lib/siteDocs/signoff";
@@ -78,6 +78,7 @@ export default function SwmsSignoff({ focusProjectId }: { focusProjectId: string
               </a>
               <span className="min-w-0 text-gray-300"><span className="font-semibold">v{p.swms.version} (current)</span> · {p.swms.title} · issued {issued(p.swms.uploadedAt)}</span>
               <span className="ml-auto flex gap-3">
+                {p.signed.length > 0 && <a href={`/api/site-documents/files/${p.swms.id}/signed`} className="inline-flex items-center gap-1 text-sky-400 hover:underline"><Download size={11} /> Export signed SWMS</a>}
                 <a href={`/site-documents/swms/${p.swms.id}`} className="text-sky-400 hover:underline">Sign-on register</a>
                 <a href={siteDocumentsHref(p.id)} className="text-sky-400 hover:underline">All versions</a>
               </span>
