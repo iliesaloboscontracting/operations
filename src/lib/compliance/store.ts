@@ -12,7 +12,7 @@ import {
   onboardingProgress, ticketLabel, worstState,
 } from "./rules";
 import { assetKindLabel, isAssetKind, isAssetResource, reminderCategory } from "../assets/rules";
-import { recordChanges, writeChanges, type HistoryCtx } from "../history/store";
+import { recordChanges, writeChanges, writeLock, type HistoryCtx } from "../history/store";
 
 // Who made a ticket / photo / address change, for the change history (8 Dec 2026 - keep everything forever): the
 // accounts screen by default, the person page (/labour/:id) when it says so.
@@ -120,7 +120,12 @@ async function syncTicket(db: Parameters<typeof syncReminder>[0], ticketId: stri
 }
 
 export async function createTicket(by: string, b: Record<string, unknown>, who?: ChangedBy): Promise<{ id: string } | Problem> {
-  return prisma.$transaction((tx) => createTicketIn(tx, by, b, who));
+  // PP2-012 (Ilies approved 8 Dec 2026): take SQLite's write lock first - this transaction reads before it writes, and
+  // two such saves at once could otherwise clash ("database is locked"); now the second simply waits.
+  return prisma.$transaction(async (tx) => {
+    await writeLock(tx);
+    return createTicketIn(tx, by, b, who);
+  });
 }
 
 type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];

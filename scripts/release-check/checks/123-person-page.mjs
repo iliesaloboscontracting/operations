@@ -144,6 +144,15 @@ export default {
       const crewList = (await c.json("/api/labour/checks", "MANAGER")).body?.crew ?? [];
       t.ok(crewList.includes(A.id) && !crewList.includes(O.id) && !crewList.includes(L.id), "...and the Labour page links crew names only");
     }
+    // PP2-011: a register record matching the coordinator's login (any login but a Manager's) has no page either.
+    const coordName = c.users.COORDINATOR?.name;
+    if (coordName) {
+      const K = await db.resource.create({ data: { type: "PERSONNEL", category: "Labourer", role: "General labour", status: "AVAILABLE", name: coordName } }); people.push(K.id);
+      t.status(await c.get(`/api/labour/${K.id}`, "MANAGER"), 404, "PP2-011: a register record matching the coordinator's login has no person page");
+    }
+    // PP2-012: two ticket saves at once both go through (the second waits for the first).
+    const two = await Promise.all(["CONFINED_SPACE", "GAS_TEST"].map((kind) => c.post(`${base}/tickets`, "MANAGER", { kind })));
+    t.ok(two.every((r) => r.status === 200), "PP2-012: two ticket saves at once - both saved", two.map((r) => r.status).join(","));
     // PP2-003: a new-ticket confirm is all-or-nothing; two at once make one ticket.
     const n1 = await tix({ action: "SEND", pass, deviceId: dev("a"), kind: "CPR", dataUrl: png(6) });
     const n2 = await tix({ action: "SEND", pass, deviceId: dev("a"), kind: "HEIGHTS", dataUrl: png(7) });

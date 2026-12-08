@@ -70,11 +70,12 @@ export const NO_TICKET_PASS = "Sign in on your supervisor's QR first - then your
 export const sydneyDay = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 
 // ---------- crew only (PP2-002, Ilies 8 Dec 2026: "crew only") ----------
-// The page (and My tickets) cover site crew: never the Office group, and never anyone who holds an Admin or Director
-// login (the directors, the owner) - matched on the login's register link, its email or its name, so a missing link
-// doesn't let one through.
+// The page (and My tickets) cover site crew: never the Office group, and never anyone who holds (or held - switched-off
+// logins count) any login other than a Manager's (PP2-011, Ilies approved 8 Dec 2026): the owner, directors, Admins, the
+// coordinator, accounts, timesheets, the yard. Matched on the login's register link, its email or its name, so a missing
+// link doesn't let one through. Site managers with a Manager login are crew.
 export const NOT_CREW_CATEGORIES = ["Office"];
-export const NOT_CREW_LOGIN_ROLES = ["ADMIN", "DIRECTOR"];
+export const NOT_CREW_LOGIN_ROLES = ["ADMIN", "DIRECTOR", "ACCOUNTS", "COORDINATOR", "TIMESHEETS", "YARD"];
 const norm = (s: string | null | undefined) => (s ?? "").normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
 export function isCrew(
   p: { id: string; category: string | null; name: string; email: string | null },

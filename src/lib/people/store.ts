@@ -23,8 +23,8 @@ const PAGE = "Person page";
 const by = (w: Who): ChangedBy => ({ id: w.id, source: PAGE });
 
 // PP2-002 (Ilies, 8 Dec 2026: "crew only"): a Labour-register person who is site crew - never the Office group or
-// anyone holding an Admin / Director login (lib/people/rules.ts isCrew).
-const adminLogins = () => prisma.user.findMany({ where: { active: true, role: { in: NOT_CREW_LOGIN_ROLES } }, select: { role: true, email: true, name: true, personnelId: true } });
+// anyone holding (or who held) a login other than a Manager's (lib/people/rules.ts isCrew - PP2-011).
+const adminLogins = () => prisma.user.findMany({ where: { role: { in: NOT_CREW_LOGIN_ROLES } }, select: { role: true, email: true, name: true, personnelId: true } });
 export async function isPerson(id: string) {
   if (!ID.test(id)) return false;
   const r = await prisma.resource.findUnique({ where: { id }, select: { id: true, type: true, category: true, name: true, email: true } });

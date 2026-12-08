@@ -55,6 +55,8 @@ test("PP2-002 crew only: never the Office group or anyone with an Admin / Direct
   assert.equal(isCrew(p({}), [login({ role: "DIRECTOR", name: "sam  crew" })]), false);
   assert.equal(isCrew(p({}), [login({ role: "MANAGER", name: "Sam Crew" })]), true, "a Manager's own register record stays crew");
   assert.equal(isCrew(p({ email: null }), [login({ email: "" })]), true, "no email on either side is not a match");
+  // PP2-011: any login but a Manager's, switched off or not (the store reads every login, active or not).
+  for (const role of ["COORDINATOR", "ACCOUNTS", "TIMESHEETS", "YARD"]) assert.equal(isCrew(p({}), [login({ role, name: "Sam Crew" })]), false, role);
 });
 
 test("PP2-004: a WebP needs RIFF and WEBP, not just RIFF", () => {
