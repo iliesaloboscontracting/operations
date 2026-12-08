@@ -219,7 +219,7 @@ function SignLinks({ id, onChanged }: { id: string; onChanged: () => void }) {
           <input className="w-full rounded-lg border border-edge bg-panel2 px-2.5 py-1.5 text-sm text-gray-200" maxLength={80} placeholder="Their name" value={name} onChange={(e) => setName(e.target.value)} />
           <select className="mt-2 w-full rounded-lg border border-edge bg-panel2 px-2.5 py-1.5 text-sm text-gray-200" value={role} onChange={(e) => setRole(e.target.value as "PERSON" | "WITNESS")} aria-label="Who they are">
             <option value="PERSON">Person involved (sees the injury details)</option>
-            <option value="WITNESS">Witness (no injury details)</option>
+            <option value="WITNESS">Witness (no treatment or body-part boxes - the account still shows)</option>
           </select>
           <button className="mt-2 w-full rounded-lg bg-brand-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={busy || name.trim().length < 2} onClick={make}>{busy ? "Making…" : "Make a signing link"}</button>
           {error && <p className="mt-1 text-xs text-red-400">{error}</p>}

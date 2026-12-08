@@ -3,13 +3,15 @@
 // incident page (only the owner - incident records are the owner's and the directors'); the person opens it on any phone
 // (/site/sign/<secret>, rides the photos tunnel like every /site/ page), reads the report, says whether it's a true
 // account, may add their own words, and signs with a finger. Only the secret's sha256 is stored; 7 days; one signature;
-// the owner can cancel it. A witness's page leaves out the injury and treatment. Nothing about the report goes back to
+// the owner can cancel it. A witness's page leaves out the treatment and body-part fields - but the supervisor's own
+// account ("what happened", "done straight away") is shown to both and often describes the injury (IS-003, Ilies accepted
+// 8 Dec 2026: the witness needs the account to confirm it). Nothing about the report goes back to
 // the supervisor's link. Append-only: a request is only ever marked used / cancelled; a sign-off is never changed.
 // Never the Building Agent (Operations AI) or any AI. Typed words are untrusted data. Kill switch INCIDENT_SIGN=off.
 import { createHash, randomBytes } from "node:crypto";
 import { prisma } from "../prisma";
 import { readSignature } from "./checks";
-import { incidentNo, scrubbedError, treatmentLabel, typeLabel } from "./rules";
+import { MONEY_REFUSED, hasMoney, incidentNo, scrubbedError, treatmentLabel, typeLabel } from "./rules";
 import { serial } from "./store";
 import { UNSAFE_NAME, UNSAFE_TEXT } from "../unsafeText";
 
@@ -32,6 +34,7 @@ export function parseSignRequest(b: Record<string, unknown>): { name: string; ro
   if (name.length < 2) return { error: "Type the person's name." };
   if (name.length > SIGN_LIMITS.name) return { error: `The name - at most ${SIGN_LIMITS.name} characters.` };
   if (UNSAFE_NAME.test(name)) return { error: "Use plain letters for the name." };
+  if (hasMoney(name)) return { error: MONEY_REFUSED }; // IS-002
   if (b.role !== "PERSON" && b.role !== "WITNESS") return { error: "Pick: the person involved or a witness." };
   return { name, role: b.role };
 }
@@ -41,10 +44,12 @@ export function parseSignOff(b: Record<string, unknown>): { name: string; agrees
   const name = tidy(b.name, SIGN_LIMITS.name).replace(/\s+/g, " ");
   if (name.length < 2) return { error: "Type your name." };
   if (name.length > SIGN_LIMITS.name || UNSAFE_NAME.test(name)) return { error: "Type your name in plain letters." };
+  if (hasMoney(name)) return { error: MONEY_REFUSED }; // IS-002
   if (b.agrees !== true && b.agrees !== false) return { error: "Pick one: it's a true account, or you don't agree with it." };
   const statement = tidy(b.statement, SIGN_LIMITS.statement);
   if (statement.length > SIGN_LIMITS.statement) return { error: `Your own words - at most ${SIGN_LIMITS.statement} characters.` };
   if (UNSAFE_TEXT.test(statement)) return { error: "Your own words have characters that can't be kept - type them again." };
+  if (statement && hasMoney(statement)) return { error: MONEY_REFUSED }; // IS-002
   if (!b.agrees && statement.length < 3) return { error: "Say what you don't agree with in your own words." };
   if (b.ack !== true) return { error: "Tick that you've read the report." };
   return { name, agrees: b.agrees, statement: statement || null, signature: b.signature };
@@ -136,6 +141,8 @@ export async function signPage(secret: string, now = new Date()): Promise<{ page
   const role = r.role as SignRole;
   const i = r.incident;
   const open = state === "OPEN";
+  // IS-005: a used, cancelled or run-out link says only that - no name, no INC number, nothing of the report.
+  if (!open) return { page: { number: "", project: "", when: "", where: "", type: "", injury: null, whatHappened: "", doneStraightAway: "", forName: "", role, roleLabel: ROLES[role] ?? role, declaration: "", state } };
   return {
     page: {
       number: incidentNo(i.number), project: open ? i.projectName : "", when: open ? sydney(i.occurredAt) : "", where: open ? i.location : "", type: open ? typeLabel(i.type) : "",

@@ -4,6 +4,8 @@
 // on a COPY), and run.mjs refuses one that still has them unless --allow-incidents is given. The checks (108, 109) make
 // their own synthetic rows. Uses node:sqlite only - works before the Prisma client is generated.
 const SIG_TABLES = ["SwmsSignature", "SiteDocSignature", "IncidentSignature"];
+// Children of IncidentReport added 8 Dec 2026 (IS-001) - deleted before it (RESTRICT), sign-offs before their requests.
+const INCIDENT_CHILDREN = ["IncidentSignOff", "IncidentSignRequest", "IncidentFile"];
 const has = (db, t) => !!db.prepare("select name from sqlite_master where type='table' and name = ?").get(t);
 const count = (db, sql) => Number(db.prepare(sql).get().n);
 
@@ -17,6 +19,8 @@ export function sensitiveRows(file) {
       IncidentReport: has(db, "IncidentReport") ? count(db, `select count(*) as n from "IncidentReport"`) : 0,
       IncidentEvent: has(db, "IncidentEvent") ? count(db, `select count(*) as n from "IncidentEvent"`) : 0,
     };
+    // IS-001 (Ilies approved 8 Dec 2026): the report PDFs and the signing links / sign-offs kept with an incident.
+    for (const t of INCIDENT_CHILDREN) out[t] = has(db, t) ? count(db, `select count(*) as n from "${t}"`) : 0;
     for (const t of SIG_TABLES) out[t] = has(db, t) ? count(db, `select count(*) as n from "${t}" where length("png") > 0`) : 0;
     return out;
   } finally { db.close(); }
@@ -33,7 +37,7 @@ export function prepCopy(file) {
   try {
     db.exec("PRAGMA foreign_keys = ON");
     db.exec("BEGIN");
-    for (const t of ["IncidentEvent", "IncidentSignature", "IncidentReport"]) if (has(db, t)) done[`${t} deleted`] = Number(db.prepare(`delete from "${t}"`).run().changes);
+    for (const t of [...INCIDENT_CHILDREN, "IncidentEvent", "IncidentSignature", "IncidentReport"]) if (has(db, t)) done[`${t} deleted`] = Number(db.prepare(`delete from "${t}"`).run().changes);
     for (const t of [...SIG_TABLES, "VariationSignature"]) if (has(db, t)) done[`${t} png emptied`] = Number(db.prepare(`update "${t}" set "png" = X'' where length("png") > 0`).run().changes);
     db.exec("COMMIT");
     db.exec("VACUUM");

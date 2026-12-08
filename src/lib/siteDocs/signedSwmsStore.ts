@@ -16,7 +16,20 @@ async function logo(): Promise<Uint8Array | null> {
   try { return new Uint8Array(await readFile(path.join(process.cwd(), "public", "logo.png"))); } catch { return null; }
 }
 
-export async function signedSwms(fileId: string, generatedBy: string, now = new Date()): Promise<{ bytes: Uint8Array; name: string } | null> {
+// IS-006 (Ilies approved 8 Dec 2026): one export at a time (its own chain - never holding up crew sign-ons), and a PDF
+// that pdf-lib can't open (encrypted, broken) is a plain "can't be opened" instead of an error.
+const g = globalThis as unknown as { __signedSwmsChain?: Promise<unknown> };
+function oneAtATime<T>(f: () => Promise<T>): Promise<T> {
+  const run = (g.__signedSwmsChain ?? Promise.resolve()).then(f, f);
+  g.__signedSwmsChain = run.catch(() => undefined);
+  return run;
+}
+export const UNREADABLE = "This SWMS PDF can't be opened for export (it may be locked or damaged) - open the SWMS itself instead.";
+
+export async function signedSwms(fileId: string, generatedBy: string, now = new Date()): Promise<{ bytes: Uint8Array; name: string } | { error: string } | null> {
+  return oneAtATime(() => buildFor(fileId, generatedBy, now));
+}
+async function buildFor(fileId: string, generatedBy: string, now: Date): Promise<{ bytes: Uint8Array; name: string } | { error: string } | null> {
   if (!ID.test(fileId)) return null;
   const f = await prisma.siteDocFile.findUnique({ where: { id: fileId }, select: { id: true, projectId: true, kind: true, title: true, version: true, fileName: true, mime: true, uploadedBy: true, createdAt: true } });
   if (!f || f.kind !== "SWMS" || !f.projectId || f.mime !== "application/pdf") return null;
@@ -30,7 +43,9 @@ export async function signedSwms(fileId: string, generatedBy: string, now = new 
   const attIds = [...new Set(sigs.map((s) => s.attendanceId).filter((x): x is string => !!x))];
   const outs = attIds.length ? await prisma.siteAttendance.findMany({ where: { id: { in: attIds } }, select: { id: true, signOutAt: true } }) : [];
   const outBy = new Map(outs.map((a) => [a.id, a.signOutAt]));
-  const bytes = await buildSignedSwms({
+  let bytes: Uint8Array;
+  try {
+  bytes = await buildSignedSwms({
     pdf: new Uint8Array(pdf),
     title: f.title, version: f.version, current: sw.current?.id === f.id,
     project: p ? { name: p.name, jobNo: p.jobNo, address: p.address } : null,
@@ -43,5 +58,8 @@ export async function signedSwms(fileId: string, generatedBy: string, now = new 
     generated: { by: generatedBy, at: now },
     logo: lg,
   });
+  } catch {
+    return { error: UNREADABLE };
+  }
   return { bytes, name: signedFileName(f.title, f.version) };
 }

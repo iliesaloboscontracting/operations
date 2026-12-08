@@ -244,6 +244,22 @@ export default {
       t.status((await swms({ attendanceId: a1.id })).status, 409, "W1 again on v1 (one a person a version)");
       t.status((await swms({ supervisor: true })).status, 201, "the supervisor signs v1");
       t.status((await call("POST", L.handover, "/documents/swms", { jobId: J.id, fileId: v1?.id, understood: true, signature: sig(), attendanceId: aHire.id })).status, 201, "the hand-over link signs the hire worker on (its own job)");
+      // IS-007 (Ilies approved 8 Dec 2026): "Export signed SWMS" - who can download it, its headers, and IS-006's plain 422.
+      {
+        const { PDFDocument } = await import("pdf-lib");
+        const real = await PDFDocument.create(); real.addPage([841.89, 595.28]);
+        const qs = await up("ADMIN", { projectId: Q.id, kind: "SWMS", title: "RC export SWMS", fileName: "rc-export.pdf", dataUrl: dataUrl("application/pdf", Buffer.from(await real.save())) });
+        const qsId = (await qs.json().catch(() => ({})))?.file?.id;
+        if (qsId) {
+          for (const who of ["MANAGER", "ADMIN", "OWNER", "COORDINATOR"]) {
+            const r = await c.get(`/api/site-documents/files/${qsId}/signed`, who);
+            t.ok(r.status === 200 && r.headers.get("content-type") === "application/pdf" && /^attachment;/.test(r.headers.get("content-disposition") ?? "") && /no-store/.test(r.headers.get("cache-control") ?? ""), `${who} exports a signed SWMS (PDF, attachment, no-store)`, String(r.status));
+          }
+          for (const who of [...OFFICE_NO, "OPS_AI", null]) t.status(await c.get(`/api/site-documents/files/${qsId}/signed`, who), who ? 403 : 401, `${who ?? "no login"} can't export a signed SWMS`);
+        } else t.ok(false, "the export test SWMS uploaded");
+        t.status(await c.get(`/api/site-documents/files/${planQId}/signed`, "MANAGER"), 404, "a plan isn't a SWMS - 404");
+        t.status(await c.get(`/api/site-documents/files/${v1?.id}/signed`, "MANAGER"), 422, "IS-006: a PDF that can't be opened is a plain 422 (the app stays up)");
+      }
       const v2r = await up("MANAGER", { projectId: P.id, kind: "SWMS", title: "Demolition SWMS rev B", fileName: "swms-b.pdf", dataUrl: dataUrl("application/pdf", PDF("swms v2")) });
       const v2 = (await v2r.json().catch(() => ({})))?.file;
       t.ok(v2r.status === 201 && v2?.version === 2, "a second SWMS upload is version 2");

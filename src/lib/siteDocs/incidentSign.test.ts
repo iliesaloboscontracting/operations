@@ -44,3 +44,18 @@ test("a witness never sees the injury, and a used / cancelled / run-out link sho
   assert.match(src, /injury: open && role === "PERSON"/);
   assert.match(src, /whatHappened: open \? i\.whatHappened : ""/);
 });
+
+test("IS-002: no amounts in the owner's name, the person's name or their own words", () => {
+  assert.ok("error" in parseSignRequest({ name: "Jed $500", role: "PERSON" }));
+  assert.ok("error" in parseSignOff({ name: "Jed", agrees: false, statement: "They owe me $300", ack: true }));
+  assert.ok("error" in parseSignOff({ name: "Jed $5", agrees: true, ack: true }));
+});
+
+test("IS-004 / IS-005: the public POST checks the link and caps the body before reading; a dead link says only its state", () => {
+  const phone = readFileSync("src/app/api/site/sign/[secret]/route.ts", "utf8");
+  assert.ok(phone.indexOf("isSecret(secret)") < phone.indexOf("readCapped(req, MAX_BODY)"), "the link's shape is checked first");
+  assert.match(phone, /const MAX_BODY = 400 \* 1024/);
+  assert.doesNotMatch(phone, /req\.json\(\)|req\.text\(\)/);
+  const src = readFileSync("src/lib/siteDocs/incidentSign.ts", "utf8");
+  assert.match(src, /if \(!open\) return \{ page: \{ number: "", project: "", [^}]*forName: "",/);
+});

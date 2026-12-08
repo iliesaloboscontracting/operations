@@ -62,3 +62,27 @@ test("SD-013: the path guards - dev.db, /srv and non-.db refused; checked on the
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("IS-001: the incident report PDFs, signing links and sign-offs make a copy not clean; prep deletes them (children first, FKs on)", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "prep-is001-"));
+  try {
+    const f = path.join(dir, "copy.db");
+    makeDb(f, `
+      create table "IncidentFile"(id text primary key, incidentId text references "IncidentReport"(id) on delete restrict, data blob);
+      create table "IncidentSignRequest"(id text primary key, incidentId text references "IncidentReport"(id) on delete restrict);
+      create table "IncidentSignOff"(id text primary key, incidentId text references "IncidentReport"(id) on delete restrict, requestId text references "IncidentSignRequest"(id) on delete restrict, statement text);
+      insert into "IncidentReport" values ('r1', 'Shock');
+      insert into "IncidentFile" values ('f1', 'r1', x'25504446');
+      insert into "IncidentSignRequest" values ('q1', 'r1');
+      insert into "IncidentSignOff" values ('o1', 'r1', 'q1', 'It was my left hand');`);
+    const s = sensitiveRows(f) as Record<string, number>;
+    assert.equal(s.IncidentFile, 1);
+    assert.equal(s.IncidentSignRequest, 1);
+    assert.equal(s.IncidentSignOff, 1);
+    assert.equal(isClean(s), false);
+    const done = prepCopy(f) as Record<string, number>;
+    assert.equal(done["IncidentSignOff deleted"], 1);
+    assert.equal(done["IncidentReport deleted"], 1);
+    assert.equal(isClean(sensitiveRows(f)), true);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

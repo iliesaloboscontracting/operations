@@ -77,3 +77,11 @@ test("the route refuses the Building Agent and downloads as an attachment", () =
   assert.match(src, /isAgent\(g\.user\)\) return NextResponse\.json\([^)]*\{ status: 403 \}/);
   assert.match(src, /attachment; filename=/);
 });
+
+test("IS-006: a file pdf-lib can't open throws (the store turns it into a plain 422), one export at a time", async () => {
+  await assert.rejects(buildSignedSwms({ pdf: new Uint8Array(Buffer.from("not a pdf")), title: "x", version: 1, current: true, project: null, issued: { by: "a", at: new Date() }, rows: [], generated: { by: "b", at: new Date() } }));
+  const store = readFileSync("src/lib/siteDocs/signedSwmsStore.ts", "utf8");
+  assert.match(store, /return oneAtATime\(\(\) => buildFor\(/);
+  assert.match(store, /catch \{\n    return \{ error: UNREADABLE \};/);
+  assert.match(readFileSync("src/app/api/site-documents/files/[id]/signed/route.ts", "utf8"), /status: 422/);
+});

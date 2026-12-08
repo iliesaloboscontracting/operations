@@ -15,6 +15,7 @@ export const GET = withErrorHandling(async (_req: NextRequest, { params: paramsP
   if (isAgent(g.user)) return NextResponse.json({ error: "Signatures aren't shown to this login." }, { status: 403 });
   const out = await signedSwms((await paramsP).id, g.user.name);
   if (!out) return NextResponse.json({ error: "not found" }, { status: 404 });
+  if ("error" in out) return NextResponse.json({ error: out.error }, { status: 422 });
   return new NextResponse(new Uint8Array(out.bytes), {
     headers: {
       "Content-Type": "application/pdf", "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
