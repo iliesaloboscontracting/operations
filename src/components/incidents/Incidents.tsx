@@ -6,13 +6,16 @@
 // taken / Closed / Reopened). The report itself is never changed. Health details stay here - never an AI, never a push.
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, Printer } from "lucide-react";
+import { AlertTriangle, Copy, FileText, PenLine, Printer, Upload } from "lucide-react";
+import QrCode from "@/components/QrCode";
 import { useAuth } from "@/components/AuthProvider";
 import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
 import { isOwner } from "@/lib/owner";
 import { PRINT_CSS } from "@/lib/siteDocs/browser";
 import { EVENT_KINDS, EVENT_LABEL, SAFEWORK_PROMPT } from "@/lib/siteDocs/rules";
 import type { IncidentDetailDTO, IncidentRowDTO } from "@/lib/siteDocs/incidents";
+import type { IncidentFileDTO } from "@/lib/siteDocs/incidentFiles";
+import type { SignRequestDTO } from "@/lib/siteDocs/incidentSign";
 
 const TONE: Record<string, string> = { OPEN: "bg-red-500/15 text-red-300", INVESTIGATING: "bg-amber-500/15 text-amber-300", CLOSED: "bg-emerald-500/15 text-emerald-300" };
 const when = (iso: string) => new Date(iso).toLocaleString("en-AU", { timeZone: "Australia/Sydney", day: "2-digit", month: "2-digit", year: "numeric", hour: "numeric", minute: "2-digit" });
@@ -65,6 +68,7 @@ export function IncidentDetail({ id, back }: { id: string; back: string }) {
   const { loading, ok } = useIncidentAccess();
   const [d, setD] = useState<IncidentDetailDTO | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [signTick, setSignTick] = useState(0);
   const load = useCallback(() => {
     apiFetch(`/api/directors/incidents/${id}`).then(async (r) => (r.ok ? (setError(null), setD((await r.json()).incident)) : setError(await serverErrorMessage(r, "Couldn't load the report."))));
   }, [id]);
@@ -126,6 +130,7 @@ export function IncidentDetail({ id, back }: { id: string; back: string }) {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             {d.hasSignature && <img src={`${api}/signature`} alt="Supervisor's signature" className="mt-1 h-16 w-auto border-b border-gray-400 object-contain" />}
           </div>
+          <SignedBy id={d.id} tick={signTick} />
           {d.events.length > 0 && (
             <section className="keep mt-4">
               <h2 className="mb-1 text-xs font-bold uppercase tracking-wide text-gray-700">Follow-up</h2>
@@ -133,8 +138,143 @@ export function IncidentDetail({ id, back }: { id: string; back: string }) {
             </section>
           )}
         </article>
-        <aside className="w-full shrink-0 lg:w-80"><FollowUp d={d} onChanged={load} /></aside>
+        <aside className="w-full shrink-0 space-y-4 lg:w-80"><ReportFile id={d.id} /><SignLinks id={d.id} onChanged={() => setSignTick((n) => n + 1)} /><FollowUp d={d} onChanged={load} /></aside>
       </div>
+    </div>
+  );
+}
+
+// The people who signed the report on their own phone (the person involved, witnesses) - printed with it.
+function SignedBy({ id, tick }: { id: string; tick: number }) {
+  const [rows, setRows] = useState<SignRequestDTO[]>([]);
+  useEffect(() => { apiFetch(`/api/directors/incidents/${id}/sign`).then(async (r) => r.ok && setRows((await r.json()).requests ?? [])); }, [id, tick]);
+  const signed = rows.filter((r) => r.signOff);
+  if (!signed.length) return null;
+  return (
+    <section className="keep mt-4 border border-gray-400 p-2 text-sm">
+      <div className="mb-1 text-xs font-bold uppercase tracking-wide text-gray-700">Signed by</div>
+      {signed.map((r) => (
+        <div key={r.id} className="border-t border-gray-200 py-2 first:border-0">
+          <div><span className="font-semibold">{r.signOff!.name}</span> ({r.roleLabel}) · {when(r.signOff!.at)} · <span className={r.signOff!.agrees ? "text-green-700" : "font-semibold text-red-700"}>{r.signOff!.agrees ? "true account" : "does not agree"}</span></div>
+          {r.signOff!.statement && <div className="mt-1 whitespace-pre-wrap text-gray-800">&quot;{r.signOff!.statement}&quot;</div>}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={`/api/directors/incidents/${id}/signoffs/${r.signOff!.id}/signature`} alt={`${r.signOff!.name}'s signature`} className="mt-1 h-16 w-auto border-b border-gray-400 object-contain" />
+        </div>
+      ))}
+    </section>
+  );
+}
+
+// Signing links (Ilies, 8 Dec 2026: "a way for the guy affected to sign the report.. similar to how we do swms"): the
+// owner makes a one-off link + QR for the person involved or a witness; they sign on any phone within 7 days.
+function SignLinks({ id, onChanged }: { id: string; onChanged: () => void }) {
+  const { user } = useAuth();
+  const owner = isOwner(user?.email);
+  const api = `/api/directors/incidents/${id}/sign`;
+  const [rows, setRows] = useState<SignRequestDTO[] | null>(null);
+  const [name, setName] = useState("");
+  const [role, setRole] = useState<"PERSON" | "WITNESS">("PERSON");
+  const [made, setMade] = useState<{ url: string; name: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const load = useCallback(() => { apiFetch(api).then(async (r) => (r.ok ? setRows((await r.json()).requests) : setError(await serverErrorMessage(r, "Couldn't load the signing links.")))); }, [api]);
+  useEffect(() => { load(); }, [load]);
+  async function make() {
+    setBusy(true); setError(null); setCopied(false);
+    const r = await apiFetch(api, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, role }) });
+    setBusy(false);
+    if (!r.ok) return setError(await serverErrorMessage(r, "Couldn't make the link."));
+    const j = await r.json();
+    setMade({ url: j.url, name }); setName(""); load(); onChanged();
+  }
+  async function cancel(rid: string) {
+    const r = await apiFetch(`${api}/${rid}/cancel`, { method: "POST" });
+    if (!r.ok) return setError(await serverErrorMessage(r, "Couldn't cancel it."));
+    load(); onChanged();
+  }
+  const STATE: Record<string, string> = { OPEN: "waiting", SIGNED: "signed", EXPIRED: "ran out", CANCELLED: "cancelled" };
+  return (
+    <div className="rounded-xl border border-edge bg-panel p-4">
+      <div className="mb-2 flex items-center gap-2 font-semibold text-gray-100"><PenLine size={16} /> Get it signed</div>
+      {rows && rows.length > 0 && (
+        <ul className="mb-3 space-y-1 text-sm">
+          {rows.map((r) => (
+            <li key={r.id} className="flex items-center justify-between gap-2">
+              <span className="text-gray-200">{r.name} <span className="text-xs text-gray-500">({r.roleLabel}) · {STATE[r.state]}{r.signOff ? (r.signOff.agrees ? " - true account" : " - does not agree") : ""}</span></span>
+              {owner && r.state === "OPEN" && <button className="text-xs text-red-400 hover:underline" onClick={() => cancel(r.id)}>Cancel</button>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {made && (
+        <div className="mb-3 rounded-lg border border-edge bg-panel2 p-3">
+          <p className="mb-2 text-xs text-gray-300">Link for <span className="font-semibold">{made.name}</span> - shown once. They scan the QR or open the link on their phone (7 days, one signature).</p>
+          <QrCode text={made.url} size={200} className="mx-auto" />
+          <button className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-edge px-3 py-1.5 text-xs text-gray-200" onClick={() => { void navigator.clipboard?.writeText(made.url).then(() => setCopied(true)); }}><Copy size={12} /> {copied ? "Copied" : "Copy the link"}</button>
+        </div>
+      )}
+      {owner ? (
+        <>
+          <input className="w-full rounded-lg border border-edge bg-panel2 px-2.5 py-1.5 text-sm text-gray-200" maxLength={80} placeholder="Their name" value={name} onChange={(e) => setName(e.target.value)} />
+          <select className="mt-2 w-full rounded-lg border border-edge bg-panel2 px-2.5 py-1.5 text-sm text-gray-200" value={role} onChange={(e) => setRole(e.target.value as "PERSON" | "WITNESS")} aria-label="Who they are">
+            <option value="PERSON">Person involved (sees the injury details)</option>
+            <option value="WITNESS">Witness (no injury details)</option>
+          </select>
+          <button className="mt-2 w-full rounded-lg bg-brand-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={busy || name.trim().length < 2} onClick={make}>{busy ? "Making…" : "Make a signing link"}</button>
+          {error && <p className="mt-1 text-xs text-red-400">{error}</p>}
+          <p className="mt-2 text-xs text-gray-500">They read the report, say whether it&apos;s a true account, can add their own words, and sign with a finger.</p>
+        </>
+      ) : <p className="text-xs text-gray-500">Only the owner makes signing links.</p>}
+    </div>
+  );
+}
+
+// The incident report PDF kept with this record (Ilies, 8 Dec 2026: "incident reports to also be stored on the system").
+// The newest is the current report; earlier ones stay listed. Nothing is ever deleted.
+function ReportFile({ id }: { id: string }) {
+  const [files, setFiles] = useState<IncidentFileDTO[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const api = `/api/directors/incidents/${id}/files`;
+  const load = useCallback(() => {
+    apiFetch(api).then(async (r) => (r.ok ? setFiles((await r.json()).files) : setError(await serverErrorMessage(r, "Couldn't load the report file."))));
+  }, [api]);
+  useEffect(() => { load(); }, [load]);
+  async function send(file: File | undefined) {
+    if (!file) return;
+    setBusy(true); setError(null); setMsg(null);
+    const dataUrl = await new Promise<string>((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result)); fr.onerror = () => rej(fr.error); fr.readAsDataURL(file); }).catch(() => "");
+    const r = await apiFetch(api, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fileName: file.name, dataUrl }) });
+    setBusy(false);
+    if (!r.ok) return setError(await serverErrorMessage(r, "Couldn't attach it."));
+    setMsg("Attached."); load();
+  }
+  const current = files?.[0];
+  const kb = (n: number) => `${Math.max(1, Math.round(n / 1024))} KB`;
+  return (
+    <div className="rounded-xl border border-edge bg-panel p-4">
+      <div className="mb-2 flex items-center gap-2 font-semibold text-gray-100"><FileText size={16} /> Incident report (PDF)</div>
+      {files === null && !error && <p className="text-xs text-gray-500">Loading…</p>}
+      {current ? (
+        <a href={`${api}/${current.id}`} target="_blank" rel="noreferrer" className="block rounded-lg border border-edge bg-panel2 p-2 text-sm text-brand-400 hover:underline">
+          {current.fileName}
+          <span className="block text-xs text-gray-500">v{current.version} · {kb(current.bytes)} · {current.by} · {when(current.at)}</span>
+        </a>
+      ) : files && <p className="text-xs text-gray-500">No report attached yet.</p>}
+      {files && files.length > 1 && (
+        <details className="mt-2 text-xs text-gray-400"><summary className="cursor-pointer">Earlier versions ({files.length - 1})</summary>
+          <ul className="mt-1 space-y-1">{files.slice(1).map((f) => <li key={f.id}><a href={`${api}/${f.id}`} target="_blank" rel="noreferrer" className="text-brand-400 hover:underline">v{f.version} {f.fileName}</a> · {f.by} · {when(f.at)}</li>)}</ul>
+        </details>
+      )}
+      <label className={`mt-3 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-brand-600 px-3 py-2 text-sm font-semibold text-white ${busy ? "opacity-50" : ""}`}>
+        <Upload size={14} /> {busy ? "Attaching…" : current ? "Attach a newer version" : "Attach the report PDF"}
+        <input type="file" accept="application/pdf,.pdf" className="hidden" disabled={busy} onChange={(e) => { void send(e.target.files?.[0]); e.target.value = ""; }} />
+      </label>
+      {msg && <p className="mt-1 text-xs text-green-400">{msg}</p>}
+      {error && <p className="mt-1 text-xs text-red-400">{error}</p>}
+      <p className="mt-2 text-xs text-gray-500">Only you and the directors see it. A newer version becomes the current one; earlier ones are kept.</p>
     </div>
   );
 }

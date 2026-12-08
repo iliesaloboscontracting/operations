@@ -3389,6 +3389,9 @@ model IncidentReport {
   createdAt       DateTime           @default(now())
   signature       IncidentSignature?
   events          IncidentEvent[]
+  files           IncidentFile[]
+  signRequests    IncidentSignRequest[]
+  signOffs        IncidentSignOff[]
 
   @@index([createdAt])
   @@index([siteLinkId, createdAt])
@@ -3404,6 +3407,69 @@ model IncidentSignature {
   bytes      Int
   sha256     String
   createdAt  DateTime       @default(now())
+}
+
+// The incident report PDF kept with an INC record (Ilies, 8 Dec 2026: "incident reports to also be stored on the
+// system"; src/lib/siteDocs/incidentFiles.ts). The owner / a DIRECTOR login attaches it; the highest version is the
+// current report, earlier ones are kept. Append-only: no update or delete path. Bytes in the database (backed up with it).
+model IncidentFile {
+  id         String         @id @default(cuid())
+  incidentId String
+  incident   IncidentReport @relation(fields: [incidentId], references: [id], onDelete: Restrict)
+  version    Int
+  fileName   String
+  bytes      Int
+  sha256     String
+  data       Bytes
+  byUserId   String
+  byName     String
+  createdAt  DateTime       @default(now())
+
+  @@unique([incidentId, version])
+}
+
+// A one-off signing link for an incident report (Ilies, 8 Dec 2026: "build into the system a way for the guy affected
+// to sign the report.. similar to how we do swms" -> "go"; src/lib/siteDocs/incidentSign.ts): the owner makes it for the
+// person involved or a witness; they open /site/sign/<secret> on any phone, read the report (a witness: no injury or
+// treatment details), say whether it's a true account, may add their own words, and sign. Only the secret's sha256 is
+// stored. 7 days, one signature, the owner can cancel it. Never deleted.
+model IncidentSignRequest {
+  id            String           @id @default(cuid())
+  incidentId    String
+  incident      IncidentReport   @relation(fields: [incidentId], references: [id], onDelete: Restrict)
+  tokenHash     String           @unique
+  role          String // PERSON | WITNESS
+  name          String // who it's for (typed by the owner)
+  createdById   String
+  createdByName String
+  createdAt     DateTime         @default(now())
+  expiresAt     DateTime
+  usedAt        DateTime?
+  cancelledAt   DateTime?
+  signOff       IncidentSignOff?
+
+  @@index([incidentId, createdAt])
+}
+
+// What the person signed (append-only - no update or delete path): agreed it's a true account or not, their own words,
+// their finger signature (a checked PNG), when, and the phone's address as Cloudflare saw it.
+model IncidentSignOff {
+  id         String              @id @default(cuid())
+  incidentId String
+  incident   IncidentReport      @relation(fields: [incidentId], references: [id], onDelete: Restrict)
+  requestId  String              @unique
+  request    IncidentSignRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  role       String
+  name       String // as typed by the person when signing
+  agrees     Boolean
+  statement  String?
+  png        Bytes
+  bytes      Int
+  sha256     String
+  ip         String?
+  createdAt  DateTime            @default(now())
+
+  @@index([incidentId, createdAt])
 }
 
 // The follow-up on an incident (the owner / a DIRECTOR login): append-only notes, each moving the status on -

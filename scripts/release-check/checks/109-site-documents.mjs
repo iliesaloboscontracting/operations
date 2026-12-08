@@ -511,6 +511,72 @@ export default {
         t.status(await c.get(`/api/directors/incidents/${iid}/signature`, who), want, `${who ?? "no login"} its signature`);
         t.status(await c.post(`/api/directors/incidents/${iid}/events`, who, { kind: "INVESTIGATION", note: "nosy" }), want, `${who ?? "no login"} adding a note`);
       }
+      // The incident report PDF kept with the record (Ilies, 8 Dec 2026: "incident reports to also be stored on the system").
+      {
+        const pdfUrl = (txt) => `data:application/pdf;base64,${Buffer.from(`%PDF-1.4
+% RC ${txt}
+%%EOF
+`, "latin1").toString("base64")}`;
+        const up = await c.post(`/api/directors/incidents/${iid}/files`, "OWNER", { fileName: "Report.pdf", dataUrl: pdfUrl(`a ${tag}`) });
+        t.status(up, 201, "the owner attaches the report PDF");
+        const fid = (await up.json().catch(() => ({})))?.file?.id;
+        t.status(await c.post(`/api/directors/incidents/${iid}/files`, "OWNER", { fileName: "Report.pdf", dataUrl: pdfUrl(`a ${tag}`) }), 409, "the same PDF twice is refused");
+        t.status(await c.post(`/api/directors/incidents/${iid}/files`, "OWNER", { fileName: "x.pdf", dataUrl: `data:application/pdf;base64,${Buffer.from("not a pdf").toString("base64")}` }), 400, "a file that isn't a PDF is refused");
+        t.status(await c.post(`/api/directors/incidents/${iid}/files`, "DIRECTOR", { fileName: "Report v2.pdf", dataUrl: pdfUrl(`b ${tag}`) }), 201, "a DIRECTOR attaches a newer version");
+        const list = (await c.json(`/api/directors/incidents/${iid}/files`, "OWNER")).body?.files ?? [];
+        t.ok(list.length === 2 && list[0].current && list[0].version === 2 && !list[1].current, "the newest is current, the earlier one is kept", JSON.stringify(list.map((x) => x.version)));
+        if (fid) {
+          const g = await c.get(`/api/directors/incidents/${iid}/files/${fid}`, "DIRECTOR");
+          t.ok(g.status === 200 && g.headers.get("content-type") === "application/pdf" && /no-store/.test(g.headers.get("cache-control") ?? "") && g.headers.get("x-content-type-options") === "nosniff", "the PDF is served to a DIRECTOR with safe headers");
+          for (const who of [...INC_NO, null]) t.status(await c.get(`/api/directors/incidents/${iid}/files/${fid}`, who), who ? 403 : 401, `${who ?? "no login"} can't open the report PDF`);
+        } else t.ok(false, "the attached PDF came back with an id");
+        for (const who of [...INC_NO, null]) {
+          const want = who ? 403 : 401;
+          t.status(await c.get(`/api/directors/incidents/${iid}/files`, who), want, `${who ?? "no login"} listing the report PDFs`);
+          t.status(await c.post(`/api/directors/incidents/${iid}/files`, who, { fileName: "x.pdf", dataUrl: pdfUrl("nosy") }), want, `${who ?? "no login"} attaching a report PDF`);
+        }
+      }
+      // Signing links: the person involved / a witness signs on their own phone (Ilies, 8 Dec 2026: "a way for the guy
+      // affected to sign the report.. similar to how we do swms").
+      {
+        const sApi = `/api/directors/incidents/${iid}/sign`;
+        t.status(await c.post(sApi, "DIRECTOR", { name: "RC Person", role: "PERSON" }), 403, "a DIRECTOR can't make a signing link (owner only)");
+        for (const who of [...INC_NO, null]) t.status(await c.post(sApi, who, { name: "RC Person", role: "PERSON" }), who ? 403 : 401, `${who ?? "no login"} making a signing link`);
+        t.status(await c.post(sApi, "OWNER", { name: "X", role: "PERSON" }), 400, "a one-letter name is refused");
+        const mk = async (name, role) => { const r = await c.post(sApi, "OWNER", { name, role }); const j = await r.json().catch(() => ({})); return { status: r.status, path: j.url ? new URL(j.url).pathname : null, id: j.request?.id }; };
+        const p = await mk("RC Person", "PERSON");
+        const w = await mk("RC Witness", "WITNESS");
+        const x = await mk("RC Cancelled", "WITNESS");
+        t.ok(p.status === 201 && /^\/site\/sign\/[A-Za-z0-9_-]{43}$/.test(p.path ?? "") && w.status === 201, "the owner makes signing links (/site/sign/<secret>)");
+        const phone = async (method, path, body) => { const r = await fetch(c.base + "/api" + path, { method, headers: { "content-type": "application/json", origin: c.base }, body: body ? JSON.stringify(body) : undefined }); const text = await r.text(); seen.push([`${method} /api/site/sign`, text]); let j = null; try { j = JSON.parse(text); } catch { /* */ } return { status: r.status, body: j, text, cc: r.headers.get("cache-control") ?? "" }; };
+        if (p.path && w.path && x.path) {
+          const pg = await phone("GET", p.path);
+          t.ok(pg.status === 200 && pg.body?.page?.state === "OPEN" && pg.body.page.injury && /no-store/.test(pg.cc), "the person's phone opens the report, with the injury, no-store");
+          const wg = await phone("GET", w.path);
+          t.ok(wg.status === 200 && wg.body?.page?.injury === null && !/"treatment"|"bodyPart"/.test(wg.text), "a witness's page has no injury or treatment");
+          t.ok(!/signature|photo|supervisor|events/i.test(Object.keys(pg.body?.page ?? {}).join()), "the phone never gets the supervisor's signature, photos or follow-up");
+          t.status((await phone("POST", p.path, { name: "RC Person", agrees: false, statement: "", ack: true, signature: sig() })).status, 400, "not agreeing needs own words");
+          t.status((await phone("POST", p.path, { name: "RC Person", agrees: true, ack: true, signature: null })).status, 400, "no signature is refused");
+          const ok = await phone("POST", p.path, { name: "RC Person", agrees: false, statement: `It was my other hand ${tag}`, ack: true, signature: sig() });
+          t.ok(ok.status === 201 && /^INC-\d{4}$/.test(ok.body?.number ?? ""), "the person signs (does not agree, own words)", String(ok.status));
+          t.status((await phone("POST", p.path, { name: "RC Person", agrees: true, ack: true, signature: sig() })).status, 409, "the same link can't sign twice");
+          const after = await phone("GET", p.path);
+          t.ok(after.body?.page?.state === "SIGNED" && after.body.page.whatHappened === "" && after.body.page.project === "", "a used link shows no report");
+          t.status(await c.post(`${sApi}/${x.id}/cancel`, "DIRECTOR", {}), 403, "a DIRECTOR can't cancel a link");
+          t.status(await c.post(`${sApi}/${x.id}/cancel`, "OWNER", {}), 200, "the owner cancels a link");
+          t.status((await phone("POST", x.path, { name: "RC Cancelled", agrees: true, ack: true, signature: sig() })).status, 409, "a cancelled link can't sign");
+          t.status(await c.post(`${sApi}/${p.id}/cancel`, "OWNER", {}), 409, "a signed link can't be cancelled");
+          t.status((await phone("GET", "/site/sign/" + "A".repeat(43))).status, 404, "a made-up secret is 404");
+          const list = (await c.json(sApi, "DIRECTOR")).body?.requests ?? [];
+          const signed = list.find((r) => r.id === p.id);
+          t.ok(signed?.state === "SIGNED" && signed.signOff?.agrees === false && signed.signOff.statement?.includes(tag), "a DIRECTOR sees the sign-off and the person's words");
+          if (signed?.signOff?.id) {
+            t.status(await c.get(`/api/directors/incidents/${iid}/signoffs/${signed.signOff.id}/signature`, "OWNER"), 200, "the owner sees the person's signature");
+            for (const who of [...INC_NO, null]) t.status(await c.get(`/api/directors/incidents/${iid}/signoffs/${signed.signOff.id}/signature`, who), who ? 403 : 401, `${who ?? "no login"} can't see the person's signature`);
+          }
+          for (const who of [...INC_NO, null]) t.status(await c.get(sApi, who), who ? 403 : 401, `${who ?? "no login"} listing signing links`);
+        } else t.ok(false, "the signing links came back with addresses");
+      }
       const det = (await c.json(`/api/directors/incidents/${iid}`, "DIRECTOR")).body?.incident;
       t.ok(det?.whatHappened?.includes(`RC secret words ${tag}`) && det.status === "OPEN" && det.hasSignature, "a DIRECTOR reads the details, Open");
       const snapInc = async () => JSON.stringify(await db.incidentReport.findUnique({ where: { id: iid } }));
