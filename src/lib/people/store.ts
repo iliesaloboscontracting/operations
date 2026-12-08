@@ -63,7 +63,7 @@ export async function personProfile(id: string, opts: { owner?: boolean } = {}) 
   if (!detail) return null;
   const r = await prisma.resource.findUnique({
     where: { id },
-    select: { payClass: true, status: true, fullTime: true, maxDaysPerWeek: true },
+    select: { payClass: true, status: true },
   });
   const today = todaySydney();
   const from = new Date(`${today}T00:00:00Z`), to = new Date(from.getTime() + 15 * 86_400_000), back = new Date(from.getTime() - 14 * 86_400_000);
@@ -110,7 +110,7 @@ export async function personProfile(id: string, opts: { owner?: boolean } = {}) 
   const ticketName = new Map(detail.tickets.map((t) => [t.id, t.displayLabel]));
   const ob = detail.onboarding;
   return {
-    person: { ...detail.worker, payClass: r?.payClass ?? null, status: r?.status ?? null, fullTime: !!r?.fullTime, maxDaysPerWeek: r?.maxDaysPerWeek ?? null },
+    person: { ...detail.worker, payClass: r?.payClass ?? null, status: r?.status ?? null },
     details: {
       address: ob?.address ?? null, emergencyName: ob?.emergencyName ?? null, emergencyPhone: ob?.emergencyPhone ?? null,
       emergencyRelation: ob?.emergencyRelation ?? null, startDate: ob?.startDate ?? null, inductionDate: ob?.inductionDate ?? null,
