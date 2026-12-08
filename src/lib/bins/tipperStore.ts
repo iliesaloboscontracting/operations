@@ -13,8 +13,8 @@ import { assertNoMoney } from "../moneyGuard";
 import { writeChanges, recordChanges, writeLock, type Who } from "../history/store";
 import type { BinLink } from "../siteLinks";
 import { pushToUsers } from "../push";
-import { BinError, NO_AMOUNT_REASON, clientTipperCounts, linkProjects, refuseAgent, tipDTO, tipFields, type Actor, type TipDTO } from "./store";
-import { BIN_JOB_STATUSES, CONFIRM_WINDOW, contentsLabel, inWindow, rejectedOf, tidy, tipCandidates } from "./rules";
+import { BinError, NO_AMOUNT_REASON, binProjects, clientTipperCounts, linkProjects, refuseAgent, tipDTO, tipFields, type Actor, type TipDTO } from "./store";
+import { CONFIRM_WINDOW, contentsLabel, inWindow, rejectedOf, tidy, tipCandidates } from "./rules";
 import {
   TIPPER_CONTENTS, TIPPER_LIMITS, TIPPER_STATUS_LABEL, TIPPER_USES, clientTipperAlert, isTipper, loadAsPickUp, parseTipperCorrection, parseTipperFlag,
   parseTipperLoad, prefillTipper, takenDockets, timeText, tipperAlertsOn, tipperList, tipperUseLabel,
@@ -101,7 +101,7 @@ export async function logTipperLoad(link: BinLink, body: Record<string, unknown>
   if (own !== input.photoIds.length) return { error: "A photo didn't upload - take it again.", status: 400 };
   const tipper = (await ourTippers()).find((t) => t.id === input.vehicleId);
   if (!tipper) return { error: "Pick the tipper from the list - call the office if it isn't there.", status: 400 };
-  const project = await prisma.project.findFirst({ where: { id: input.projectId, status: { in: [...BIN_JOB_STATUSES] }, archived: false }, select: { id: true } });
+  const project = await prisma.project.findFirst({ where: { AND: [{ id: input.projectId }, await binProjects()] }, select: { id: true } });
   if (!project) return { error: "Pick the job from the list - call the office if it isn't there.", status: 400 };
   // Was this tipper the prefill from today's truck sign-in? Recorded so the office can see it wasn't typed in blind.
   const signIns = await prisma.siteAttendance.findMany({ where: { resourceId: link.person.id, place: "VEHICLE", date: signinDates().today }, select: { vehicleId: true, signInAt: true, status: true, removedAt: true }, take: 20 });
