@@ -141,6 +141,15 @@ test("the notifiable alert: number, site and class only - no body part, treatmen
   assert.equal(s!.body, "Notifiable incident INC-0005 - RC Site - serious injury or illness. Open the report.");
   for (const word of ["amputation", "burn", "hand", "eye", "admitted", "first aid", "lost time"]) assert.ok(!JSON.stringify(s).toLowerCase().includes(word), word);
   assert.equal(notifiableAlert({ id: ID, number: 6, projectName: "RC", reasons: [], s37: [] }, "/x"), null, "nothing to say = no alert");
+  // LOCK-SCREEN WORDING (Ilies, 9 Dec 2026: "serious incident"): never "death" - a DEATH class reads "Serious incident".
+  for (const reasons of [["DEATH"], ["DEATH", "SERIOUS_INJURY"], ["DEATH", "SERIOUS_INJURY", "DANGEROUS_INCIDENT"]]) {
+    for (const url of [`/incidents/${ID}`, `/directors/incidents/${ID}`]) {
+      const dth = notifiableAlert({ id: ID, number: 8, projectName: "RC Site", reasons, s37: ["FALL_FROM_HEIGHT"] }, url);
+      assert.deepEqual([dth?.title, dth?.body, dth?.url], ["Serious incident", "Serious incident INC-0008 - RC Site. Open the report.", url], JSON.stringify(reasons));
+      assert.doesNotMatch(JSON.stringify(dth), /death|died|fatal/i);
+    }
+  }
+  assert.doesNotMatch(notifiableAlertBare({ id: ID, number: 8 }, "/x")!.body, /death/i);
   const priced = notifiableAlert({ id: ID, number: 7, projectName: "$450 Coogee job", reasons: ["DANGEROUS_INCIDENT"], s37: ["SPILL"] }, "/x");
   assert.ok(priced && !priced.body.includes("$") && assertNoMoney(JSON.stringify(priced)));
   // A report that isn't notifiable keeps today's owner-only words.

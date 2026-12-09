@@ -1190,7 +1190,9 @@ business, without becoming unnecessarily complicated.
   class in force; To be confirmed = old form not reclassified) - plain
   code, never an AI; Copy and Download PDF (the attached report) beside it. Pushes: a minor report - the owner only,
   "Incident report INC-0004 sent - <project> (<supervisor>)"; a NOTIFIABLE one - the owner, every active DIRECTOR and
-  COORDINATOR, "Notifiable incident INC-0004 - <project> - <class>. Open the report." (kill switch
+  COORDINATOR, "Notifiable incident INC-0004 - <project> - <class>. Open the report." - **never "death" on a lock
+  screen** (Ilies, 9 Dec 2026: "serious incident"): a DEATH class reads "Serious incident INC-0004 - <project>. Open
+  the report." to everyone, the coordinator included (kill switch
   `INCIDENT_NOTIFIABLE_ALERTS=off` -> the owner-only words; IL-007: a site name that can't be sent -> "Notifiable
   incident INC-0004. Open the report.", and if even that fails the owner-only alert). No health detail in any push.
   **Reclassify (IL-001, Ilies approved 9 Dec 2026: "all three reclassify"):** the owner, DIRECTOR or COORDINATOR changes

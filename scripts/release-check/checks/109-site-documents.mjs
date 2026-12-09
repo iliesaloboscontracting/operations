@@ -534,6 +534,10 @@ export default {
       t.ok(row2?.lawClass === "NOTIFIABLE" && row2.lawReasons === JSON.stringify(["DANGEROUS_INCIDENT"]) && row2.s37Items === JSON.stringify(["ELECTRIC_SHOCK"]) && row2.s36Items === "[]", "NOTIFIABLE - dangerous incident (electric shock), stored with its answers");
       t.ok(row2?.shockSource === "MAINS", "...with its power source (mains)");
       const iid2 = row2?.id ?? "-";
+      // LOCK-SCREEN WORDING: a death is NOTIFIABLE; its push says "Serious incident" (checked in the alert child below).
+      const i7 = await inc(L.handover, { type: "INJURY", treatment: "ADMITTED", bodyPart: "Several parts", s36: ["DEATH"], promptShown: true, safeworkCalled: "TOLD" });
+      const iid7 = (await db.incidentReport.findFirst({ where: { number: Number((i7.body?.incident?.number ?? "INC-0").slice(4)) } }))?.id ?? "-";
+      t.status(i7.status, 201, "a death is sent (made-up)");
       // A battery (low voltage) shock doesn't count on its own: not notifiable, no red box - and the office marker shows.
       const i6 = await inc(L.handover, { type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], shockSource: "LOW_VOLTAGE", promptShown: true, safeworkCalled: "TOLD" });
       const row6 = await db.incidentReport.findFirst({ where: { number: Number((i6.body?.incident?.number ?? "INC-0").slice(4)) } });
@@ -825,7 +829,8 @@ export default {
           `  r.end = () => { seen.push({ host: opts.hostname, path: opts.path, body: Buffer.concat(chunks).toString("base64") }); const res = new EventEmitter(); res.statusCode = 201; res.headers = {}; cb(res); process.nextTick(() => res.emit("end")); }; return r; };`,
           `const { alertIncident, reclassify } = await import(${JSON.stringify(fileUrl("src/lib/siteDocs/incidents.ts"))});`,
           `const a = await alertIncident(${JSON.stringify(iid)}); const n1 = seen.length;`,
-          `const nf = await alertIncident(${JSON.stringify(iid2)}); const nfSeen = seen.slice(n1); const n1b = seen.length;`,
+          `const nf = await alertIncident(${JSON.stringify(iid2)}); const nfSeen = seen.slice(n1); const n1a = seen.length;`,
+          `const dth = await alertIncident(${JSON.stringify(iid7)}); const dthSeen = seen.slice(n1a); const n1b = seen.length;`,
           `process.env.INCIDENT_NOTIFIABLE_ALERTS = "off"; const nfOff = await alertIncident(${JSON.stringify(iid2)}); const offSeen = seen.slice(n1b); delete process.env.INCIDENT_NOTIFIABLE_ALERTS; const n1c = seen.length;`,
           // IL-001: a minor report changed to notifiable sends the notifiable push - once (not again after going back and forth).
           `const who = { id: "rc-check-109", name: "RC Check" }; const n1r = seen.length;`,
@@ -835,7 +840,7 @@ export default {
           `const k3 = await reclassify(${JSON.stringify(iid)}, who, { s36: ["NONE"], s37: ["SPILL"], reason: "RC a spill after all", basedOn: k2.classEventId ?? null });`,
           `await new Promise((r) => setTimeout(r, 1500)); const again = seen.length - n1s; const n1d = seen.length;`,
           `process.env.SITE_DOCS = "off"; const b = await alertIncident(${JSON.stringify(iid)}); const n2 = seen.length;`,
-          `console.log("RESULT " + JSON.stringify({ a, b, n1, n1c, n1d, n2, nf, nfOff, nfSeen, offSeen, k1, k2, k3, rcSeen, again, seen: seen.slice(0, n1) })); process.exit(0);`,
+          `console.log("RESULT " + JSON.stringify({ a, b, n1, n1c, n1d, n2, nf, nfOff, nfSeen, offSeen, dth, dthSeen, k1, k2, k3, rcSeen, again, seen: seen.slice(0, n1) })); process.exit(0);`,
         ]);
         const pathOf = (ep) => new URL(ep).pathname;
         const ownerDevs = new Set((await db.pushDevice.findMany({ where: { user: { active: true, email: c.users.OWNER.email } }, select: { endpoint: true } })).map((d) => { try { const u = new URL(d.endpoint); return `${u.hostname}${u.pathname}`; } catch { return ""; } }));
@@ -859,6 +864,14 @@ export default {
         // The words on the phone (title + body) - not the JSON keys ("body" is one) - without the tagged project name.
         const coWords = `${coPay?.title ?? ""} ${coPay?.body ?? ""}`.split(P.name).join("");
         t.ok(!!coPay && noMoney(coWords) && !/tingle|lead|shock words|treatment|body|RC Hurt|secret/i.test(coWords), "...no health detail, no typed words, no money");
+        // LOCK-SCREEN WORDING (Ilies, 9 Dec 2026: "serious incident"): a death never says "death" - the coordinator too.
+        const toCoD = (res?.dthSeen ?? []).filter((s) => s.path === pathOf(coEp));
+        let coD = null;
+        try { coD = JSON.parse(createRequire(path.join(c.p.appDir, "package.json"))("http_ece").decrypt(Buffer.from(toCoD[0].body, "base64"), { version: "aes128gcm", privateKey: co.ecdh, authSecret: co.auth }).toString("utf8")); }
+        catch (e) { t.note(`couldn't decrypt the coordinator's death push: ${String(e?.message ?? e).slice(0, 120)}`); }
+        const dNum = (await db.incidentReport.findUnique({ where: { id: iid7 }, select: { number: true } }))?.number ?? 0;
+        t.ok(coD?.title === "Serious incident" && coD?.body === `Serious incident INC-${String(dNum).padStart(4, "0")} - ${P.name}. Open the report.` && !/death/i.test(`${coD?.title} ${coD?.body}`.split(P.name).join("")),
+          "a death: \"Serious incident INC-000N - <site>. Open the report.\" on the coordinator's phone - never \"death\"", JSON.stringify(coD));
         const offPaths = new Set((res?.offSeen ?? []).map((s) => s.path));
         t.ok(offPaths.has(pathOf(owEp)) && !offPaths.has(pathOf(diEp)) && !offPaths.has(pathOf(coEp)), "INCIDENT_NOTIFIABLE_ALERTS=off: back to the owner-only alert", JSON.stringify({ off: res?.nfOff }));
         let payload = null;

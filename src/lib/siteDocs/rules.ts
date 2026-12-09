@@ -609,12 +609,19 @@ export const alertRecipients = (users: { id: string; email: string; active: bool
 // A NOTIFIABLE report (option A, Ilies 9 Dec 2026): "Notifiable incident INC-0004 - <site> - dangerous incident
 // (electric shock). Open the report." The number, the site and the class only - no body part, treatment, name or typed
 // word on a lock screen. The same words to everyone (Alex: "full access", 9 Dec 2026); only where it opens differs.
+// LOCK-SCREEN WORDING (Ilies, 9 Dec 2026: "serious incident"): the push NEVER says "death". A report classed DEATH (with
+// or without anything else) reads "Serious incident INC-0004 - <site>. Open the report." - to everyone, Alex included.
 export function notifiableAlert(d: { id: string; number: number; projectName: string; reasons: readonly string[]; s37: readonly string[] }, url: string): IncidentAlert | null {
+  const site = linkLabel(d.projectName, "a job");
+  if (d.reasons.includes("DEATH")) {
+    const msg = { title: "Serious incident", body: `Serious incident ${incidentNo(d.number)} - ${site}. Open the report.`.slice(0, 200), url, tag: `incident-${d.id}`.slice(0, 40) };
+    return linkSafe(msg) ? msg : null;
+  }
   const what = classWords({ reasons: d.reasons, s37: d.s37 });
   if (!what) return null;
   const msg = {
     title: "Notifiable incident",
-    body: `Notifiable incident ${incidentNo(d.number)} - ${linkLabel(d.projectName, "a job")} - ${what}. Open the report.`.slice(0, 200),
+    body: `Notifiable incident ${incidentNo(d.number)} - ${site} - ${what}. Open the report.`.slice(0, 200),
     url,
     tag: `incident-${d.id}`.slice(0, 40),
   };
