@@ -49,6 +49,17 @@ test("an invoice with docket numbers replaces exactly those dockets on its job",
   assert.deepEqual(matchInvoice(inv("i", { docketNos: ["Z999"], vendor: "Bingo" }), dockets), [], "numbers given but none match: no fallback guessing");
 });
 
+// Site dockets carry the weighbridge's ticket suffix that the supplier's invoice leaves off (10 Dec 2026 tracking
+// audit: BM "BMW0441340-1" vs invoice "BMW0441340"; MDR "50041532-MET.0" vs "50041532"; Empire "WB56870/1") - they
+// never matched, so the docket's estimate and the invoice were both counted.
+test("a docket with the tip's ticket suffix matches the invoice's number without it", () => {
+  const dockets = [dk("bm", { docketNo: "BMW0441340-1" }), dk("mdr", { docketNo: "50041532-MET.0" }), dk("emp", { docketNo: "WB56870/1" }), dk("other", { docketNo: "BMW0441341-1" }), dk("dash", { docketNo: "A-101" })];
+  assert.deepEqual(matchInvoice(inv("i", { docketNos: ["BMW0441340", "50041532", "WB56870"] }), dockets), ["bm", "mdr", "emp"]);
+  assert.deepEqual(matchInvoice(inv("i", { docketNos: ["BMW0441340-1"] }), dockets), ["bm"], "the exact number still matches");
+  assert.deepEqual(matchInvoice(inv("i", { docketNos: ["A101"] }), dockets), ["dash"], "a short prefix with a dash is not a suffix (A-101 is still A101)");
+  assert.deepEqual(matchInvoice(inv("i", { docketNos: ["BMW044134"] }), dockets), [], "a shorter number is never a match");
+});
+
 test("without docket numbers: same job, supplier ~ tip site, inside the period (or the 35 days up to the invoice date)", () => {
   const dockets = [dk("in"), dk("early", { day: "2026-09-20" }), dk("other-tip", { tipSite: "Cleanaway Erskine Park" }), dk("other-job", { projectId: "P2" }), dk("taken", { invoicedCostId: "x" })];
   assert.deepEqual(matchInvoice(inv("i"), dockets), ["in"], "26 Sep - 31 Oct window; not the 20 Sep one, another tip, another job, or one already on another invoice");
