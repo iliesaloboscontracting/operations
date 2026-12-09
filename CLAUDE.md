@@ -109,7 +109,9 @@ business, without becoming unnecessarily complicated.
   TIMESHEETS by Ilies on the Users page) works the same way - below VIEWER, its own
   dashboard `/coordinator`, the pages in `src/lib/roles.ts` `COORDINATOR_PAGES` and only routes
   that name it (`guardOrCoordinator()`, `guardTimesheetViewer()`, purchases, messages, documents):
-  views timesheets, sign-ins, Day Review (+ site logs, daily site report) and the calendar; works
+  views timesheets, sign-ins, Day Review (+ site logs, daily site report - since 9 Dec 2026 exactly what the office sees,
+  Ilies: "full access to the day review, including photos for Alex. He should see what I see": before / after photos
+  incl. removed ones greyed, voice transcripts, hours-vs-budget tables; Day Review writes stay Manager+) and the calendar; works
   Tools (add, edit, move, delete, faults, toolbox checks - never create / rename / re-supervise /
   retire a toolbox) and Hire (add, extend, off-hire - no dollar figure in or out, no archiving:
   `src/lib/coordinatorHire.ts`); raises his own purchase requests and sees everyone's read-only, prices included (never approves); office chat;
