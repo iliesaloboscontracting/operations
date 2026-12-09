@@ -7,6 +7,8 @@ import { allPlaces, mondayOf } from "@/lib/timesheetView";
 import { TIP_FLAG_LABEL, tipNeedsOffice } from "@/lib/tipRun/rules";
 import { markWords, timesheetDayCell, type AbsenceLine } from "@/lib/absence/rules";
 import { amberFlag, driversPossibleText, FLAG_LABEL, modeMissing, modeOf, paidText, paidTravelHours } from "@/lib/travel/rules";
+import FleetlogChip from "@/components/fleetlog/FleetlogChip";
+import type { FleetlogBadge } from "@/lib/fleetlog/rules";
 
 // The weekly timesheet grids (21 Oct 2026), shared by the Operations Timesheets page (/timesheets) and the
 // read-only copy on the Accounts screen (/accounts/timesheets, 2 Nov 2026). Display only - no actions in here.
@@ -35,6 +37,9 @@ export type TimesheetData = {
   signInFlags?: { toConfirm: number; late: number; longDay: number; noSignIn: number; location?: number };
   // The supervisors' "Approve hours" per sign-in line (18 Nov 2026) - Managers and Admins only, information only.
   supervisor?: Record<string, SupervisorLine>;
+  // Fleetlog marks on truck sign-ins, by attendance id (9 Dec 2026, read only) - loaded by the page from its own route
+  // (Managers / Admins: /api/fleetlog/week; accounts: /api/accounts/timesheets/fleetlog). Information only.
+  fleetlog?: Record<string, FleetlogBadge>;
 };
 
 // The supervisor's approval of one line, in words (lib/payroll/rules.ts dayState - the same rule accounts' Payroll uses).
@@ -80,7 +85,7 @@ export function Tile({ label, value, tone = "" }: { label: string; value: string
   );
 }
 
-function Entry({ l, today, showSite = true, sup }: { l: TimesheetLine; today: string; showSite?: boolean; sup?: SupervisorLine }) {
+function Entry({ l, today, showSite = true, sup, fl }: { l: TimesheetLine; today: string; showSite?: boolean; sup?: SupervisorLine; fl?: FleetlogBadge }) {
   const sw = sup && !l.point ? SUPERVISOR_WORDS[sup.state] : undefined;
   const onNow = !l.out && (l.onSite ?? l.date >= today); // still on site, not a missing sign-out
   const noOut = !l.out && !onNow;
@@ -109,6 +114,7 @@ function Entry({ l, today, showSite = true, sup }: { l: TimesheetLine; today: st
           {sw.text}{sup?.by && sup.state !== "NOT_APPROVED" ? ` (${sup.by.split(" ")[0]})` : ""}
         </div>
       )}
+      {fl && <div className="mt-0.5"><FleetlogChip badge={fl} small /></div>}
     </div>
   );
 }
@@ -296,7 +302,7 @@ export function SiteView({ data, search, emptyText = "No staff sign-ins this wee
                     {data.days.map((d) => (
                       <td key={d} className="w-32 space-y-1 px-1.5 py-1.5">
                         {p.lines.filter((l) => l.date === d).map((l) => (
-                          <Entry key={l.attendanceId} l={l} today={data.today} showSite={false} sup={data.supervisor?.[l.attendanceId]} />
+                          <Entry key={l.attendanceId} l={l} today={data.today} showSite={false} sup={data.supervisor?.[l.attendanceId]} fl={data.fleetlog?.[l.attendanceId]} />
                         ))}
                         {p.tips.filter((r) => r.date === d).map((r) => <TipRunChip key={r.tipRunId} r={r} />)}
                         {p.travel.filter((t) => t.date === d).map((t) => <TravelChip key={t.legId} t={t} />)}
@@ -371,7 +377,7 @@ export function PersonView({ data, search, emptyText = "No staff sign-ins this w
               {data.days.map((d) => (
                 <td key={d} className="w-32 space-y-1 px-1.5 py-1.5">
                   {(p.days[d] ?? []).map((l) => (
-                    <Entry key={l.attendanceId} l={l} today={data.today} sup={data.supervisor?.[l.attendanceId]} />
+                    <Entry key={l.attendanceId} l={l} today={data.today} sup={data.supervisor?.[l.attendanceId]} fl={data.fleetlog?.[l.attendanceId]} />
                   ))}
                   {(p.tipRuns?.[d] ?? []).map((r) => <TipRunChip key={r.tipRunId} r={r} />)}
                   {(p.travel?.[d] ?? []).map((t) => <TravelChip key={t.legId} t={t} />)}

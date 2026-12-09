@@ -10,6 +10,8 @@ import TravelLegs from "@/components/attendance/TravelLegs";
 import TipRuns from "@/components/attendance/TipRuns";
 import SigninMessagesPanel from "@/components/attendance/SigninMessagesPanel";
 import PhonesPanel from "@/components/attendance/PhonesPanel";
+import FleetlogPanel from "@/components/fleetlog/FleetlogPanel";
+import type { FleetlogBadge } from "@/lib/fleetlog/rules";
 import type { AttendanceData, AttendanceJob } from "@/components/attendance/types";
 import { flagSummary, type SigninFlagSummary } from "@/lib/signinFlags";
 import { isMarked, unexplained } from "@/lib/absence/rules";
@@ -58,13 +60,20 @@ export default function AttendancePage() {
   const [projects, setProjects] = useState<{ id: string; name: string; status: string }[]>([]);
   const [vehicles, setVehicles] = useState<ResourceDTO[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [fleetlog, setFleetlog] = useState<Record<string, FleetlogBadge>>({});
 
   const load = useCallback(async () => {
     const res = await apiFetch(`/api/attendance?date=${date}`);
     if (!res.ok) return setError(res.status === 403 ? "Sign-ins are for managers." : "Couldn't load sign-ins.");
     setError(null);
     setData(await res.json());
-  }, [date]);
+    // Fleetlog marks on the truck sign-ins (9 Dec 2026, read only): Managers / Admins - a refusal (the coordinator,
+    // Operations AI) just means no marks.
+    if (canEdit) {
+      const fl = await apiFetch(`/api/fleetlog/signins?date=${date}`).catch(() => null);
+      setFleetlog(fl?.ok ? ((await fl.json()).badges ?? {}) : {});
+    }
+  }, [date, canEdit]);
   useEffect(() => {
     load();
   }, [load]);
@@ -165,7 +174,7 @@ export default function AttendancePage() {
               {filter && pointsShown.length === 0 && jobsShown.length === 0 && <p className="text-sm text-gray-500">Nothing to show for this day.</p>}
               {pointsShown.length > 0 && <h2 className="text-sm font-semibold text-gray-200">Office, yard &amp; trucks</h2>}
               {pointsShown.map((j) => (
-                <AttendanceJobCard key={j.id} job={j} date={date} filtered={!!filter} canEdit={canEdit} canMark={canMark} canRemove={isAdmin} people={people} handover={null} onChanged={load} />
+                <AttendanceJobCard key={j.id} job={j} date={date} filtered={!!filter} canEdit={canEdit} canMark={canMark} canRemove={isAdmin} people={people} handover={null} onChanged={load} fleetlog={fleetlog} />
               ))}
               {(!filter || jobsShown.length > 0) && <h2 className="pt-3 text-sm font-semibold text-gray-200">Sites</h2>}
               {!filter && data.jobs.length === 0 && <p className="text-sm text-gray-500">No jobs on the board for this day.</p>}
@@ -185,6 +194,7 @@ export default function AttendancePage() {
                     handover={h ? { name: h.resource?.name ?? "someone", expiresAt: h.expiresAt } : null}
                     onChanged={load}
                     supervisor={data.supervisor}
+                    fleetlog={fleetlog}
                   />
                   {/* Regional travel legs for this job (2 Nov 2026) */}
                   {!filter && <TravelLegs legs={(data.travel ?? []).filter((t) => t.jobId === j.id)} canEdit={canEdit} onChanged={load} />}
@@ -210,6 +220,8 @@ export default function AttendancePage() {
               <PosterPanel projects={projects} vehicles={vehicles} posters={data.posters} canEdit={canEdit} onChanged={load} />
               {/* Phone binding (30 Nov 2026): who each crew phone is set up for; Managers / Admins release one. */}
               <PhonesPanel canEdit={canEdit} />
+              {/* Fleetlog (truck GPS), read only (9 Dec 2026): Managers / Admins; hides itself for anyone else. */}
+              {canEdit && <FleetlogPanel date={date} />}
             </div>
           </div>
         </>

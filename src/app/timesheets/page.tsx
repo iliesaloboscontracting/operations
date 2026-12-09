@@ -40,7 +40,12 @@ export default function TimesheetsPage() {
     const d = await res.json();
     setData(d);
     shown(d.weekStart);
-  }, [week, shown]);
+    // Fleetlog marks on truck sign-ins (9 Dec 2026, read only): Managers / Admins only - anyone else just gets none.
+    if (canEdit && !timesheetsOnly) {
+      const fl = await apiFetch(`/api/fleetlog/week?week=${d.weekStart}`).catch(() => null);
+      if (fl?.ok) { const b = await fl.json(); setData((x) => (x && x.weekStart === b.weekStart ? { ...x, fleetlog: b.badges ?? {} } : x)); }
+    }
+  }, [week, shown, canEdit, timesheetsOnly]);
   useEffect(() => {
     if (ready) load();
   }, [load, ready]);
