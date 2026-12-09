@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, ChevronLeft, Loader2, Send, X } from "lucide-react";
 import { serverErrorMessage } from "@/lib/apiFetch";
 import { mediaIdOf } from "@/lib/media/rules";
@@ -18,12 +18,17 @@ import type { LinkJobDTO, LinkViewDTO } from "@/lib/siteDocs/store";
 // the law classes as NOTIFIABLE shows the red SafeWork NSW box and asks "Has SafeWork been called?". A report that isn't
 // notifiable shows no SafeWork box, question or wording at all. Nobody is contacted automatically.
 // The supervisor signs, then Send. After that this phone only ever shows "Sent - INC-0004", the date and the type.
+// IL-004 (Ilies approved 9 Dec 2026): what's typed is kept in this tab's sessionStorage (never the signature) so a reload
+// - e.g. after "This form was updated - reload the page" - doesn't lose it; it's cleared once the report is sent.
 
 const nowLocal = () => {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date()).map((x) => [x.type, x.value]));
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
 };
 const select = input;
+const draftKeyOf = (jobId: string) => `lobos.incidentDraft.${jobId}`;
+const str = (x: unknown) => (typeof x === "string" ? x : "");
+const strs = (x: unknown) => (Array.isArray(x) ? x.filter((v): v is string => typeof v === "string").slice(0, 60) : []);
 
 export default function IncidentForm({ api, view, job, onCancel, onSent }: { api: string; view: LinkViewDTO; job: LinkJobDTO; onCancel: () => void; onSent: (n: { number: string }) => void }) {
   const [type, setType] = useState("");
@@ -44,6 +49,27 @@ export default function IncidentForm({ api, view, job, onCancel, onSent }: { api
   const [sig, setSig] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // IL-004: the draft - read once when the form opens, then kept up to date; cleared after a successful Send.
+  const draftKey = draftKeyOf(job.id);
+  const [restored, setRestored] = useState(false);
+  const sent = useRef(false);
+  useEffect(() => {
+    try {
+      const d = JSON.parse(window.sessionStorage.getItem(draftKey) ?? "null") as Record<string, unknown> | null;
+      if (d && typeof d === "object" && d.v === 1) {
+        const crewIds = new Set(job.crew.map((c) => c.id));
+        setType(str(d.type)); setTreatment(str(d.treatment)); setBodyPart(str(d.bodyPart)); if (str(d.when)) setWhen(str(d.when));
+        setLocation(str(d.location)); setPeople(strs(d.people).filter((x) => crewIds.has(x))); setOthers(str(d.others)); setWhat(str(d.what));
+        setAction(str(d.action)); setWitnesses(str(d.witnesses)); setS36(strs(d.s36)); setS37(strs(d.s37)); setSafework(str(d.safework)); setPhotos(strs(d.photos));
+      }
+    } catch { /* no draft, or this browser keeps none */ }
+    setRestored(true);
+  }, [draftKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const draftJson = JSON.stringify({ v: 1, type, treatment, bodyPart, when, location, people, others, what, action, witnesses, s36, s37, safework, photos });
+  useEffect(() => {
+    if (!restored || sent.current) return;
+    try { window.sessionStorage.setItem(draftKey, draftJson); } catch { /* full or off - typing still works */ }
+  }, [restored, draftKey, draftJson]);
   const real = (xs: string[]) => xs.filter((x) => x !== NONE_OF_THESE);
   const notifiable = classifyIncident({ treatment, s36: real(s36), s37: real(s37) }).cls === "NOTIFIABLE";
   // Tick one: "None of these" stands alone; any other tick clears it.
@@ -68,6 +94,8 @@ export default function IncidentForm({ api, view, job, onCancel, onSent }: { api
     setBusy(false);
     if (!r) return setError("Couldn't send - no signal? Nothing was lost - try again.");
     if (!r.ok) return setError(await serverErrorMessage(r, "Couldn't send - try again."));
+    sent.current = true;
+    try { window.sessionStorage.removeItem(draftKey); } catch { /* none kept */ }
     onSent((await r.json()).incident);
   }
 

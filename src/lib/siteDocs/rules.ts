@@ -426,7 +426,11 @@ export type IncidentInput = {
   s36: string[]; s37: string[]; lawClass: LawClass; lawReasons: string[];
 };
 // "2026-11-25T14:30" (Sydney) -> a Date, via the caller's converter (lib/shiftTimes.ts fromSydneyLocal on the server).
+export const FORM_UPDATED = "This form was updated - reload the page and fill it in again.";
 export function parseIncident(b: Record<string, unknown>, now: Date, fromLocal: (s: string) => Date | null): IncidentInput | Err {
+  // IL-004: a phone still showing the form from before 9 Dec 2026 sends neither legal question - tell it to reload (the
+  // new form keeps what was typed in the tab, so nothing is lost).
+  if (b.s36 === undefined && b.s37 === undefined) return { error: FORM_UPDATED };
   if (!isId(b.jobId)) return { error: "Which job is it for?" };
   if (!INCIDENT_TYPES.some((t) => t.key === b.type)) return { error: "Pick the type." };
   if (!TREATMENTS.some((t) => t.key === b.treatment)) return { error: "Pick the treatment (None if there was none)." };

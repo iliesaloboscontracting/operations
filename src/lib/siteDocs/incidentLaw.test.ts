@@ -9,7 +9,7 @@ import {
   NONE_OF_THESE, REGULATOR_KINDS, S36_ITEMS, S37_ITEMS, classWords, classifyIncident, incidentEmail, incidentMailto, injuryRecorded, lawSections,
   notifiableAlertsOn, readLawList,
 } from "./incidentLaw";
-import { incidentAlert, notifiableAlert, notifiableRecipients, parseRegulator } from "./rules";
+import { FORM_UPDATED, incidentAlert, notifiableAlert, notifiableRecipients, parseIncident, parseRegulator } from "./rules";
 import { OWNER_EMAIL } from "../owner";
 import { assertNoMoney } from "../moneyGuard";
 
@@ -204,4 +204,17 @@ test("a minor report carries no SafeWork wording: the phone shows the box only w
   assert.match(ui, /\{notifiable && \(\s*<div className="keep mb-4 border-2 border-red-700/, "the notifiable banner");
   assert.match(ui, /"Handled in-house"/);
   assert.match(ui, /\{d\.regulator && <RegulatorForm/, "the SafeWork record only when the server sends one (notifiable)");
+});
+
+// ---------- IL-004: a stale phone page ----------
+
+test("IL-004: a send with neither legal question is from the old page - reload; the new form keeps its draft in the tab", () => {
+  const body = { jobId: "cm00000000000000000000001", type: "NEAR_MISS", treatment: "NONE", bodyPart: "Not applicable", occurredAt: "2026-12-09T13:00", location: "RC", people: [], whatHappened: "RC something happened", immediateAction: "RC done", signature: "x" };
+  assert.equal(err(parseIncident(body, NOW, local)), FORM_UPDATED);
+  assert.equal(FORM_UPDATED, "This form was updated - reload the page and fill it in again.");
+  assert.notEqual(err(parseIncident({ ...body, s36: ["NONE"] }, NOW, local)), FORM_UPDATED, "one of them sent = the new form (its own message)");
+  const form = readFileSync(path.join(__dirname, "..", "..", "components", "site", "IncidentForm.tsx"), "utf8");
+  assert.match(form, /window\.sessionStorage\.setItem\(draftKey, draftJson\)/);
+  assert.match(form, /sent\.current = true;\s*try \{ window\.sessionStorage\.removeItem\(draftKey\); \}/, "cleared after a successful Send");
+  assert.doesNotMatch(form.match(/const draftJson = JSON\.stringify\(\{[^}]*\}\)/)?.[0] ?? "x sig", /sig/, "the signature is never kept");
 });

@@ -484,6 +484,7 @@ export default {
       const nI = await db.incidentReport.count();
       // Classed by the law (9 Dec 2026): the legal questions answered; a dangerous incident says which; a NOTIFIABLE one
       // needs the box shown and the answer.
+      { const old = await inc(L.sup, { s36: undefined, s37: undefined }); t.ok(old.status === 400 && old.body?.error === "This form was updated - reload the page and fill it in again.", "IL-004: a page from before the legal questions is told to reload", String(old.status)); }
       t.status((await inc(L.sup, { s36: undefined })).status, 400, "the s36 question not answered");
       t.status((await inc(L.sup, { s37: ["NONE", "ELECTRIC_SHOCK"] })).status, 400, "\"None of these\" with another tick");
       t.status((await inc(L.sup, { type: "DANGEROUS" })).status, 400, "a dangerous incident that doesn't say which");
