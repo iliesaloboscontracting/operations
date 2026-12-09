@@ -57,14 +57,23 @@ export function supplierMatches(vendor: string | null | undefined, tipSite: stri
 export type InvoiceForMatch = { id: string; projectId: string; vendor: string; weekEnding: string; periodFrom: string | null; periodTo: string | null; docketNos: string[] };
 export type DocketForMatch = { id: string; projectId: string | null; docketNo: string | null; tipSite: string | null; day: string; invoicedCostId: string | null };
 
+// The number without the weighbridge's ticket suffix that site dockets carry and invoices leave off
+// (10 Dec 2026 tracking audit: BM "BMW0441340-1", MDR "50041532-MET.0", Empire "WB56870/1" - they never
+// matched, so the docket's estimate and the invoice were both counted). Only a short suffix after a
+// number of 4+ digits: "A-101" stays "A101".
+export const docketBase = (s: string | null | undefined) => {
+  const m = /^(.*\d{4,})[-/][A-Za-z0-9.]{1,6}$/.exec((s ?? "").trim());
+  return normDocket(m ? m[1] : s);
+};
+
 // The dockets one tip invoice bills. With docket numbers: those dockets on the same job (numbers
 // are the strongest evidence). Without: same job, supplier ~ tip site, dated inside the invoice's
 // period - or the 35 days up to the invoice date when it has none. Dockets already matched to
 // another invoice are never taken.
 export function matchInvoice(inv: InvoiceForMatch, dockets: DocketForMatch[]): string[] {
   const free = dockets.filter((d) => d.projectId === inv.projectId && (d.invoicedCostId == null || d.invoicedCostId === inv.id));
-  const nos = new Set(inv.docketNos.map(normDocket).filter(Boolean));
-  if (nos.size) return free.filter((d) => nos.has(normDocket(d.docketNo))).map((d) => d.id);
+  const nos = new Set(inv.docketNos.flatMap((n) => [normDocket(n), docketBase(n)]).filter(Boolean));
+  if (nos.size) return free.filter((d) => nos.has(normDocket(d.docketNo)) || nos.has(docketBase(d.docketNo))).map((d) => d.id);
   const from = inv.periodFrom ?? addDays(inv.weekEnding, -UNINVOICED_AFTER_DAYS);
   const to = inv.periodTo ?? inv.weekEnding;
   return free.filter((d) => d.day >= from && d.day <= to && supplierMatches(inv.vendor, d.tipSite)).map((d) => d.id);
