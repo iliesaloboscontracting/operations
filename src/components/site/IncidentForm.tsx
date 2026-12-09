@@ -7,7 +7,7 @@ import { mediaIdOf } from "@/lib/media/rules";
 import MediaUpload from "./MediaUpload";
 import SignaturePad from "./SignaturePad";
 import { card, h2, input, primary } from "./CrewSignOn";
-import { BODY_PARTS, INCIDENT_TYPES, LIMITS, SAFEWORK_ANSWERS, SAFEWORK_PROMPT, TREATMENTS } from "@/lib/siteDocs/rules";
+import { BODY_PARTS, INCIDENT_TYPES, LIMITS, MANAGEMENT_ANSWERS, MANAGEMENT_PROMPT, TREATMENTS } from "@/lib/siteDocs/rules";
 import { NONE_OF_THESE, S36_ITEMS, S37_ITEMS, classifyIncident, otherLines } from "@/lib/siteDocs/incidentLaw";
 import type { LinkJobDTO, LinkViewDTO } from "@/lib/siteDocs/store";
 
@@ -15,8 +15,9 @@ import type { LinkJobDTO, LinkViewDTO } from "@/lib/siteDocs/store";
 // when (default now), where, who (today's crew on the job, plus others typed), what happened, what was done straight
 // away, witnesses, optional photos. Since 9 Dec 2026 it asks the legal questions (WHS Act ss35-37, lib/siteDocs/
 // incidentLaw.ts): "Did it involve any of these?" (death + s36) and "Did any of these happen?" (s37), and only a report
-// the law classes as NOTIFIABLE shows the red SafeWork NSW box and asks "Has SafeWork been called?". A report that isn't
-// notifiable shows no SafeWork box, question or wording at all. Nobody is contacted automatically.
+// the law classes as NOTIFIABLE shows the red box - "Call management now - management notifies SafeWork" (Ilies, 9 Dec
+// 2026: "management"; no SafeWork phone number on the link) - and asks "Management told?" Yes / Not yet. A report that
+// isn't notifiable shows no box, question or SafeWork wording at all. Nobody is contacted automatically.
 // The supervisor signs, then Send. After that this phone only ever shows "Sent - INC-0004", the date and the type.
 // IL-004 (Ilies approved 9 Dec 2026): what's typed is kept in this tab's sessionStorage (never the signature) so a reload
 // - e.g. after "This form was updated - reload the page" - doesn't lose it; it's cleared once the report is sent.
@@ -61,7 +62,7 @@ export default function IncidentForm({ api, view, job, onCancel, onSent }: { api
         const crewIds = new Set(job.crew.map((c) => c.id));
         setType(str(d.type)); setTreatment(str(d.treatment)); setBodyPart(str(d.bodyPart)); if (str(d.when)) setWhen(str(d.when));
         setLocation(str(d.location)); setPeople(strs(d.people).filter((x) => crewIds.has(x))); setOthers(str(d.others)); setWhat(str(d.what));
-        setAction(str(d.action)); setWitnesses(str(d.witnesses)); setS36(strs(d.s36)); setS37(strs(d.s37)); setSafework(str(d.safework)); setPhotos(strs(d.photos)); setInjured(strs(d.injured));
+        setAction(str(d.action)); setWitnesses(str(d.witnesses)); setS36(strs(d.s36)); setS37(strs(d.s37)); setSafework(MANAGEMENT_ANSWERS.some((a) => a.key === d.safework) ? str(d.safework) : ""); setPhotos(strs(d.photos)); setInjured(strs(d.injured));
       }
     } catch { /* no draft, or this browser keeps none */ }
     setRestored(true);
@@ -85,7 +86,7 @@ export default function IncidentForm({ api, view, job, onCancel, onSent }: { api
     : s36.length === 0 ? "Did it involve any of these? Tick them, or None of these." : s37.length === 0 ? "Did any of these happen? Tick them, or None of these."
     : type === "DANGEROUS" && real(s37).length === 0 ? "Which dangerous incident was it? Tick it in the list."
     : !when ? "When did it happen?" : location.trim().length < 2 ? "Where on site?" : what.trim().length < 10 ? "What happened? A few words at least."
-    : action.trim().length < 2 ? "What was done straight away?" : notifiable && !safework ? "Has SafeWork been called?" : uploading ? "Wait for the photos to finish sending."
+    : action.trim().length < 2 ? "What was done straight away?" : notifiable && !safework ? "Management told? Yes or Not yet." : uploading ? "Wait for the photos to finish sending."
     : !sig ? "Sign it as the supervisor." : null;
 
   async function send() {
@@ -203,11 +204,11 @@ export default function IncidentForm({ api, view, job, onCancel, onSent }: { api
 
       {notifiable && (
         <section className="rounded-2xl border-2 border-red-500 bg-red-900/40 p-4" role="alert">
-          <h2 className="mb-2 flex items-center gap-2 text-lg font-bold text-red-100"><AlertTriangle size={22} /> SafeWork NSW</h2>
-          <p className="text-base font-semibold text-red-50">{SAFEWORK_PROMPT}</p>
-          <p className="mt-3 text-sm text-red-100">Has SafeWork been called?</p>
+          <h2 className="mb-2 flex items-center gap-2 text-lg font-bold text-red-100"><AlertTriangle size={22} /> Call management now</h2>
+          <p className="text-base font-semibold text-red-50">{MANAGEMENT_PROMPT}</p>
+          <p className="mt-3 text-sm text-red-100">Management told?</p>
           <div className="mt-2 space-y-2">
-            {SAFEWORK_ANSWERS.map((a) => (
+            {MANAGEMENT_ANSWERS.map((a) => (
               <button key={a.key} type="button" aria-pressed={safework === a.key} onClick={() => setSafework(a.key)}
                 className={`flex min-h-[3.25rem] w-full items-center gap-3 rounded-xl border px-3 text-left text-sm font-semibold ${safework === a.key ? "border-white bg-white/15 text-white" : "border-red-400/60 text-red-100"}`}>
                 <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${safework === a.key ? "border-white bg-white text-red-700" : "border-red-300"}`}>{safework === a.key && <Check size={16} />}</span>

@@ -1150,8 +1150,12 @@ business, without becoming unnecessarily complicated.
   WHS Act 2011 (NSW) ss35-37): treatment None / First aid / Doctor or clinic (not admitted) / Admitted to hospital
   (in-patient) / Lost time; two tick lists replace the old "serious" tick - "Did it involve any of these?" (death + the
   s36 list) and "Did any of these happen?" (the s37 dangerous incidents, asked on every type; a Dangerous type must tick
-  one). NOTIFIABLE (death / serious injury or illness / dangerous incident) only then shows the red SafeWork NSW box and
-  records the answer (Yes / Not yet / Not needed); NOT_NOTIFIABLE (first aid, a doctor visit, lost time on their own)
+  one). NOTIFIABLE (death / serious injury or illness / dangerous incident) only then shows the red box and records the
+  answer. **Who calls SafeWork (Ilies, 9 Dec 2026: "management"):** the box says "This may be a notifiable incident.
+  Call management now - management notifies SafeWork. Don't disturb the site until management says so." and asks
+  "Management told?" Yes / Not yet (keys TOLD / NOT_TOLD in `safeworkCalled`; the old YES / NOT_YET / NOT_NEEDED are
+  refused on new reports, and an old report shows its stored SafeWork answer as stored); **no SafeWork phone number
+  anywhere on the link**; the office's regulator record is unchanged. NOT_NOTIFIABLE (first aid, a doctor visit, lost time on their own)
   carries no SafeWork wording anywhere - "Handled in-house". Every electric shock is notifiable until Ilies decides
   otherwise (ELV / static). Stored: `form` = LAW_2026_12, `lawClass`, `lawReasons`, `s36Items`, `s37Items` (nullable).
   **IL-002 (Ilies approved 9 Dec 2026):** a report from the old form (those fields null) shows its old labels and is
@@ -1169,7 +1173,7 @@ business, without becoming unnecessarily complicated.
   link gets number, date and type only and can't read its photo back (neither route). Follow-up = append-only
   `IncidentEvent` (Open -> Investigating -> Closed, reopen with why). Two report layouts on the page and the A4 print:
   minor ("Handled in-house", numbered sections, the Lobos header) and notifiable (its own layout, the class and sections,
-  the supervisor's SafeWork answer, and a **Regulator notification** section the office fills in - append-only
+  the supervisor's answer, and a **Regulator notification** section the office fills in - append-only
   `IncidentRegulatorEvent`, who and when on every entry: when notified and by whom, reference number, site preserved
   (what was disturbed and why, s39), inspector attended (when), written notice within 48 h if requested (s38) and when
   sent; 409 on a minor report; no "$", UNSAFE_TEXT refused; IL-006: 16 KB body, conditional on the entry the page saw

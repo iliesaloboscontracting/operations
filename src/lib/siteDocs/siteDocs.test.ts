@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import {
-  BODY_PARTS, INCIDENT_TYPES, LIMITS, PRESTART_TOPICS, SAFEWORK_PROMPT, TREATMENTS, allDifferent, alertRecipients, allocateNumber, crewList, currentSwms,
+  BODY_PARTS, INCIDENT_TYPES, LIMITS, MANAGEMENT_PROMPT, PRESTART_TOPICS, TREATMENTS, safeworkLabel, allDifferent, alertRecipients, allocateNumber, crewList, currentSwms,
   fileHeaders, incidentAlert, incidentEvent, incidentNo, incidentStatus, linkMayUse, linkSafe, mayOpenIncidents, mayReadIncidents, mayReadSiteDocs, mayUpdateIncidents, mondayOf,
   parseArchive, parseFileMeta, parseIncident, parseRecord, parseSignOn, parseTopic, personKey, pickCrew, pickable, safeFileName, siteDocsOn, weekOf,
   lateSignOnJobs, newSwmsAlert, newSwmsRecipients, scrubbedError, signedAfterSignOut,
@@ -112,18 +112,21 @@ test("the SafeWork prompt: only when the law classes it NOTIFIABLE (9 Dec 2026) 
   const ok = (x: Record<string, unknown>) => parseIncident(incident(x), NOW, local) as { notifiable: boolean; promptShown: boolean; safeworkCalled: string | null; lawClass: string; lawReasons: string[]; serious: boolean; s36: string[]; s37: string[] };
   // Minor: first aid, a doctor visit, lost time, a near miss - NOT notifiable, no box, no answer kept even if sent.
   for (const x of [{ treatment: "FIRST_AID", type: "INJURY", bodyPart: "Hand" }, { treatment: "MEDICAL", type: "INJURY", bodyPart: "Hand" }, { treatment: "LOST_TIME", type: "INJURY", bodyPart: "Knee" }, {}]) {
-    const r = ok({ ...x, promptShown: true, safeworkCalled: "YES" });
+    const r = ok({ ...x, promptShown: true, safeworkCalled: "TOLD" });
     assert.ok(!err(r), err(r) ?? "");
     assert.deepEqual([r.lawClass, r.notifiable, r.promptShown, r.safeworkCalled, r.serious], ["NOT_NOTIFIABLE", false, false, null, false], JSON.stringify(x));
   }
   // Notifiable: the box must have been shown, and the answer is kept.
-  assert.equal(err(parseIncident(incident({ treatment: "ADMITTED", type: "INJURY" }), NOW, local)), "Read the SafeWork box first.");
-  assert.match(err(parseIncident(incident({ type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], promptShown: true }), NOW, local)) ?? "", /Has SafeWork been called/);
+  assert.equal(err(parseIncident(incident({ treatment: "ADMITTED", type: "INJURY" }), NOW, local)), "Read the red box first.");
+  assert.equal(err(parseIncident(incident({ type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], promptShown: true }), NOW, local)), "Management told? Yes or Not yet.");
   for (const a of ["YES", "NOT_YET", "NOT_NEEDED"]) {
+    assert.equal(err(parseIncident(incident({ type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], promptShown: true, safeworkCalled: a }), NOW, local)), "Management told? Yes or Not yet.", `the old answer ${a} isn't taken on a new report`);
+  }
+  for (const a of ["TOLD", "NOT_TOLD"]) {
     const r = ok({ type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], promptShown: true, safeworkCalled: a });
     assert.deepEqual([r.lawClass, r.notifiable, r.promptShown, r.safeworkCalled, r.lawReasons], ["NOTIFIABLE", true, true, a, ["DANGEROUS_INCIDENT"]]);
   }
-  const amp = ok({ type: "INJURY", treatment: "FIRST_AID", s36: ["AMPUTATION"], promptShown: true, safeworkCalled: "NOT_YET" });
+  const amp = ok({ type: "INJURY", treatment: "FIRST_AID", s36: ["AMPUTATION"], promptShown: true, safeworkCalled: "NOT_TOLD" });
   assert.deepEqual([amp.lawClass, amp.serious, amp.s36], ["NOTIFIABLE", true, ["AMPUTATION"]], "s36 item = serious, whatever the treatment");
   // The questions must be answered; "None of these" stands alone; a dangerous incident says which.
   assert.match(err(parseIncident(incident({ s36: [] }), NOW, local)) ?? "", /Did it involve any of these/);
@@ -133,7 +136,14 @@ test("the SafeWork prompt: only when the law classes it NOTIFIABLE (9 Dec 2026) 
   assert.equal(err(parseIncident(incident({ type: "DANGEROUS" }), NOW, local)), "Which dangerous incident was it? Tick it in the list.");
   // The old "serious" tick means nothing now.
   assert.equal(ok({ serious: true }).notifiable, false);
-  assert.ok(SAFEWORK_PROMPT.includes("notifiable incident under the WHS Act") && SAFEWORK_PROMPT.includes("SafeWork NSW"));
+  // WHO CALLS SAFEWORK (Ilies, 9 Dec 2026: "management"): the phone's red box, and no SafeWork phone number on the link.
+  assert.equal(MANAGEMENT_PROMPT, "This may be a notifiable incident. Call management now - management notifies SafeWork. Don't disturb the site until management says so.");
+  const form = readFileSync(path.join(__dirname, "..", "..", "components", "site", "IncidentForm.tsx"), "utf8");
+  assert.doesNotMatch(form + MANAGEMENT_PROMPT, /13 ?10 ?50|131050|SAFEWORK_ANSWERS|Has SafeWork been called/);
+  assert.match(form, /Management told\?/);
+  // The office sees the new answer; an old report shows its stored SafeWork answer as stored.
+  assert.deepEqual([safeworkLabel("TOLD"), safeworkLabel("NOT_TOLD"), safeworkLabel(null)], ["Management told: Yes", "Management told: Not yet", "-"]);
+  assert.equal(safeworkLabel("NOT_NEEDED"), "SafeWork called (asked on the earlier form): Not needed");
 
   // Never contacts anyone: nothing in the feature calls out except the phone pushes.
   for (const f of filesUnder(__dirname)) assert.doesNotMatch(readFileSync(f, "utf8"), /safework\.nsw|fetch\(\s*["'`]https?:|nodemailer|sendMail/i, path.basename(f));

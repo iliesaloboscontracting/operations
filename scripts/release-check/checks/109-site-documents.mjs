@@ -523,10 +523,11 @@ export default {
         t.ok(po.status === 302 && /no-store/.test(po.headers.get("cache-control") ?? ""), "the owner opens the photo (a no-store redirect)", `${po.status}`);
         t.status(await c.get(`/api/directors/incidents/${iid}/photo/${photoId}`, "MANAGER"), 403, "a Manager can't");
       }
-      const i2 = await inc(L.handover, { type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], promptShown: true, safeworkCalled: "NOT_YET", whatHappened: `RC shock words ${tag}: tingle from a lead` });
+      const i2 = await inc(L.handover, { type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], promptShown: true, safeworkCalled: "NOT_TOLD", whatHappened: `RC shock words ${tag}: tingle from a lead` });
       t.status(i2.status, 201, "an electric shock with the SafeWork box shown and answered (hand-over link)");
       const row2 = await db.incidentReport.findFirst({ where: { number: Number((i2.body?.incident?.number ?? "INC-0").slice(4)) } });
-      t.ok(row2?.notifiable === true && row2.promptShown === true && row2.safeworkCalled === "NOT_YET" && row2.linkKind === "HANDOVER", "the prompt and the answer are recorded");
+      t.ok(row2?.notifiable === true && row2.promptShown === true && row2.safeworkCalled === "NOT_TOLD" && row2.linkKind === "HANDOVER", "the prompt and the answer (Management told? Not yet) are recorded");
+      t.status((await inc(L.handover, { type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], promptShown: true, safeworkCalled: "NOT_NEEDED" })).status, 400, "...the old SafeWork answers aren't taken on a new report");
       t.ok(row2?.lawClass === "NOTIFIABLE" && row2.lawReasons === JSON.stringify(["DANGEROUS_INCIDENT"]) && row2.s37Items === JSON.stringify(["ELECTRIC_SHOCK"]) && row2.s36Items === "[]", "NOTIFIABLE - dangerous incident (electric shock), stored with its answers");
       const iid2 = row2?.id ?? "-";
       // A lost-time injury is NOT notifiable by the law: no box, no answer kept even when the phone sends one.
@@ -552,6 +553,7 @@ export default {
       t.status(await c.post(`/api/directors/incidents/${oldRow.id}/regulator`, "OWNER", { kind: "REFERENCE", text: "RC-OLD" }), 409, "...no SafeWork record until it's reclassified");
       t.status(await c.post(`/api/directors/incidents/${oldRow.id}/class`, "OWNER", { s36: ["NONE"], s37: ["SPILL"], reason: `RC classed under the law ${tag}`, basedOn: null }), 201, "...reclassified under the law (notifiable)");
       const oldD2 = (await c.json(`/api/directors/incidents/${oldRow.id}`, "COORDINATOR")).body?.incident;
+      t.ok(oldD2?.safework === "SafeWork called (asked on the earlier form): Not needed", "...an old report keeps its stored SafeWork answer, shown as stored", String(oldD2?.safework));
       t.ok(oldD2?.kind === "NOTIFIABLE" && !!oldD2.regulator && /\nNotifiable: Yes$/.test(oldD2.email?.body ?? "") && oldD2.sentAs?.classLabel?.startsWith("Sent on the old form"), "...then it's notifiable: the SafeWork record opens, the email says Yes", JSON.stringify({ k: oldD2?.kind }));
       const lv = await call("GET", L.sup, "/documents");
       t.ok(lv.body?.incidents?.some?.((x) => x.number === num1) && lv.body.incidents.every((x) => Object.keys(x).sort().join() === "day,number,sentAt,type") && !lv.text.includes(`RC secret words ${tag}`), "the link's list: number, date and type only - never the words");
@@ -596,6 +598,7 @@ export default {
         const nf = (await c.json(`/api/directors/incidents/${iid2}`, "COORDINATOR")).body?.incident;
         t.ok(nf?.kind === "NOTIFIABLE" && nf.classWords === "dangerous incident (electric shock)" && nf.lawSections === "s37(e)" && nf.regulator && /\nPerson\(s\) injured: None\nNotifiable: Yes$/.test(nf.email?.body ?? ""),
           "the notifiable report: its class, s37(e), the regulator record, email Notifiable: Yes with nobody injured", JSON.stringify({ k: nf?.kind, c: nf?.classWords, s: nf?.lawSections }));
+        t.ok(nf?.safework === "Management told: Not yet", "the supervisor's answer: Management told? Not yet", String(nf?.safework));
         const rApi = `/api/directors/incidents/${iid2}/regulator`;
         t.status(await c.post(rApi, "COORDINATOR", { kind: "NOTIFIED", at: sydLocal(-30), text: "RC Coordinator", basedOn: null }), 201, "the COORDINATOR records when SafeWork was notified and by whom");
         t.status(await c.post(rApi, "DIRECTOR", { kind: "NOTIFIED", at: sydLocal(-20), text: "RC Director", basedOn: null }), 409, "IL-006: a page that didn't see that entry is told it just changed");
@@ -882,7 +885,7 @@ export default {
       const src = (rel) => { try { return readFileSync(path.join(c.p.appDir, rel), "utf8"); } catch { return ""; } };
       t.ok(/info\.siteDocs && \(info\.kind === "SUPERVISOR" \|\| info\.kind === "HANDOVER"\)/.test(src("src/app/site/[token]/page.tsx")), "the tile shows on supervisor and hand-over links only (source)");
       t.ok(/<SiteDocsCard \/>/.test(src("src/app/coordinator/page.tsx")) && /api\/site-documents\/files/.test(src("src/components/siteDocs/UploadForm.tsx")), "the Site documents card (upload) on the coordinator's dashboard (source)");
-      t.ok(src("src/components/site/IncidentForm.tsx").includes("SAFEWORK_PROMPT") && src("src/lib/siteDocs/rules.ts").includes("this is a notifiable incident under the WHS Act"), "the red SafeWork box wording (source)");
+      t.ok(src("src/components/site/IncidentForm.tsx").includes("MANAGEMENT_PROMPT") && src("src/lib/siteDocs/rules.ts").includes("This may be a notifiable incident. Call management now - management notifies SafeWork. Don't disturb the site until management says so.") && !/13 ?10 ?50/.test(src("src/components/site/IncidentForm.tsx") + src("src/lib/siteDocs/rules.ts")), "the red box: call management; no SafeWork phone number on the link (source)");
       t.ok(src("src/components/incidents/Incidents.tsx").includes("Old form - not classed under the law; reclassify to confirm.") && !src("src/components/incidents/Incidents.tsx").includes("SAFEWORK_PROMPT_OLD_FORM"), "IL-002: an old-form report carries no SafeWork wording (source)");
       t.ok(src("src/components/site/IncidentForm.tsx").includes("{notifiable && (") && src("src/components/site/IncidentForm.tsx").includes("classifyIncident("), "the phone shows the box only when the law classes it notifiable (source)");
 

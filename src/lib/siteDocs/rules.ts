@@ -138,20 +138,32 @@ export const BODY_PARTS = [
   "Finger(s)", "Chest", "Upper back", "Lower back", "Abdomen", "Hip / groin", "Thigh", "Knee", "Lower leg", "Ankle", "Foot",
   "Toe(s)", "Several parts", "Internal / illness", "Other",
 ] as const;
-export const SAFEWORK_ANSWERS = [
-  { key: "YES", label: "Yes - SafeWork has been called" },
-  { key: "NOT_YET", label: "Not yet" },
-  { key: "NOT_NEEDED", label: "Not needed" },
+// WHO CALLS SAFEWORK (Ilies, 9 Dec 2026: "management"): on a notifiable report the supervisor is asked "Management
+// told?" - Yes / Not yet. Management (not the supervisor) notifies SafeWork; the office records that on the report's
+// regulator record. Stored in the same column (`safeworkCalled`) with its own keys, so a report sent before this keeps
+// its stored SafeWork answer (OLD_SAFEWORK_ANSWERS) and shows it as stored.
+export const MANAGEMENT_ANSWERS = [
+  { key: "TOLD", label: "Yes - management has been told" },
+  { key: "NOT_TOLD", label: "Not yet" },
 ] as const;
+const OLD_SAFEWORK_ANSWERS: Record<string, string> = { YES: "Yes - SafeWork has been called", NOT_YET: "Not yet", NOT_NEEDED: "Not needed" };
 export const typeLabel = (k: string) => INCIDENT_TYPES.find((t) => t.key === k)?.label ?? k;
 // oldForm: a report sent before 9 Dec 2026 shows the label its phone showed.
 export const treatmentLabel = (k: string, oldForm = false) => (oldForm ? OLD_TREATMENT_LABEL[k] : undefined) ?? TREATMENTS.find((t) => t.key === k)?.label ?? k;
-export const safeworkLabel = (k: string | null) => (k ? SAFEWORK_ANSWERS.find((t) => t.key === k)?.label ?? k : "-");
-// The red SafeWork box - since 9 Dec 2026 ONLY for a report the law classes as notifiable (lib/siteDocs/incidentLaw.ts:
-// death, s36 serious injury or illness, s37 dangerous incident). A report that isn't notifiable shows no box, no question
-// and no SafeWork wording anywhere (Ilies: minor incidents are handled in-house). Nobody is ever contacted automatically
-// - the phone shows the box and records the answer.
-export const SAFEWORK_PROMPT = "From what you've ticked, this is a notifiable incident under the WHS Act - it has to be reported to SafeWork NSW straight away. Call SafeWork NSW (13 10 50) and don't disturb the site unless it's needed to make it safe or help someone. Then tell the office.";
+// The supervisor's answer on the phone, as the office sees it: "Management told: ..." (new), or the old SafeWork
+// question's stored answer, marked as such.
+export const safeworkLabel = (k: string | null) => {
+  if (!k) return "-";
+  const m = MANAGEMENT_ANSWERS.find((t) => t.key === k);
+  if (m) return `Management told: ${m.key === "TOLD" ? "Yes" : "Not yet"}`;
+  return OLD_SAFEWORK_ANSWERS[k] ? `SafeWork called (asked on the earlier form): ${OLD_SAFEWORK_ANSWERS[k]}` : k;
+};
+// The red box - ONLY for a report the law classes as notifiable (lib/siteDocs/incidentLaw.ts: death, s36 serious injury
+// or illness, s37 dangerous incident). A report that isn't notifiable shows no box, no question and no SafeWork wording
+// anywhere (Ilies: minor incidents are handled in-house). Since 9 Dec 2026 (Ilies: "management") the supervisor calls
+// management, and management notifies SafeWork - so no SafeWork phone number anywhere on the link. Nobody is ever
+// contacted automatically - the phone shows the box and records the answer.
+export const MANAGEMENT_PROMPT = "This may be a notifiable incident. Call management now - management notifies SafeWork. Don't disturb the site until management says so.";
 
 export const incidentNo = (n: number) => `INC-${String(n).padStart(4, "0")}`;
 
@@ -468,8 +480,8 @@ export function parseIncident(b: Record<string, unknown>, now: Date, fromLocal: 
   const promptShown = notifiable && b.promptShown === true;
   let safeworkCalled: string | null = null;
   if (notifiable) {
-    if (!promptShown) return { error: "Read the SafeWork box first." };
-    if (!SAFEWORK_ANSWERS.some((a) => a.key === b.safeworkCalled)) return { error: "Has SafeWork been called? Yes, Not yet or Not needed." };
+    if (!promptShown) return { error: "Read the red box first." };
+    if (!MANAGEMENT_ANSWERS.some((a) => a.key === b.safeworkCalled)) return { error: "Management told? Yes or Not yet." };
     safeworkCalled = b.safeworkCalled as string;
   }
   const rawPhotos = Array.isArray(b.photoIds) ? b.photoIds : [];

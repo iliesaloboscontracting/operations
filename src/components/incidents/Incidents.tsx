@@ -68,7 +68,7 @@ export function IncidentList({ base }: { base: string }) {
                 <span className="w-24 shrink-0 font-mono text-sm font-semibold text-gray-100">{r.number}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-semibold text-gray-100">{r.typeLabel} · {r.project}{r.jobNo ? <span className="ml-1.5 text-xs font-normal text-gray-500">{r.jobNo}</span> : null}</span>
-                  <span className="block text-xs text-gray-400">{when(r.occurredAt)} · {r.treatmentLabel} · {r.supervisor}{r.kind === "NOTIFIABLE" ? ` · ${r.classWords}` : ""}{r.notifiable ? ` · SafeWork: ${r.safework}` : ""}</span>
+                  <span className="block text-xs text-gray-400">{when(r.occurredAt)} · {r.treatmentLabel} · {r.supervisor}{r.kind === "NOTIFIABLE" ? ` · ${r.classWords}` : ""}{r.notifiable && r.safework !== "-" ? ` · ${r.safework}` : ""}</span>
                 </span>
                 <KindBadge r={r} />
                 {r.possiblyNotifiable && <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-300">Possibly notifiable - check</span>}
@@ -147,7 +147,7 @@ export function IncidentDetail({ id, back }: { id: string; back: string }) {
               <div className="font-bold text-red-700">Notifiable incident - {d.classWords}</div>
               <div className="text-xs text-gray-700">Work Health and Safety Act 2011 (NSW) s35{d.lawSections ? `, ${d.lawSections}` : ""}. SafeWork NSW must be notified immediately after becoming aware (s38); keep the site undisturbed until an inspector says otherwise (s39); keep this record for at least 5 years.</div>
               {d.phoneReportedPromptShown
-                ? <div className="mt-1">Has SafeWork been called? (supervisor, on the phone) <span className="font-semibold">{d.safework}</span> · Phone reported the SafeWork box was shown: <span className="font-semibold">yes</span></div>
+                ? <div className="mt-1">Supervisor&apos;s answer on the phone: <span className="font-semibold">{d.safework}</span> · Phone reported the SafeWork box was shown: <span className="font-semibold">yes</span> (the red &quot;call management&quot; box)</div>
                 : <div className="mt-1">Not asked on the phone - it wasn&apos;t classed notifiable when it was sent.</div>}
             </div>
           )}
