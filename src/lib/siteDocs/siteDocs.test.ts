@@ -595,9 +595,10 @@ test("SD-005: a signature made after the person signed out is flagged (nothing s
   assert.match(office, /\(await withAfterSignOut\(r\.signatures\)\)/, "the record carries it");
 });
 
-test("SD-006: the report says the phone reported the SafeWork box was shown", () => {
+test("SD-006: the report says the phone showed the 'Call management now' box", () => {
   const ui = readFileSync(path.join(__dirname, "..", "..", "components", "incidents", "Incidents.tsx"), "utf8");
-  assert.match(ui, /Phone reported the SafeWork box was shown/);
+  assert.match(ui, /Phone showed the &apos;Call management now&apos; box/);
+  assert.doesNotMatch(ui, /Phone reported the SafeWork box was shown/);
   assert.doesNotMatch(ui, /The supervisor was shown/);
   assert.match(readFileSync(path.join(__dirname, "incidents.ts"), "utf8"), /phoneReportedPromptShown: d\.promptShown/);
 });

@@ -147,7 +147,7 @@ export function IncidentDetail({ id, back }: { id: string; back: string }) {
               <div className="font-bold text-red-700">Notifiable incident - {d.classWords}</div>
               <div className="text-xs text-gray-700">Work Health and Safety Act 2011 (NSW) s35{d.lawSections ? `, ${d.lawSections}` : ""}. SafeWork NSW must be notified immediately after becoming aware (s38); keep the site undisturbed until an inspector says otherwise (s39); keep this record for at least 5 years.</div>
               {d.phoneReportedPromptShown
-                ? <div className="mt-1">Supervisor&apos;s answer on the phone: <span className="font-semibold">{d.safework}</span> · Phone reported the SafeWork box was shown: <span className="font-semibold">yes</span> (the red &quot;call management&quot; box)</div>
+                ? <div className="mt-1">Supervisor&apos;s answer on the phone: <span className="font-semibold">{d.safework}</span> · Phone showed the &apos;Call management now&apos; box: <span className="font-semibold">yes</span></div>
                 : <div className="mt-1">Not asked on the phone - it wasn&apos;t classed notifiable when it was sent.</div>}
             </div>
           )}
