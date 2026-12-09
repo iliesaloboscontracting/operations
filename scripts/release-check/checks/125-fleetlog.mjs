@@ -245,7 +245,8 @@ export default {
         t.ok([401, 403].includes(x.status), `${who} refused Refresh now`, x.status);
       }
       const coordAtt = await c.text(`/api/attendance?date=${day}`, "COORDINATOR");
-      t.ok(!/fleetlog/i.test(coordAtt.text), "the coordinator's Sign-ins data carries no Fleetlog marks", coordAtt.status);
+      // (the test trucks' own names contain "fleetlog" - look for the marks themselves)
+      t.ok(coordAtt.status === 200 && !/Confirmed by Fleetlog|No Fleetlog trips|Check: Fleetlog|"badges"/.test(coordAtt.text), "the coordinator's Sign-ins data carries no Fleetlog marks", coordAtt.status);
 
       // ---- nothing changed ----
       t.ok((await rowsNow()) === before.rows, "the four sign-ins are exactly as they were (times, status, method, updatedAt)");
