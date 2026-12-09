@@ -114,7 +114,9 @@ function rowOf(
 export async function attendanceForDate(date: string) {
   const today = todaySydney();
   const jobs = await prisma.job.findMany({
-    where: { date: new Date(date + "T00:00:00.000Z"), status: { not: "COMPLETED" }, cancelledAt: null },
+    // 9 Dec 2026 (Ilies): a Completed job still shows when anyone signed in on it - its sign-ins (open ones above all)
+    // were hidden and the office couldn't fix or delete them (Tom and Rio, Finley, 8 Dec).
+    where: { date: new Date(date + "T00:00:00.000Z"), cancelledAt: null, OR: [{ status: { not: "COMPLETED" } }, { attendances: { some: { removedAt: null } } }] },
     orderBy: [{ notRunning: "asc" }, { sortOrder: "asc" }, { createdAt: "asc" }],
     select: {
       id: true, title: true, shift: true, status: true, startTime: true, endTime: true,

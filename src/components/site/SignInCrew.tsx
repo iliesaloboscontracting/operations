@@ -14,7 +14,9 @@ type AttendanceRow = { id: string; in: string | null; out: string | null; method
 type CrewRow = { resourceId: string | null; name: string; company: string | null; allocated: boolean; attendance: AttendanceRow | null };
 // warning (11 Nov 2026): a poster sign-in with no location shared, or far from the site - "1.8 km from site".
 // notYet (19 Nov 2026): tonight's night shift before noon - no new sign-ins yet (signing out still works).
-type Job = { id: string; label: string; notYet?: string; times: string | null; qrUrl: string; crew: CrewRow[]; toConfirm: (AttendanceRow & { name: string; company: string | null; warning?: string | null })[] };
+// outOnly (9 Dec 2026): a finished job, or one he's been moved off, kept only so he can sign people out - no QR, no
+// tick in, no hand-over (the server refuses them too).
+type Job = { id: string; label: string; notYet?: string; outOnly?: string; times: string | null; qrUrl: string | null; crew: CrewRow[]; toConfirm: (AttendanceRow & { name: string; company: string | null; warning?: string | null })[] };
 // Just off a night shift (19 Nov 2026, lib/shiftRollover.ts): the question the server asks before a tick-in.
 type ShiftAsk = { shift: string; countsTo: string; signedOut: string; sameOffered: boolean; newOffered: boolean; newShift: string; sameNote: string | null; tipRun: boolean };
 type Data = { person: string; handover: boolean; rotateSeconds: number; jobs: Job[] };
@@ -161,10 +163,14 @@ export default function SignInCrew({ api }: { api: string }) {
         </section>
       )}
 
-      <div className="flex flex-col items-center gap-2">
-        <QrCode text={job.qrUrl} size={280} />
-        <p className="text-center text-sm text-gray-400">Crew scan this with their phone camera to sign in or out. It changes every {data.rotateSeconds} seconds.</p>
-      </div>
+      {job.outOnly && <div className="rounded-xl border border-amber-500/50 bg-amber-500/10 px-3 py-2.5 text-sm text-amber-200" data-testid="out-only">{job.outOnly} Tick them out below.</div>}
+
+      {job.qrUrl && (
+        <div className="flex flex-col items-center gap-2">
+          <QrCode text={job.qrUrl} size={280} />
+          <p className="text-center text-sm text-gray-400">Crew scan this with their phone camera to sign in or out. It changes every {data.rotateSeconds} seconds.</p>
+        </div>
+      )}
 
       {error && <div className="rounded-lg bg-red-900/30 px-3 py-2 text-sm text-red-300">{error}</div>}
 
@@ -260,7 +266,7 @@ export default function SignInCrew({ api }: { api: string }) {
                     {!a ? "Not signed in" : a.status === "REJECTED" ? "Wasn't here" : `In ${a.in}${a.out ? ` · Out ${a.out}` : ""}${a.method === "MANUAL" ? " (ticked)" : ""}`}
                   </div>
                 </div>
-                {c.resourceId && (!a || a.out || a.status === "REJECTED") && (
+                {c.resourceId && !job.outOnly && (!a || a.out || a.status === "REJECTED") && (
                   <button className={quiet} disabled={!!busy} onClick={() => confirm(`Sign ${c.name} in now?`) && tickIn(job.id, c.resourceId!, c.name)}>
                     Tick in
                   </button>
@@ -277,7 +283,7 @@ export default function SignInCrew({ api }: { api: string }) {
         <p className="mt-2 text-xs text-gray-500">Tick in / out is for crew without a phone - it uses the time now. Tick boxes sign several out at once, now. Only the office can change a time.</p>
       </section>
 
-      {!data.handover && (
+      {!data.handover && !job.outOnly && (
         <section className="rounded-2xl border border-edge bg-panel p-3">
           <h2 className="mb-1 text-sm font-semibold text-gray-200">Hand over sign-in</h2>
           <p className="mb-2 text-sm text-gray-500">Leaving site, or someone else is running the crew? Give another lead today&apos;s sign-in for this job. Their link stops working tonight.</p>

@@ -7,7 +7,7 @@ import { syncPersonDayQuietly, syncSignInActualsQuietly } from "@/lib/signInActu
 import { endOpenElsewhere } from "@/lib/signinOverlap";
 import { fromSydneyLocal } from "@/lib/shiftTimes";
 import { todaySydney } from "@/lib/today";
-import { createHandover, jobLabel, openJob, openJobsFor, notYetText, opensAtNoon, ROTATE_SECONDS, rotatingCode, shiftLabel, shiftOrder, STILL_ON_HOURS, sydneyTime } from "@/lib/signin";
+import { createHandover, jobLabel, openJob, openJobsFor, outOnlyJobsFor, OUT_ONLY_TEXT, notYetText, opensAtNoon, ROTATE_SECONDS, rotatingCode, shiftLabel, shiftOrder, STILL_ON_HOURS, sydneyTime } from "@/lib/signin";
 import { askText, decideSignIn, recentNightShift } from "@/lib/shiftRollover";
 import { tipRunOn } from "@/lib/tipRun/rules";
 import { lockedWeekFor } from "@/lib/timesheets";
@@ -29,12 +29,18 @@ import { newPhoneWarning } from "@/lib/phoneLock/rules";
 //      { action: "MANUAL_OUT_AT", attendanceId, time: "HH:MM" } (fix 2b, 2 Nov 2026: a time earlier today, after
 //        they signed in - kept with a note; never a future time, never another day)
 //      { action: "HANDOVER", jobId, resourceId }    -> { url } one-day link
+//
+// Sign-out only (9 Dec 2026): a job the supervisor's own sign-in is still open on stays on his list when he's been moved
+// off it or it's finished (lib/signin.ts outOnlyJobsFor) - outOnly: no QR, MANUAL_IN and HANDOVER refuse it.
 async function jobsFor(link: ResolvedLink) {
   if (link.kind === "HANDOVER") {
     const j = link.jobId ? await openJob(link.jobId) : null;
-    return j ? [j] : [];
+    return j ? [{ ...j, outOnly: false }] : [];
   }
-  return link.person.id ? openJobsFor(link.person.id) : [];
+  if (!link.person.id) return [];
+  const open = await openJobsFor(link.person.id);
+  const extra = await outOnlyJobsFor(link.person.id, open.map((j) => j.id));
+  return [...open.map((j) => ({ ...j, outOnly: false })), ...extra.map((j) => ({ ...j, outOnly: true }))];
 }
 
 async function load(req: NextRequest, token: string) {
@@ -85,9 +91,11 @@ export const GET = withErrorHandling(async (req: NextRequest, { params: paramsP 
         id: j.id,
         label: shiftLabel(j),
         // Tonight's night shift before noon (19 Nov 2026): no new sign-ins yet - the page says so above the QR.
-        ...(opensAtNoon(j) ? { notYet: notYetText(j) } : {}),
+        ...(opensAtNoon(j) && !j.outOnly ? { notYet: notYetText(j) } : {}),
+        ...(j.outOnly ? { outOnly: OUT_ONLY_TEXT } : {}),
         times: j.startTime && j.endTime ? `${j.startTime}-${j.endTime}` : null,
-        qrUrl: siteUrl(`in/${rotatingCode(j.id, link.id)}`, req.nextUrl.origin),
+        // Sign-out only: no QR - nobody new signs in on a job he's off or that's finished.
+        qrUrl: j.outOnly ? null : siteUrl(`in/${rotatingCode(j.id, link.id)}`, req.nextUrl.origin),
         crew: [...crew, ...others],
         toConfirm: mine.filter((a) => a.status === "TO_CONFIRM").map((a) => ({ ...row(a), name: a.workerName, company: a.company, warning: warnings.get(a.id) ?? null })),
       };
@@ -103,6 +111,7 @@ export const POST = withErrorHandling(async (req: NextRequest, { params: paramsP
   const body = await req.json().catch(() => ({}));
   const by = `${link.person.name} (site)`;
   const jobIds = jobs.map((j) => j.id);
+  const inJobIds = jobs.filter((j) => !j.outOnly).map((j) => j.id); // new sign-ins: never a sign-out-only job
 
   const attendance = typeof body.attendanceId === "string"
     ? await prisma.siteAttendance.findFirst({ where: { id: body.attendanceId, jobId: { in: jobIds } } })
@@ -144,6 +153,7 @@ export const POST = withErrorHandling(async (req: NextRequest, { params: paramsP
     case "MANUAL_IN": {
       const picked = jobs.find((j) => j.id === body.jobId);
       if (!picked) return bad("Pick one of your jobs.");
+      if (picked.outOnly) return bad(OUT_ONLY_TEXT);
       const person = typeof body.resourceId === "string"
         ? await prisma.resource.findUnique({ where: { id: body.resourceId }, select: { id: true, name: true, type: true } })
         : null;
@@ -154,7 +164,7 @@ export const POST = withErrorHandling(async (req: NextRequest, { params: paramsP
       // Shift rollover (19 Nov 2026, Ilies): tonight's night shift only from noon (an earlier shift kept open for signing
       // out takes none), and just off a night shift (6 h) the supervisor is asked first - "Back on the same shift" (that
       // night job, if it's one of theirs) or "This is a new shift". Never ticked in silently.
-      const d = decideSignIn({ chosen: picked, prior: await recentNightShift({ resourceId: person.id, workerName: person.name, company: null }, now), answer: body.shiftAnswer, now, allowed: jobIds, tipRunOn: tipRunOn() });
+      const d = decideSignIn({ chosen: picked, prior: await recentNightShift({ resourceId: person.id, workerName: person.name, company: null }, now), answer: body.shiftAnswer, now, allowed: inJobIds, tipRunOn: tipRunOn() });
       if (d.kind === "REFUSE") return bad(d.error);
       if (d.kind === "ASK") return NextResponse.json({ error: askText(d.ask), ask: d.ask }, { status: 409 });
       const job = jobs.find((j) => j.id === d.jobId)!;
@@ -237,6 +247,7 @@ export const POST = withErrorHandling(async (req: NextRequest, { params: paramsP
       if (link.kind !== "SUPERVISOR") return bad("Only the supervisor can hand over.");
       const job = jobs.find((j) => j.id === body.jobId);
       if (!job) return bad("Pick one of your jobs.");
+      if (job.outOnly) return bad(OUT_ONLY_TEXT);
       if (!job.assignments.some((a) => a.resource.id === body.resourceId) || body.resourceId === link.person.id) {
         return bad("Pick someone else from this job's crew.");
       }

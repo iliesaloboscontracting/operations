@@ -363,6 +363,22 @@ export function openJobsFor(resourceId: string) {
     orderBy: [{ date: "desc" }, { shift: "asc" }],
   });
 }
+// 9 Dec 2026 (Ilies - Tom ticked himself and Rio in on the Finley job, was moved to Buckenderra on the board and the
+// Finley job was marked Completed, so it left his link and nobody could sign them out): a job the supervisor's OWN
+// sign-in is still open on (last STILL_ON_HOURS, not removed) stays on his link even when he's no longer allocated or
+// the job is finished - for signing OUT only: no QR, no new sign-ins, no hand-over (the sign-in route enforces it).
+export function outOnlyJobsFor(resourceId: string, exclude: string[]) {
+  return prisma.job.findMany({
+    where: {
+      cancelledAt: null,
+      id: { notIn: exclude },
+      attendances: { some: { resourceId, removedAt: null, signOutAt: null, status: { not: "REJECTED" }, signInAt: { gte: new Date(Date.now() - STILL_ON_HOURS * 3_600_000) } } },
+    },
+    select: jobSelect,
+    orderBy: [{ date: "desc" }, { shift: "asc" }],
+  });
+}
+export const OUT_ONLY_TEXT = "This job has finished or you've been moved off it - you can only sign people out here.";
 export function openJobsAtProject(projectId: string) {
   return prisma.job.findMany({ where: { AND: [openWhere(), { projectId }] }, select: jobSelect, orderBy: [{ date: "desc" }, { shift: "asc" }] });
 }

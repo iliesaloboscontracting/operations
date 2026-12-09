@@ -108,7 +108,9 @@ test("every path that makes a sign-in on a job goes through the decision; signin
   const out = phone.slice(phone.indexOf('if (body.action === "OUT")'));
   assert.doesNotMatch(out, /signInClosed|ask\b|decideSignIn/);
   const sup = src("../app/api/site/[token]/signin/route.ts");
-  assert.match(sup, /decideSignIn\(\{ chosen: picked, prior: await recentNightShift\([\s\S]*allowed: jobIds/);
+  // 9 Dec 2026: only the link's jobs that take new sign-ins - never a sign-out-only job (outOnly).
+  assert.match(sup, /decideSignIn\(\{ chosen: picked, prior: await recentNightShift\([\s\S]*allowed: inJobIds/);
+  assert.match(sup, /const inJobIds = jobs\.filter\(\(j\) => !j\.outOnly\)\.map\(\(j\) => j\.id\)/);
   assert.match(sup, /shiftAnswer: d\.answer/);
   for (const action of ["MANUAL_OUT", "MANUAL_OUT_MANY", "MANUAL_OUT_AT"]) {
     const i = sup.indexOf(`case "${action}"`);
