@@ -31,14 +31,14 @@ export default {
       return a;
     };
 
-    const Pf = await proj("finished"), Pb = await proj("new site"), Po = await proj("other");
+    // One project per job: a project has one job per day and shift.
     const S = await mk("s"), R = await mk("r"), O = await mk("o");
-    const finished = await job(Pf); // Tom's Finley: he and Rio ticked in, then moved off, then Completed
-    const now = await job(Pb); // where he's on the board now
-    const old = await job(Po, yesterday, "COMPLETED"); // his own open line from 21 h ago
-    const removedJob = await job(Po, day, "COMPLETED"); // his own open line, removed by the office
-    const othersJob = await job(Po, day, "COMPLETED"); // someone else's open line only
-    const empty = await job(Po, day, "COMPLETED"); // completed, nobody signed in
+    const finished = await job(await proj("finished")); // Tom's Finley: he and Rio ticked in, then moved off, then Completed
+    const now = await job(await proj("new site")); // where he's on the board now
+    const old = await job(await proj("old"), yesterday, "COMPLETED"); // his own open line from 21 h ago
+    const removedJob = await job(await proj("removed"), day, "COMPLETED"); // his own open line, removed by the office
+    const othersJob = await job(await proj("others"), day, "COMPLETED"); // someone else's open line only
+    const empty = await job(await proj("empty"), day, "COMPLETED"); // completed, nobody signed in
     await db.assignment.create({ data: { jobId: now.id, resourceId: S.id } });
     const sAtt = await att(finished, S, 2), rAtt = await att(finished, R, 2);
     await att(old, S, 21);
