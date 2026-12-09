@@ -139,6 +139,7 @@ export const effectiveResource = (v: { autoResourceId: string | null; overrideRe
 // ---------- matching trips to sign-ins ----------
 export type FleetlogBadge = { status: "CONFIRMED" | "CHECK" | "NO_TRIPS" | "OPEN" | "UNCLEAR"; text: string; on: string | null; off: string | null };
 export const UNCLEAR_BADGE: FleetlogBadge = { status: "UNCLEAR", text: "Fleetlog data unclear", on: null, off: null };
+export const UNCLEAR_NOTE = " (Fleetlog data unclear)";
 export type SignInSpan = { id: string; signInAt: Date; signOutAt: Date | null };
 export type TripSpan = { startAt: Date; endAt: Date | null };
 
@@ -149,7 +150,8 @@ export type TripSpan = { startAt: Date; endAt: Date | null };
 //   no sign-out yet -> OPEN "Fleetlog: truck on 6:42am" (or CHECK if the start is already out by more than 15 min);
 //   no trips -> NO_TRIPS "No Fleetlog trips".
 // `dayEnd` closes an open sign-in's window for sharing trips out. `unclear` (FL-001): Fleetlog sent rows for that day
-// that couldn't be read, so "no trips" can't be said - "Fleetlog data unclear" instead.
+// that couldn't be read, so "no trips" can't be said - "Fleetlog data unclear" instead; CHECK and OPEN get
+// " (Fleetlog data unclear)" added (FL-011); CONFIRMED stays as it is.
 export function badgesFor(signIns: SignInSpan[], trips: TripSpan[], dayEnd: Date, tolMin = MATCH_TOLERANCE_MIN, unclear = false): Map<string, FleetlogBadge> {
   const out = new Map<string, FleetlogBadge>();
   const tol = tolMin * 60_000;
@@ -173,16 +175,18 @@ export function badgesFor(signIns: SignInSpan[], trips: TripSpan[], dayEnd: Date
     const last = new Date(Math.max(...ends));
     const on = sydneyClock(first), off = sydneyClock(last);
     const startOk = Math.abs(first.getTime() - s.signInAt.getTime()) <= tol;
+    // FL-011: on a day with unreadable rows a missing trip could be what's out - say so on CHECK / OPEN.
+    const note = unclear ? UNCLEAR_NOTE : "";
     if (!s.signOutAt) {
       out.set(s.id, startOk
-        ? { status: "OPEN", text: `Fleetlog: truck on ${on} (no sign-out yet)`, on, off: null }
-        : { status: "CHECK", text: `Check: Fleetlog truck on ${on}`, on, off: null });
+        ? { status: "OPEN", text: `Fleetlog: truck on ${on} (no sign-out yet)${note}`, on, off: null }
+        : { status: "CHECK", text: `Check: Fleetlog truck on ${on}${note}`, on, off: null });
       continue;
     }
     const endOk = Math.abs(last.getTime() - s.signOutAt.getTime()) <= tol;
     out.set(s.id, startOk && endOk
       ? { status: "CONFIRMED", text: "Confirmed by Fleetlog", on, off }
-      : { status: "CHECK", text: `Check: Fleetlog truck on ${on} - off ${off}`, on, off });
+      : { status: "CHECK", text: `Check: Fleetlog truck on ${on} - off ${off}${note}`, on, off });
   }
   return out;
 }

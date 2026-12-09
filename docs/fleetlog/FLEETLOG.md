@@ -20,6 +20,8 @@ rules are in CLAUDE.md, "Fleetlog (truck GPS), READ ONLY - the constitution". Th
   - **Fleetlog data unclear** - Fleetlog sent rows for that day that couldn't be read (counted on the panel), so "no
     trips" can't be said;
   - **Fleetlog: truck on 6:40 am (no sign-out yet)** - still signed in.
+  On a day with unreadable rows, a Check or a still-signed-in mark ends " (Fleetlog data unclear)" - the missing part
+  could be in the rows that couldn't be read (FL-011). Confirmed by Fleetlog stays as it is.
   Two drivers on one truck in a day share its trips by time. No mark = the truck isn't linked or the day hasn't been
   read yet.
 - **Information only.** It never changes a sign-in, timesheet, JobActual, hours, cost or an approved week. Corrections

@@ -228,6 +228,27 @@ test("FL-001: a date-time with no offset, or a space for the T, isn't read - the
   assert.equal(c.get("a")!.status, "CONFIRMED", "trips that were read still match");
 });
 
+test("FL-011: on a day with unreadable rows, Check and still-on marks say the data is unclear; Confirmed doesn't", () => {
+  const trip = [{ startAt: at("06:40"), endAt: at("15:10") }];
+  // Signed out 2 h after the last readable trip: the missing part could be in the unreadable rows.
+  const late = { id: "a", signInAt: at("06:30"), signOutAt: at("17:10") };
+  const u = badgesFor([late], trip, dayEnd, 15, true).get("a")!;
+  assert.equal(u.status, "CHECK");
+  assert.match(u.text, /unclear/);
+  assert.equal(u.text, `Check: Fleetlog truck on ${u.on} - off ${u.off} (Fleetlog data unclear)`);
+  const clean = badgesFor([late], trip, dayEnd, 15, false).get("a")!;
+  assert.equal(clean.status, "CHECK");
+  assert.doesNotMatch(clean.text, /unclear/, "a clean day's Check is unchanged");
+  const openOk = badgesFor([{ id: "b", signInAt: at("06:30"), signOutAt: null }], trip, dayEnd, 15, true).get("b")!;
+  assert.equal(openOk.status, "OPEN");
+  assert.match(openOk.text, /\(no sign-out yet\) \(Fleetlog data unclear\)$/);
+  const openOut = badgesFor([{ id: "c", signInAt: at("05:00"), signOutAt: null }], trip, dayEnd, 15, true).get("c")!;
+  assert.equal(openOut.status, "CHECK");
+  assert.match(openOut.text, /unclear/);
+  const ok = badgesFor([{ id: "d", signInAt: at("06:30"), signOutAt: at("15:20") }], trip, dayEnd, 15, true).get("d")!;
+  assert.deepEqual([ok.status, ok.text], ["CONFIRMED", "Confirmed by Fleetlog"]);
+});
+
 test("FL-005: ids over 2147483647 (the database's Int) aren't read - the row is unreadable", () => {
   const row = (id: unknown, veh: unknown) => ({ id, vehicle: { id: veh }, start_datetime: "2026-12-08T07:00:00Z" });
   assert.equal(MAX_ID, 2147483647);
