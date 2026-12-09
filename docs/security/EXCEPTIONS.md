@@ -44,6 +44,19 @@ event named, or as soon as the reason stops being true - whichever comes first.
   - the release check's audit step treats exactly these advisories as accepted until the expiry date, and fails on
     anything new.
 
+### EX-001 addition, 9 Dec 2026 - glob GHSA-c6wh-w8c3-cv3g; unzipper fixed instead
+
+- **What:** two new advisories in exceljs 4.4.0's tree turned the gated audit red: unzipper <= 0.12.3 (Zip Slip on
+  Extract, GHSA-2756-j7rr-9464, high) and glob <= 14.0.5 (absolute `ignore` bypassed when root / cwd contain braces,
+  GHSA-c6wh-w8c3-cv3g, moderate).
+- **unzipper: fixed, not accepted.** package.json `overrides` pins exceljs's unzipper to 0.12.5 (the only lockfile
+  change is unzipper's own tree: fstream, its rimraf / glob and older helpers are gone). Checked: `wb.xlsx.load`,
+  `wb.xlsx.read` (stream) and CSV write all work; exceljs now reports moderate only. Deploy needs `npm ci`.
+- **glob: accepted** under EX-001's reasoning - the app never calls glob; archiver uses it only in archiver.glob /
+  archiver.directory, which nothing calls; no user-supplied path or pattern reaches it.
+- **Accepted by:** Ilies (owner), 9 Dec 2026: "approve, do it" (override unzipper to the fixed version, accept the glob
+  advisory). Same expiry and end conditions as EX-001.
+
 ## EX-002 - the owner may approve Operations AI's admin-kind change proposals (SEC-008, accepted 28 Oct 2026)
 
 - **What:** `SAME_PERSON` (`lib/samePerson.ts`) pairs the owner's login with the Building Agent's, so neither
