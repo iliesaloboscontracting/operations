@@ -1243,7 +1243,7 @@ business, without becoming unnecessarily complicated.
     today); SD-002 the release check refuses a snapshot with incident reports or signature images - prep a copy with
     `scripts/release-check/prep-snapshot.mjs` (or `--allow-incidents`); SD-003 a failed incident save logs the DB code
     only (`scrubbedError`); SD-004 incident routes no-store; SD-005 "Signed after they signed out" flagged on the register
-    and the record (read only); SD-006 "Phone reported the SafeWork box was shown"; SD-009 archiving the current SWMS
+    and the record (read only); SD-006 "Phone showed the 'Call management now' box" (reworded 9 Dec 2026; was "Phone reported the SafeWork box was shown"); SD-009 archiving the current SWMS
     warns which version becomes current again (its signatures stay valid); SD-010 a late arrival joins that week's
     toolbox talk any day of the Sydney week on that project (pre-starts same day). A new SWMS version pushes "New SWMS
     for <project> (vN) - get the crew to sign it at the next pre-start." to the live SUPERVISOR links of people booked on
