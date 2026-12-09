@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import {
-  BODY_PARTS, INCIDENT_TYPES, LIMITS, MANAGEMENT_PROMPT, PRESTART_TOPICS, TREATMENTS, safeworkLabel, allDifferent, alertRecipients, allocateNumber, crewList, currentSwms,
+  BODY_PARTS, INCIDENT_TYPES, LIMITS, MANAGEMENT_PROMPT, OTHERS_HIDDEN, PRESTART_TOPICS, TREATMENTS, safeworkLabel, allDifferent, alertRecipients, allocateNumber, crewList, currentSwms,
   fileHeaders, incidentAlert, incidentEvent, incidentNo, incidentStatus, linkMayUse, linkSafe, mayOpenIncidents, mayReadIncidents, mayReadSiteDocs, mayUpdateIncidents, mondayOf,
   parseArchive, parseFileMeta, parseIncident, parseRecord, parseSignOn, parseTopic, personKey, pickCrew, pickable, safeFileName, siteDocsOn, weekOf,
   lateSignOnJobs, newSwmsAlert, newSwmsRecipients, scrubbedError, signedAfterSignOut,
@@ -104,6 +104,17 @@ test("an incident: the lists, when (not the future, not over 30 days), where, wh
   const tidy = parseIncident(incident({ location: "  Level\u0007 3  ", witnesses: "Sam\r\n\r\n\r\n\r\nAlex\u0000" }), NOW, local) as { location: string; witnesses: string };
   assert.equal(tidy.location, "Level 3");
   assert.equal(tidy.witnesses, "Sam\n\nAlex");
+});
+
+// ---------- IL-011: hidden characters in "Others involved" ----------
+
+test("IL-011: Others involved refuses hidden characters (a line of only zero-width characters) - 400 on the server, checked on the phone", () => {
+  for (const o of ["\u200B\u200B", "RC One\n\u200D", "RC One\n\u2060\uFEFF", "RC\u202E One", "RC One\n\u0007"]) {
+    assert.equal(err(parseIncident(incident({ others: o }), NOW, local)), OTHERS_HIDDEN, JSON.stringify(o));
+  }
+  assert.ok(!err(parseIncident(incident({ others: "RC One (RC Co)\nRC Two" }), NOW, local)));
+  const form = readFileSync(path.join(__dirname, "..", "..", "components", "site", "IncidentForm.tsx"), "utf8");
+  assert.match(form, /: othersHidden\(others\) \? OTHERS_HIDDEN/);
 });
 
 // ---------- the SafeWork prompt ----------

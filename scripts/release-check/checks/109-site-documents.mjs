@@ -557,6 +557,8 @@ export default {
       const iid3 = row3?.id ?? "-";
       t.ok(row3?.injuredKeys === JSON.stringify(["O0"]), "IL-005: the Injured? tick is stored against the typed person", String(row3?.injuredKeys));
       t.status((await inc(L.handover, { people: [], others: "RC One", injured: ["O:3"] })).status, 400, "IL-005: an Injured? tick for someone not on the report");
+      const zw = await inc(L.handover, { people: [], others: "RC One\n\u200B\u200B", injured: ["O:1"] });
+      t.ok(zw.status === 400 && zw.body?.error === "Others involved has a hidden character in it - type the names again.", "IL-011: an Others line of only zero-width characters is refused (400, plain words)", `${zw.status} ${JSON.stringify(zw.body ?? null)}`);
       // A report from the old form (before 9 Dec 2026), made here as the old code saved it: shown exactly as stored.
       const oldNo = ((await db.incidentReport.aggregate({ _max: { number: true } }))._max.number ?? 0) + 1;
       const oldRow = await db.incidentReport.create({ data: {

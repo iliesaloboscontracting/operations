@@ -427,6 +427,11 @@ export function parseSignOn(b: Record<string, unknown>, o: { allowSupervisor: bo
   return { attendanceId: supervisor || sub ? null : (b.attendanceId as string), supervisor, sub, understood: true, signature: b.signature };
 }
 
+// IL-011 (Ilies approved 9 Dec 2026): "Others involved" refuses hidden characters - UNSAFE_TEXT and every \p{Cf}
+// format character (the zero-width joiner included) - so a line can't look empty yet count, and the "Injured?" ticks
+// (O:<line>) always point at the line the supervisor saw. The phone checks first; the server refuses (400).
+export const OTHERS_HIDDEN = "Others involved has a hidden character in it - type the names again.";
+export const othersHidden = (s: unknown) => typeof s === "string" && (UNSAFE_TEXT.test(s) || /\p{Cf}/u.test(s));
 export type IncidentInput = {
   jobId: string; type: string; treatment: string; bodyPart: string; occurredAt: Date; location: string;
   people: string[]; others: string | null; whatHappened: string; immediateAction: string; witnesses: string | null;
@@ -459,6 +464,7 @@ export function parseIncident(b: Record<string, unknown>, now: Date, fromLocal: 
   if (rawPeople.length > LIMITS.people) return { error: `At most ${LIMITS.people} people picked.` };
   if (rawPeople.some((p) => !isId(p))) return { error: "Pick people from today's crew." };
   const people = [...new Set(rawPeople as string[])];
+  if (othersHidden(b.others)) return { error: OTHERS_HIDDEN };
   const others = lines(b.others, LIMITS.others + 1);
   if (others.length > LIMITS.others) return { error: `Others involved - at most ${LIMITS.others} characters.` };
   const whatHappened = lines(b.whatHappened, LIMITS.whatHappened + 1);

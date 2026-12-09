@@ -7,7 +7,7 @@ import { mediaIdOf } from "@/lib/media/rules";
 import MediaUpload from "./MediaUpload";
 import SignaturePad from "./SignaturePad";
 import { card, h2, input, primary } from "./CrewSignOn";
-import { BODY_PARTS, INCIDENT_TYPES, LIMITS, MANAGEMENT_ANSWERS, MANAGEMENT_PROMPT, TREATMENTS } from "@/lib/siteDocs/rules";
+import { BODY_PARTS, INCIDENT_TYPES, LIMITS, MANAGEMENT_ANSWERS, MANAGEMENT_PROMPT, OTHERS_HIDDEN, TREATMENTS, othersHidden } from "@/lib/siteDocs/rules";
 import { NONE_OF_THESE, S36_ITEMS, S37_ITEMS, SHOCK_SOURCES, classifyIncident, isShockSource, otherLines } from "@/lib/siteDocs/incidentLaw";
 import type { LinkJobDTO, LinkViewDTO } from "@/lib/siteDocs/store";
 
@@ -88,6 +88,7 @@ export default function IncidentForm({ api, view, job, onCancel, onSent }: { api
     : s36.length === 0 ? "Did it involve any of these? Tick them, or None of these." : s37.length === 0 ? "Did any of these happen? Tick them, or None of these."
     : type === "DANGEROUS" && real(s37).length === 0 ? "Which dangerous incident was it? Tick it in the list."
     : shockTicked && !shock ? "What was the power source? Pick one (Don't know is fine)."
+    : othersHidden(others) ? OTHERS_HIDDEN
     : !when ? "When did it happen?" : location.trim().length < 2 ? "Where on site?" : what.trim().length < 10 ? "What happened? A few words at least."
     : action.trim().length < 2 ? "What was done straight away?" : notifiable && !safework ? "Management told? Yes or Not yet." : uploading ? "Wait for the photos to finish sending."
     : !sig ? "Sign it as the supervisor." : null;
