@@ -96,7 +96,11 @@ export const AUDIT_EXCEPTIONS = [
       // to today's parents and install paths, so minimatch, glob or any of these reached from outside exceljs FAILS.
       { pkg: "minimatch", maxSeverity: "moderate", effectsWithin: ["glob", "readdir-glob"], ghsa: { "GHSA-g3hv-75wg-m249": "moderate" },
         nodes: [/^node_modules\/minimatch$/, /^node_modules\/readdir-glob\/node_modules\/minimatch$/] },
+      // GHSA-c6wh-w8c3-cv3g (glob's absolute `ignore` with braces in root / cwd): added 9 Dec 2026, Ilies accepted
+      // ("approve, do it") - the app never calls glob; archiver uses it only in archiver.glob / directory (unused).
+      // unzipper is overridden to 0.12.5 the same day (package.json overrides), so fstream / rimraf / its glob are gone.
       { pkg: "glob", maxSeverity: "moderate", via: ["minimatch"], effectsWithin: ["archiver-utils", "rimraf"],
+        ghsa: { "GHSA-c6wh-w8c3-cv3g": "moderate" },
         nodes: [/^node_modules\/archiver-utils\/node_modules\/glob$/, /^node_modules\/fstream\/node_modules\/glob$/, /^node_modules\/zip-stream\/node_modules\/glob$/] },
       { pkg: "readdir-glob", maxSeverity: "moderate", via: ["minimatch"], effectsWithin: ["archiver"], nodes: [/^node_modules\/readdir-glob$/] },
       { pkg: "archiver-utils", maxSeverity: "moderate", via: ["glob"], effectsWithin: ["archiver", "zip-stream"],
