@@ -783,7 +783,8 @@ export default {
         catch (e) { t.note(`couldn't decrypt the coordinator's stubbed push: ${String(e?.message ?? e).slice(0, 120)}`); }
         const nfNum = (await db.incidentReport.findUnique({ where: { id: iid2 }, select: { number: true } }))?.number ?? 0;
         t.ok(coPay?.title === "Notifiable incident" && coPay?.url === `/incidents/${iid2}` && coPay?.body === `Notifiable incident INC-${String(nfNum).padStart(4, "0")} - ${P.name} - dangerous incident (electric shock). Open the report.`, "the notifiable alert's words and where it opens", JSON.stringify(coPay));
-        const coWords = JSON.stringify(coPay ?? {}).split(P.name).join("").split(String(iid2)).join("");
+        // The words on the phone (title + body) - not the JSON keys ("body" is one) - without the tagged project name.
+        const coWords = `${coPay?.title ?? ""} ${coPay?.body ?? ""}`.split(P.name).join("");
         t.ok(!!coPay && noMoney(coWords) && !/tingle|lead|shock words|treatment|body|RC Hurt|secret/i.test(coWords), "...no health detail, no typed words, no money");
         const offPaths = new Set((res?.offSeen ?? []).map((s) => s.path));
         t.ok(offPaths.has(pathOf(owEp)) && !offPaths.has(pathOf(diEp)) && !offPaths.has(pathOf(coEp)), "INCIDENT_NOTIFIABLE_ALERTS=off: back to the owner-only alert", JSON.stringify({ off: res?.nfOff }));
