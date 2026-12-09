@@ -16,7 +16,7 @@ type Status = {
   monthCap: number;
   fleetlogMonthlyLimit: number;
   unreadable: { rows: number; days: string[] };
-  vehicles: { fleetlogId: number; name: string; licence: string | null; truckId: string | null; truckName: string | null; how: "NOT_OURS" | "OFFICE" | "REGO" | "NONE" }[];
+  vehicles: { fleetlogId: number; name: string; licence: string | null; override: string | null; truckId: string | null; truckName: string | null; how: "NOT_OURS" | "OFFICE" | "REGO" | "NONE" }[];
   trucksNotLinked: { id: string; name: string }[];
   trucks: { id: string; name: string }[];
 };
@@ -67,8 +67,9 @@ export default function FleetlogPanel({ date }: { date: string }) {
     load();
     if (open) loadTrips();
   };
-  const link = async (fleetlogId: number, truckId: string | null) => {
-    const r = await apiFetch(`/api/fleetlog/vehicles/${fleetlogId}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ truckId }) });
+  const link = async (fleetlogId: number, truckId: string | null, seen: string | null) => {
+    // FL-006: sends the link it showed; if someone changed it since, the server says "This vehicle just changed".
+    const r = await apiFetch(`/api/fleetlog/vehicles/${fleetlogId}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ truckId, seen }) });
     if (!r.ok) setNote((await r.json().catch(() => ({}))).error ?? "That didn't work.");
     load();
   };
@@ -105,7 +106,7 @@ export default function FleetlogPanel({ date }: { date: string }) {
                 <select
                   className="max-w-[11rem] rounded border border-edge bg-panel2 px-1 py-0.5 text-xs text-gray-200"
                   value={v.how === "NOT_OURS" ? "NONE" : v.how === "OFFICE" ? v.truckId ?? "" : ""}
-                  onChange={(e) => link(v.fleetlogId, e.target.value === "" ? null : e.target.value)}
+                  onChange={(e) => link(v.fleetlogId, e.target.value === "" ? null : e.target.value, v.override)}
                   aria-label={`Which truck is ${v.name}`}
                 >
                   <option value="">{v.how === "REGO" ? `By rego: ${v.truckName}` : "Automatic (by rego) - none"}</option>

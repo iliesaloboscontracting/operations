@@ -220,6 +220,7 @@ export async function fleetlogStatus(now = new Date()) {
       const r = effectiveResource(v);
       return {
         fleetlogId: v.fleetlogId, name: v.name, licence: v.licence,
+        override: v.overrideResourceId, // FL-006: sent back with a change, so it only applies to what was seen
         truckId: r, truckName: r ? truckName.get(r) ?? "(not an active truck)" : null,
         how: v.overrideResourceId === NOT_OURS ? "NOT_OURS" : v.overrideResourceId ? "OFFICE" : v.autoResourceId ? "REGO" : "NONE",
       };
@@ -262,19 +263,26 @@ export async function tripsForDay(day: string) {
 }
 
 // The office links a Fleetlog vehicle to one of our trucks (or "not ours", or back to automatic = null). Kept in
-// FleetlogVehicleEvent. Changes only the Fleetlog* tables.
-export async function setVehicleTruck(fleetlogId: number, choice: string | null, by: { id: string; name: string }) {
+// FleetlogVehicleEvent. Changes only the Fleetlog* tables. FL-006: conditional on the link the person SAW (`seen` - the
+// vehicle's overrideResourceId on their screen): if someone changed it since, nothing is written -> 409.
+export const VEHICLE_CHANGED = "This vehicle just changed - look again and choose.";
+export async function setVehicleTruck(fleetlogId: number, choice: string | null, seen: string | null, by: { id: string; name: string }) {
   const v = await prisma.fleetlogVehicle.findUnique({ where: { fleetlogId } });
   if (!v) return { ok: false as const, status: 404, error: "No such Fleetlog vehicle." };
   if (choice && choice !== NOT_OURS) {
     const t = await prisma.resource.findUnique({ where: { id: choice }, select: { type: true, active: true } });
     if (!t || t.type !== "VEHICLE" || !t.active) return { ok: false as const, status: 400, error: "Pick one of our trucks." };
   }
-  if ((v.overrideResourceId ?? null) === (choice ?? null)) return { ok: true as const, changed: false };
-  await prisma.$transaction([
-    prisma.fleetlogVehicle.update({ where: { fleetlogId }, data: { overrideResourceId: choice, overrideBy: by.name, overrideAt: new Date() } }),
-    prisma.fleetlogVehicleEvent.create({ data: { fleetlogVehicle: fleetlogId, before: v.overrideResourceId, after: choice, by: by.name, byId: by.id } }),
-  ]);
+  if ((v.overrideResourceId ?? null) !== (seen ?? null)) return { ok: false as const, status: 409, error: VEHICLE_CHANGED };
+  if ((seen ?? null) === (choice ?? null)) return { ok: true as const, changed: false };
+  const written = await prisma.$transaction(async (tx) => {
+    // The write itself carries the condition, so two people choosing at once can't both win.
+    const r = await tx.fleetlogVehicle.updateMany({ where: { fleetlogId, overrideResourceId: seen }, data: { overrideResourceId: choice, overrideBy: by.name, overrideAt: new Date() } });
+    if (r.count !== 1) return false;
+    await tx.fleetlogVehicleEvent.create({ data: { fleetlogVehicle: fleetlogId, before: seen, after: choice, by: by.name, byId: by.id } });
+    return true;
+  });
+  if (!written) return { ok: false as const, status: 409, error: VEHICLE_CHANGED };
   return { ok: true as const, changed: true };
 }
 

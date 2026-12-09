@@ -230,19 +230,25 @@ export default {
       } else t.note("no Operations AI login on this copy - its Refresh refusal not tried");
 
       // ---- the office's vehicle link ----
-      const put = await keep(await c.put(`/api/fleetlog/vehicles/${fl.X}`, "MANAGER", { truckId: "NONE" }));
+      const put = await keep(await c.put(`/api/fleetlog/vehicles/${fl.X}`, "MANAGER", { truckId: "NONE", seen: null }));
       const ev = await db.fleetlogVehicleEvent.findFirst({ where: { fleetlogVehicle: fl.X }, orderBy: { at: "desc" } });
       t.ok(put.status === 200 && put.body?.changed === true && ev?.after === "NONE" && ev?.byId === c.users.MANAGER.id, "a Manager marks the stranger \"not one of our trucks\" - kept in FleetlogVehicleEvent", put.status);
-      t.status(await keep(await c.put("/api/fleetlog/vehicles/2147483648", "MANAGER", { truckId: null })), 404, "FL-005: a vehicle id over 2147483647");
-      const bad = await keep(await c.put(`/api/fleetlog/vehicles/${fl.X}`, "MANAGER", { truckId: people.A.id }));
+      t.status(await keep(await c.put("/api/fleetlog/vehicles/2147483648", "MANAGER", { truckId: null, seen: null })), 404, "FL-005: a vehicle id over 2147483647");
+      const bad = await keep(await c.put(`/api/fleetlog/vehicles/${fl.X}`, "MANAGER", { truckId: people.A.id, seen: "NONE" }));
       t.status(bad, 400, "linking a Fleetlog vehicle to a person (not a truck)");
-      const swap = await keep(await c.put(`/api/fleetlog/vehicles/${fl.C}`, "ADMIN", { truckId: trucks.D.id }));
+      const swap = await keep(await c.put(`/api/fleetlog/vehicles/${fl.C}`, "ADMIN", { truckId: trucks.D.id, seen: null }));
       const after = (await keep(await c.get(`/api/fleetlog/signins?date=${day}`, "MANAGER"))).body?.badges ?? {};
       t.ok(swap.status === 200 && after[att.D.id]?.status === "NO_TRIPS" && !after[att.C.id], "the office's link wins over the rego (C's Fleetlog vehicle set to truck D moves the mark)", swap.status);
-      await c.put(`/api/fleetlog/vehicles/${fl.C}`, "ADMIN", { truckId: null });
+      await c.put(`/api/fleetlog/vehicles/${fl.C}`, "ADMIN", { truckId: null, seen: trucks.D.id });
+      // FL-006: a change based on a stale screen is refused, nothing written; no `seen` at all is 400.
+      const evBefore = await db.fleetlogVehicleEvent.count({ where: { fleetlogVehicle: fl.X } });
+      const stale = await keep(await c.put(`/api/fleetlog/vehicles/${fl.X}`, "ADMIN", { truckId: trucks.A.id, seen: null }));
+      const xNow = await db.fleetlogVehicle.findUnique({ where: { fleetlogId: fl.X } });
+      t.ok(stale.status === 409 && /This vehicle just changed/.test(stale.body?.error ?? "") && xNow?.overrideResourceId === "NONE" && (await db.fleetlogVehicleEvent.count({ where: { fleetlogVehicle: fl.X } })) === evBefore, "FL-006: a link change made from a stale screen -> 409 'This vehicle just changed', nothing written", stale.status);
+      t.status(await keep(await c.put(`/api/fleetlog/vehicles/${fl.X}`, "ADMIN", { truckId: trucks.A.id })), 400, "FL-006: a link change without what was seen");
       for (const who of ["COORDINATOR", "OPS_AI"]) {
         if (!c.users[who]) continue;
-        const r = await keep(await c.put(`/api/fleetlog/vehicles/${fl.X}`, who, { truckId: null }));
+        const r = await keep(await c.put(`/api/fleetlog/vehicles/${fl.X}`, who, { truckId: null, seen: "NONE" }));
         t.ok(r.status === 403, `${who} can't change a vehicle link`, r.status);
       }
 
