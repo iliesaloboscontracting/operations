@@ -41,7 +41,7 @@ import StatTile from "./StatTile";
 import { saveWithDateCheck } from "@/lib/dateCheckPrompt";
 import { nightOnly } from "@/lib/shiftTimes";
 import { SentBanner, useBoardGuard } from "./board/BoardGuard";
-import { DraftWaitingBanner, useDraftWaiting } from "./boardDraft/DraftWaiting";
+import CoordinatorChanges from "./board/CoordinatorChanges";
 import { isOwner } from "@/lib/owner";
 import { boardPlaceholder, PROJECT_STATUS_LABEL } from "@/lib/projectLists";
 import AttachToProject from "./board/AttachToProject";
@@ -162,10 +162,10 @@ export default function Board() {
   const { canEdit, canEditBoard, coordinatorOnly, user } = useAuth();
   // His project form (6 Dec 2026): "new" or the project being changed; after a new one, the new-job form opens on it.
   const [projectForm, setProjectForm] = useState<"new" | CoordinatorProject | null>(null);
-  // Board drafts (Ilies, 2 Dec 2026): the coordinator's draft for this day, waiting for the owner - a banner, and a
-  // warning before the owner sends the day's sheet. Other Managers / Admins export as before.
-  // BD-009 (3 Dec 2026): the owner and every Admin / Manager login see that Alex's draft is waiting (only the owner decides).
-  const draftWaiting = useDraftWaiting(selectedDate, isOwner(user?.email), user?.role === "ADMIN" || user?.role === "MANAGER");
+  // Board drafts (2 Dec 2026) are switched off since 9 Dec 2026 (Ilies: "remove his board draft tab from the system") -
+  // no draft banner or Export warning here any more (components/boardDraft/DraftWaiting.tsx kept). Instead the owner sees
+  // when the coordinator changed this day (Ilies: "just let me know when alex has made changes to the board so theres no
+  // cross over") - <CoordinatorChanges>, owner only, the server decides.
   function viewOnly() {
     if (canEditBoard) return false;
     fail("You have view-only access, so you can't change the board.");
@@ -467,7 +467,6 @@ As an Admin you can go over the limit. Why? (kept on record) - or Cancel to leav
     { subject: string; body: string; scopeJobs: { id: string; title: string; projectId: string }[] } | null
   >(null);
   async function openDaySheet() {
-    if (!draftWaiting.confirmSend()) return;
     if (!(await boardGuard.confirmSend())) return;
     // Narrow to only the fields the day sheet is allowed to use - this goes
     // straight to the whole crew, so a pay rate/cost field simply isn't
@@ -677,7 +676,7 @@ As an Admin you can go over the limit. Why? (kept on record) - or Cancel to leav
       </BoardSummaryProvider>
 
       <SentBanner sent={boardGuard.sent} />
-      <DraftWaitingBanner draft={draftWaiting.waiting} owner={draftWaiting.owner} />
+      {isOwner(user?.email) && <CoordinatorChanges date={selectedDate} />}
 
       {message && (
         <div

@@ -10,7 +10,11 @@
 // with money-free replies, and adds / renames projects (name, client, address, Active <-> Stand down only). Never the
 // day sheet, the sheet email list, closing a day, the registers, a Completed project or any money field.
 // WRITES a hire item, a tool (deleted again), a fault, a purchase request, a chat thread, a project, a job (cancelled
-// again) and board history to the copy.
+// again) and board history to the copy; (11) two jobs on an untouched day ~83 days ahead (cancelled again) and the owner's
+// alert records for the coordinator's changes (ShiftReminder COORD_BOARD:n).
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { noMoney } from "../lib/context.mjs";
 import { AMOUNT as ACCOUNTS_AMOUNT } from "./52-purchases-s6.mjs";
 
@@ -18,7 +22,7 @@ const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
 
 export default {
   id: "coordinator", title: "Coordinator login: own screen, view-only areas, tools & hire work, no dollar figures",
-  writes: true, timeoutMs: 300_000,
+  writes: true, timeoutMs: 480_000,
   applies: (c) => c.hasPath("src/lib/coordinatorHire.ts") || "needs the COORDINATOR role (lib/coordinatorHire.ts)",
   async run(t, c) {
     const U = c.users, C = "COORDINATOR";
@@ -389,5 +393,68 @@ export default {
     const scanned = seen.filter(([p]) => !/\/api\/messages|\/api\/purchases/.test(p));
     const leaks = scanned.filter(([, text]) => !noMoney(text)).map(([p]) => p);
     t.ok(leaks.length === 0, `no "$" + digit in any of his ${scanned.length} replies (office chat and purchase requests aside)`, leaks.join(", "));
+
+    // (11) The owner is told when the coordinator changes the live board (9 Dec 2026, Ilies: "just let me know when alex
+    // has made changes to the board so theres no cross over"; lib/coordinatorBoardAlerts). A board day nobody has
+    // touched: the owner's own change -> no alert record; the coordinator's change -> exactly ONE alert record for the
+    // owner (the server's own minute tick, ShiftReminder "COORD_BOARD:1" on "<coordinator id>|<day>"); a second change
+    // straight after -> nothing more until 10 minutes have passed (the tick run directly with a fake time), then one
+    // "made 1 more change" alert. The strip: the owner reads it (200, money-free), every other login 403, no login 401.
+    if (!U.OWNER) t.note("no owner login on the copy - the coordinator board alerts aren't exercised");
+    else {
+      const tag = Date.now().toString(36);
+      let DA = plusDays(83);
+      while (await c.db.boardEdit.count({ where: { date: DA } }) || await c.db.job.count({ where: { date: new Date(DA) } })) DA = plusDays(Number((Date.parse(DA) - Date.parse(c.today)) / 86_400_000) + 1);
+      const key = (uid) => `${uid}|${DA}`;
+      const markers = (uid) => c.db.shiftReminder.findMany({ where: { jobId: key(uid), kind: { startsWith: "COORD_BOARD:" } }, select: { kind: true, people: true, sentAt: true } });
+      const own = await (await c.post("/api/jobs", "OWNER", { title: `RC alert owner ${tag}`, date: DA, shift: "DAY", status: "ACTIVE", dateCheckNote: "release check" })).json().catch(() => null);
+      t.ok(!!own?.id, "alerts: the owner adds a job on an untouched day");
+      const mineJob = await send("POST", "/api/jobs", { title: `RC alert coord ${tag}`, date: DA, shift: "DAY", status: "ACTIVE", startTime: "7am", endTime: "3:30pm", dateCheckNote: "release check" });
+      t.status(mineJob, 201, "alerts: the coordinator adds a job on that day");
+      const mid = mineJob.body?.id;
+      let rows = [];
+      for (let i = 0; i < 40 && !rows.length; i++) { await new Promise((r) => setTimeout(r, 3000)); rows = await markers(U.COORDINATOR.id); }
+      t.ok(rows.length === 1 && rows[0].kind === "COORD_BOARD:1" && rows[0].people === 1, "alerts: the coordinator's change -> exactly one owner alert record (within the server's minute tick)", JSON.stringify(rows));
+      t.ok((await markers(U.OWNER.id)).length === 0, "alerts: no alert record for the owner's own change");
+      t.ok((await c.db.shiftReminder.count({ where: { kind: { startsWith: "COORD_BOARD:" }, jobId: { endsWith: `|${DA}` }, NOT: { jobId: key(U.COORDINATOR.id) } } })) === 0, "alerts: no alert record for anyone else's change on that day");
+
+      // The strip on the owner's board.
+      const strip = await c.json(`/api/board/coordinator-changes?date=${DA}`, "OWNER");
+      const row = strip.body?.changes?.find?.((r) => r.count >= 1);
+      t.ok(strip.status === 200 && strip.body?.off === false && row && /changed this day once - last at \d{1,2}:\d{2}(am|pm)$/.test(row.text) && row.lines.some((l) => l.includes(`RC alert coord ${tag}`)), "strip: the owner sees 'changed this day once - last at <time>' with the line", JSON.stringify(strip.body)?.slice(0, 300));
+      t.ok(noMoney(JSON.stringify(strip.body ?? {})), "strip: no dollar figure");
+      for (const k of ["COORDINATOR", "ADMIN", "ADMIN_PLAIN", "MANAGER", "MANAGER_DIRECTOR", "OPS_AI", "VIEWER", "DIRECTOR", "ACCOUNTS", "TIMESHEETS", "YARD"]) if (U[k]) t.status(await c.get(`/api/board/coordinator-changes?date=${DA}`, k), 403, `strip: ${k} 403`);
+      t.status(await c.get(`/api/board/coordinator-changes?date=${DA}`, null), 401, "strip: no login 401");
+      t.status(await c.get("/api/board/coordinator-changes?date=nope", "OWNER"), 400, "strip: a bad date 400");
+
+      // Batching, through the tick itself (tsx, fake times) - the push goes nowhere on a test server (no VAPID keys).
+      if (mid) {
+        t.status(await send("PATCH", `/api/jobs/${mid}`, { dayBrief: "Bring the long ladder" }), 200, "alerts: a second change by the coordinator");
+        const envFile = (() => { try { return Object.fromEntries(readFileSync(c.p.envFile, "utf8").split(/\r?\n/).filter((l) => /^[A-Z_]+=/.test(l)).map((l) => { const i = l.indexOf("="); return [l.slice(0, i), l.slice(i + 1).replace(/^"|"$/g, "").trim()]; })); } catch { return {}; } })();
+        const tsxCli = path.join(c.p.appDir, "node_modules", "tsx", "dist", "cli.mjs");
+        const tick = (offsetMin, extra = {}) => {
+          const mod = "file:///" + path.join(c.p.appDir, "src", "lib", "coordinatorBoardAlerts", "store.ts").split(path.sep).join("/");
+          const script = path.join(c.p.files, `rc63-${tag}-${Math.random().toString(36).slice(2, 8)}.mts`);
+          writeFileSync(script, `import * as m from ${JSON.stringify(mod)};\nconst r = await m.coordinatorBoardTick(new Date(Date.now() + ${offsetMin} * 60_000));\nconsole.log("RESULT " + JSON.stringify(r));\nprocess.exit(0);\n`);
+          const env = { ...process.env, ...envFile, ...extra };
+          if (!("COORDINATOR_BOARD_ALERTS" in extra)) delete env.COORDINATOR_BOARD_ALERTS;
+          let out = "";
+          try { out = execFileSync(process.execPath, [tsxCli, script], { cwd: c.p.appDir, env, encoding: "utf8", timeout: 120_000 }); } catch (e) { out = String(e?.stdout ?? ""); }
+          try { return JSON.parse(out.match(/RESULT (.*)/)?.[1] ?? "null"); } catch { return null; }
+        };
+        const mineOnly = (r) => (r ?? []).filter((x) => x.userId === U.COORDINATOR.id && x.date === DA);
+        const soon = tick(1);
+        t.ok(Array.isArray(soon) && mineOnly(soon).length === 0 && (await markers(U.COORDINATOR.id)).length === 1, "batching: a minute later - nothing more (at most one alert a day every 10 minutes)", JSON.stringify(soon));
+        t.ok(mineOnly(tick(11, { COORDINATOR_BOARD_ALERTS: "off" })).length === 0, "kill switch COORDINATOR_BOARD_ALERTS=off: nothing");
+        const later = mineOnly(tick(11));
+        t.ok(later.length === 1 && later[0].kind === "MORE" && later[0].changes === 1 && /made 1 more change to [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} \(RC alert coord /.test(later[0].title) && /^Release made/.test(later[0].title), "batching: 10 minutes on - one 'made 1 more change to <day> (<site>)' alert, the coordinator's first name", JSON.stringify(later));
+        t.ok(later.every((x) => noMoney(x.title + x.body)), "batching: the alert's words carry no dollar figure");
+        const after = await markers(U.COORDINATOR.id);
+        t.ok(after.length === 2 && after.some((r) => r.kind === "COORD_BOARD:2" && r.people === 1), "batching: the second alert record (COORD_BOARD:2, 1 change)", JSON.stringify(after));
+        t.ok(mineOnly(tick(12)).length === 0, "batching: run again straight after - nothing repeated");
+        t.status(await c.del(`/api/jobs/${mid}`, "MANAGER", { reason: "Release check clean-up" }), 200, "a Manager cancels the coordinator's test job (clean-up)");
+      }
+      if (own?.id) t.status(await c.del(`/api/jobs/${own.id}`, "MANAGER", { reason: "Release check clean-up" }), 200, "a Manager cancels the owner's test job (clean-up)");
+    }
   },
 };

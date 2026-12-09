@@ -44,11 +44,14 @@ test("who: the coordinator drafts, the owner (by email) decides - nobody else", 
   assert.equal(mayRead({ role: "ADMIN", email: OWNER }, OWNER), true);
 });
 
-test("kill switch BOARD_DRAFTS=off", () => {
+test("switch: board drafts are OFF unless BOARD_DRAFTS=on (9 Dec 2026)", () => {
   assert.equal(draftsOffIn({ BOARD_DRAFTS: "off" }), true);
   assert.equal(draftsOffIn({ BOARD_DRAFTS: " OFF " }), true);
-  assert.equal(draftsOffIn({}), false);
+  assert.equal(draftsOffIn({}), true, "off by default");
+  assert.equal(draftsOffIn({ BOARD_DRAFTS: "" }), true);
+  assert.equal(draftsOffIn({ BOARD_DRAFTS: "yes" }), true, "only 'on' turns it on");
   assert.equal(draftsOffIn({ BOARD_DRAFTS: "on" }), false);
+  assert.equal(draftsOffIn({ BOARD_DRAFTS: " ON " }), false);
 });
 
 test("days: today and later, up to a year ahead, real days only", () => {

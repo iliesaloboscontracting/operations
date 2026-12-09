@@ -103,7 +103,8 @@ export const COORDINATOR_PAGES = [
   "/site-documents",
   "/receipts", // tip dockets only - see and check, with $ (Ilies, 25 Nov 2026; lib/receipts/tipsAccess.ts, guardTipsOrManager)
   "/command", // the live board (allocations) - he changes it as a Manager does, no money, no day sheet (Ilies, 6 Dec 2026)
-  "/board-draft", // his draft of a day's board - nothing live until the owner confirms (Ilies, 2 Dec 2026; lib/boardDraft)
+  // "/board-draft" (his drafts, 2 Dec 2026) taken off 9 Dec 2026 - Ilies: "remove his board draft tab from the system"; he
+  // works the live board directly (/command). Board drafts are switched off (BOARD_DRAFTS=on brings the routes back).
   // Incident reports, every one, to read and update (Ilies, 9 Dec 2026: "Yes, Alex, to have full access of those
   // incident reports" - "All"; "yes, he can update them too") + /incidents/<id>. Signing links stay the owner's.
   "/incidents",

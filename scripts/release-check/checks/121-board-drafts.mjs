@@ -14,7 +14,13 @@
 //       the board's own code, the board history names "<owner> (<coordinator>'s draft)", the draft CONFIRMED and closed.
 //   (6) Send back needs a money-free note; the coordinator keeps drafting; Discard closes it and changes nothing live.
 //   (7) Append-only: no delete of a draft, change or event anywhere in the code; no DELETE route.
-//   (8) Kill switch BOARD_DRAFTS=off: every route goes through draftGuard, which answers 503 first.
+//   (8) Switch: every route goes through draftGuard - the login checks first (401 / 403), then 503 when off.
+//   SWITCHED OFF 9 Dec 2026 (Ilies: "remove his board draft tab from the system" - Alex works the live board directly):
+//   (0) on the main test server (BOARD_DRAFTS not set = off): every board-draft route answers 503 { off: true } to the
+//       logins that may use it (coordinator, owner; the Admin / Manager summary), 403 / 401 to everyone else as before,
+//       nothing written; the coordinator's nav, dashboard and pages no longer have Board drafts, and the board no longer
+//       shows the draft banner / Export warning. Then everything below runs on a SECOND test server started with
+//       BOARD_DRAFTS=on (the switch brings it back), as 113-intake-relay does.
 //   Security fixes BD-001..BD-009 (Ilies, 3 Dec 2026: "approve BD-001 to BD-008, warning for all Admins"):
 //   (1) BD-009 every Admin / Manager login reads the drafts summary as date / status / count / who only (full:false) -
 //       never the contents; Viewer, director, accounts, timesheets, yard 403. Stop here = the owner only (403 for
@@ -34,7 +40,9 @@
 // and one today, drafts (confirmed, discarded, partly confirmed, today's) and their live changes.
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import path from "node:path";
-import { noMoney } from "../lib/context.mjs";
+import { makeContext, noMoney } from "../lib/context.mjs";
+import { startServer, stopServer } from "../lib/server.mjs";
+import { portInUse } from "../lib/util.mjs";
 
 const at = (d) => new Date(`${d}T00:00:00.000Z`);
 const addDays = (iso, n) => new Date(Date.parse(iso + "T00:00:00Z") + n * 86_400_000).toISOString().slice(0, 10);
@@ -50,11 +58,9 @@ const routeFiles = (dir) => {
   return out;
 };
 
-export default {
-  id: "board-drafts", title: "Board drafts: coordinator drafts, owner alone confirms / sends back / discards; nothing live until confirmed, all-or-nothing on clashes, append-only, money-free, kill switch",
-  writes: true, timeoutMs: 600_000,
-  applies: (c) => c.hasPath("src/lib/boardDraft/store.ts") || "needs lib/boardDraft/store.ts",
-  async run(t, c) {
+
+// Everything the board drafts did before 9 Dec 2026, run against a server with BOARD_DRAFTS=on.
+async function drafting(t, c) {
     const db = c.db;
     if (!db?.boardDraft) return t.block("no BoardDraft table on the test copy");
     for (const k of [...READERS, ...REFUSED]) if (!c.users[k]) return t.block(`no ${k} test login`);
@@ -328,7 +334,67 @@ export default {
     // ---- (8) kill switch ----
     t.ok(routes.every((f) => /draftGuard\(/.test(readFileSync(f, "utf8"))), "every board-draft route goes through draftGuard");
     const g = src("src/lib/boardDraft/guard.ts");
-    t.ok(/if \(draftsOff\(\)\) return \{ denied: NextResponse\.json\(\{ error: OFF_TEXT, off: true \}, \{ status: 503 \}\) \}/.test(g), "draftGuard answers 503 first when BOARD_DRAFTS=off");
-    t.ok(/env\[DRAFT_SWITCH\][^\n]*=== "off"/.test(src("src/lib/boardDraft/rules.ts")) && /DRAFT_SWITCH = "BOARD_DRAFTS"/.test(src("src/lib/boardDraft/rules.ts")), "the switch is BOARD_DRAFTS=off");
+    const offAt = g.indexOf("if (draftsOff()) return { denied: NextResponse.json({ error: OFF_TEXT, off: true }, { status: 503 }) }");
+    t.ok(offAt > 0 && offAt > g.indexOf("status: 401") && offAt > g.indexOf("status: 403"), "draftGuard answers 503 when off - after the login checks (401 / 403 first)");
+    t.ok(/env\[DRAFT_SWITCH\][^\n]*!== "on"/.test(src("src/lib/boardDraft/rules.ts")) && /DRAFT_SWITCH = "BOARD_DRAFTS"/.test(src("src/lib/boardDraft/rules.ts")), "the switch: off unless BOARD_DRAFTS=on");
+}
+
+export default {
+  id: "board-drafts", title: "Board drafts: OFF by default (503, tab / card / banner gone); with BOARD_DRAFTS=on - coordinator drafts, owner alone confirms / sends back / discards; nothing live until confirmed, all-or-nothing on clashes, append-only, money-free",
+  writes: true, timeoutMs: 900_000,
+  applies: (c) => c.hasPath("src/lib/boardDraft/store.ts") || "needs lib/boardDraft/store.ts",
+  async run(t, c) {
+    const db = c.db;
+    if (!db?.boardDraft) return t.block("no BoardDraft table on the test copy");
+    for (const k of [...READERS, ...REFUSED]) if (!c.users[k]) return t.block(`no ${k} test login`);
+    const src = (rel) => { try { return readFileSync(path.join(c.p.appDir, rel), "utf8"); } catch { return ""; } };
+
+    // ---- (0) switched off: the main test server runs without BOARD_DRAFTS ----
+    const D0 = addDays(c.today, 150);
+    const draftsBefore = await db.boardDraft.count(), opsBefore = await db.boardDraftOp.count();
+    for (const pth of [`/api/board-drafts?date=${D0}`, "/api/board-drafts/summary", `/api/board-drafts/options?date=${D0}`]) {
+      for (const k of READERS) {
+        const r = await c.json(pth, k);
+        t.ok(r.status === 503 && r.body?.off === true, `off: GET ${pth.split("?")[0]} as ${k} -> 503 { off: true }`, `got ${r.status}`);
+      }
+      t.status(await c.get(pth, null), 401, `off: GET ${pth.split("?")[0]} with no login is still 401`);
+      for (const k of OTHERS) t.status(await c.get(pth, k), 403, `off: GET ${pth.split("?")[0]} as ${k} is still 403`);
+    }
+    for (const k of OFFICE_LEADS) {
+      const r = await c.json("/api/board-drafts/summary", k);
+      t.ok(r.status === 503, `off: the waiting summary as ${k} -> 503 (no banner / Export warning to show)`, `got ${r.status}`);
+    }
+    const offOp = await c.post("/api/board-drafts/ops", "COORDINATOR", { date: D0, kind: "SET_BRIEF", jobRef: "x", dayBrief: "x" });
+    t.status(offOp, 503, "off: the coordinator can't draft a change (503)");
+    t.status(await c.post("/api/board-drafts/ops", "MANAGER", { date: D0 }), 403, "off: a Manager drafting is still 403");
+    t.ok((await db.boardDraft.count()) === draftsBefore && (await db.boardDraftOp.count()) === opsBefore, "off: nothing written");
+    const roles = src("src/lib/roles.ts");
+    const pagesBlock = roles.slice(roles.indexOf("COORDINATOR_PAGES"), roles.indexOf("] as const", roles.indexOf("COORDINATOR_PAGES")));
+    t.ok(pagesBlock.length > 0 && !/^\s*"\/board-draft"/m.test(pagesBlock), "the coordinator's pages no longer include /board-draft (lib/roles.ts)");
+    t.ok(!/href: "\/board-draft"/.test(src("src/components/TopNav.tsx")), "no Board drafts item in the coordinator's nav");
+    const dash = src("src/app/coordinator/page.tsx");
+    t.ok(!/BoardDraftCard|"\/board-draft"/.test(dash), "no Board drafts tile or card on the coordinator's dashboard");
+    t.ok(!/DraftWaiting|draftWaiting/.test(src("src/components/Board.tsx").replace(/\/\/[^\n]*/g, "")), "the board no longer shows the draft banner or the Export warning");
+    t.ok(c.hasPath("src/components/boardDraft/BoardDraftPage.tsx") && c.hasPath("src/app/board-draft/page.tsx"), "the code is kept (page and components)");
+
+    // ---- with BOARD_DRAFTS=on: a second test server on the same test copy ----
+    let port = c.port + 23;
+    while (await portInUse(port)) port++;
+    const srv = await startServer({ ...c.p, serverLog: path.join(path.dirname(c.p.serverLog), "server-drafts-on.log") }, { ...c.childEnv, BOARD_DRAFTS: "on" }, port);
+    try {
+      if (srv.error) return t.block(`second server (BOARD_DRAFTS=on): ${srv.error}`);
+      const on = await c2json(srv.base, c);
+      const probe = await on.json(`/api/board-drafts?date=${D0}`, "COORDINATOR");
+      t.ok(probe.status === 200, "BOARD_DRAFTS=on brings the routes back (200 for the coordinator)", `got ${probe.status}`);
+      await drafting(t, on);
+    } finally {
+      await stopServer(srv, port);
+    }
   },
 };
+
+// The check's context, bound to the second server (its own logins / cookies; the same test copy, users and links).
+async function c2json(base, c) {
+  const port = Number(new URL(base).port);
+  return Object.assign(makeContext({ base, p: c.p, db: c.db, users: c.users, links: c.links, port, options: c.options }), { childEnv: c.childEnv, pre: c.pre });
+}
