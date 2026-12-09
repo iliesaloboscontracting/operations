@@ -546,6 +546,13 @@ export default {
       const d6 = (await c.json(`/api/directors/incidents/${row6?.id}`, "OWNER")).body?.incident;
       t.ok(d6?.kind === "MINOR" && d6.possiblyNotifiable === true && d6.shockSourceLabel === "Battery or low voltage (cordless tool, 12-50 V)" && d6.classWords === "", "...the office sees its power source and Possibly notifiable - check", JSON.stringify({ k: d6?.kind, p: d6?.possiblyNotifiable }));
       t.status(await c.post(`/api/directors/incidents/${row6?.id}/class`, "OWNER", { s36: ["NONE"], s37: ["ELECTRIC_SHOCK"], reason: "RC it was the lead after all", basedOn: null }), 400, "...a reclassification asks the power source too");
+      // IL-012: "checked - not notifiable" works on a battery / static shock's marker too, and clears it.
+      const i8 = await inc(L.handover, { type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], shockSource: "LOW_VOLTAGE" });
+      const id8 = (await db.incidentReport.findFirst({ where: { number: Number((i8.body?.incident?.number ?? "INC-0").slice(4)) } }))?.id ?? "-";
+      t.ok(i8.status === 201 && (await c.json(`/api/directors/incidents/${id8}`, "OWNER")).body?.incident?.possiblyNotifiable === true, "IL-012: a second battery shock shows the marker");
+      t.status(await c.post(`/api/directors/incidents/${id8}/class`, "COORDINATOR", { kind: "CHECKED", reason: "RC cordless drill, 18 V - checked", basedOn: null }), 201, "...\"checked - not notifiable\" is taken (201)");
+      const d8 = (await c.json(`/api/directors/incidents/${id8}`, "OWNER")).body?.incident;
+      t.ok(d8?.possiblyNotifiable === false && d8.kind === "MINOR", "...and the marker clears, the class stays", JSON.stringify({ p: d8?.possiblyNotifiable, k: d8?.kind }));
       t.status(await c.post(`/api/directors/incidents/${row6?.id}/class`, "OWNER", { s36: ["NONE"], s37: ["ELECTRIC_SHOCK"], shockSource: "MAINS", reason: "RC it was the lead after all", basedOn: null }), 201, "...reclassified as a mains shock");
       const d6b = (await c.json(`/api/directors/incidents/${row6?.id}`, "OWNER")).body?.incident;
       t.ok(d6b?.kind === "NOTIFIABLE" && d6b.classWords === "dangerous incident (electric shock)" && d6b.shockSource === "MAINS", "...then it's notifiable (electric shock)", JSON.stringify({ k: d6b?.kind }));

@@ -314,6 +314,7 @@ test("IL-001: the newest RECLASS decides the class; what was sent stays; old-for
   assert.match(inc, /if \(\(before\.lastEventId \?\? null\) !== body\.basedOn\) return \{ error: JUST_CHANGED, status: 409 \};/);
   assert.match(inc, /const wasEver = \(d\.form && d\.lawClass === "NOTIFIABLE"\) \|\| evs\.some\(\(e\) => e\.kind === "RECLASS" && e\.lawClass === "NOTIFIABLE"\);/, "the push goes once");
   assert.match(inc, /alert: p\.kind === "RECLASS" && law\.cls === "NOTIFIABLE" && !wasEver/, "a \"checked\" never pushes");
+  assert.match(inc, /if \(p\.kind === "CHECKED" && !possiblyNotifiable\(\{ cls: before\.cls, treatment: before\.treatment, bodyPart: d\.bodyPart, hasClassEvents: evs\.length > 0,\n\s*shockNotCounted: before\.s37\.includes\("ELECTRIC_SHOCK"\) && !shockCounts\(before\.shockSource\) \}\)\) \{/, "IL-012: \"checked\" on a battery / static shock");
   assert.match(inc, /if \(!showsNotifiable\(effectiveClass\(d, \(await classEventsOf\(\[id\]\)\)\.get\(id\) \?\? \[\]\), d\)\) return/, "the SafeWork record follows the class in force");
   assert.doesNotMatch(inc, /incidentClassEvent\.(update|upsert|delete)/);
   const route = readFileSync(path.join(__dirname, "..", "..", "app", "api", "directors", "incidents", "[id]", "class", "route.ts"), "utf8");

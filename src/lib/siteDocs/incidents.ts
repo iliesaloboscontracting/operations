@@ -321,7 +321,9 @@ export async function reclassify(id: string, who: { id: string; name: string; em
     const p = parseReclass(body, d.type);
     if ("error" in p) return { error: p.error, status: 400 };
     // IL-003: "checked - not notifiable" only while the marker shows; the class stays as it is.
-    if (p.kind === "CHECKED" && !possiblyNotifiable({ cls: before.cls, treatment: before.treatment, bodyPart: d.bodyPart, hasClassEvents: evs.length > 0 })) {
+    // IL-012: the same condition as the marker on the page (row()), the battery / static shock included.
+    if (p.kind === "CHECKED" && !possiblyNotifiable({ cls: before.cls, treatment: before.treatment, bodyPart: d.bodyPart, hasClassEvents: evs.length > 0,
+      shockNotCounted: before.s37.includes("ELECTRIC_SHOCK") && !shockCounts(before.shockSource) })) {
       return { error: "There's nothing to check on this report.", status: 409 };
     }
     const treatment = p.kind === "CHECKED" ? before.treatment : p.treatment ?? before.treatment;
