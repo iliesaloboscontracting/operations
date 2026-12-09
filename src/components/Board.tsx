@@ -157,8 +157,9 @@ export default function Board() {
   const refresh = () => Promise.all([loadJobs(), loadResources(), boardGuard.refreshSent()]);
 
   // Viewers can look but not change anything (the server enforces this too).
-  // The coordinator (Alex) changes the live board too (Ilies, 6 Dec 2026: "Yes, Alex, live board") - canEditBoard. What
-  // stays Manager+ keeps canEdit: Export / the day sheet, attach / merge, the flags and cards, the board assistant.
+  // The coordinator (Alex) changes the live board too (Ilies, 6 Dec 2026: "Yes, Alex, live board") - canEditBoard - and
+  // since 10 Dec 2026 as a Manager does: attach / merge, the ticket / fault / pre-start flags and the Needs attention
+  // card are his too. What stays Manager+ keeps canEdit: Export / the day sheet and the board assistant.
   const { canEdit, canEditBoard, coordinatorOnly, user } = useAuth();
   // His project form (6 Dec 2026): "new" or the project being changed; after a new one, the new-job form opens on it.
   const [projectForm, setProjectForm] = useState<"new" | CoordinatorProject | null>(null);
@@ -194,8 +195,7 @@ export default function Board() {
           projectId: project.id,
           title: project.name,
           client: project.client,
-          // The job number is the project's; the coordinator never sends one (CL-003, 6 Dec 2026).
-          ...(coordinatorOnly ? {} : { siteCode: project.jobNo }),
+          siteCode: project.jobNo,
           date: selectedDate,
           // Night-only projects (e.g. Coles, Mt Hutton) go on as a night shift with
           // their night hours (24 Oct 2026 - they were landing as blank day shifts).
@@ -540,7 +540,7 @@ As an Admin you can go over the limit. Why? (kept on record) - or Cancel to leav
     onAssign: handleAssign,
     onRoleChange: handleRoleChange,
     onRemove: handleRemove,
-    onAttach: canEdit
+    onAttach: canEditBoard
       ? async (j: JobDTO) => {
           if (!(await boardGuard.confirmEdit())) return;
           setAttaching(j);
@@ -561,9 +561,9 @@ As an Admin you can go over the limit. Why? (kept on record) - or Cancel to leav
 
   return (
     // Expired-ticket flags (stage 5): Managers and Admins only, information only.
-    <TicketFlagsProvider enabled={canEdit}>
+    <TicketFlagsProvider enabled={canEditBoard}>
     {/* Open vehicle & plant faults (pre-start checks, 8 Nov 2026): the same, information only. */}
-    <FaultFlagsProvider enabled={canEdit}>
+    <FaultFlagsProvider enabled={canEditBoard}>
     {/* SWMS not signed (8 Dec 2026): people on a site who haven't signed its current SWMS - information only. */}
     <SwmsFlagsProvider enabled={canEditBoard} date={selectedDate} refresh={swmsFlagKey}>
     <div className="flex h-full flex-col">
@@ -662,10 +662,11 @@ As an Admin you can go over the limit. Why? (kept on record) - or Cancel to leav
         </div>
         {/* Pre-starts today (Ilies, 23 Nov 2026): Managers and Admins - the route refuses anyone else. Always today. */}
         <div id="board-section-prestarts" className={sectionCls("prestarts")}>
-          <PrestartToday enabled={canEdit} />
+          <PrestartToday enabled={canEditBoard} />
         </div>
-        {/* Needs attention (LCI Stage 1, Ilies 25 Nov 2026): the owner, Admins and Managers - the route refuses anyone else. */}
-        {canEdit && (
+        {/* Needs attention (LCI Stage 1, Ilies 25 Nov 2026): the owner, Admins and Managers - and the coordinator's board
+            card since 10 Dec 2026 (?for=board, no tender checks). The route refuses anyone else. */}
+        {canEditBoard && (
           <div id="board-section-attention" className={sectionCls("attention")}>
             <NeedsAttentionCard variant="board" />
           </div>

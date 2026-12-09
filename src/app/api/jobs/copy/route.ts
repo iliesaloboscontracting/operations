@@ -2,8 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { effectiveTimes, nightOnly } from "@/lib/shiftTimes";
 import { prisma } from "@/lib/prisma";
 import { guardOrCoordinator, getCurrentUser } from "@/lib/auth";
-import { boardReply } from "@/lib/coordinatorView";
-import { completedKeptNote } from "@/lib/coordinatorBoard";
 import { withErrorHandling } from "@/lib/apiHandler";
 import { assertDateOpen } from "@/lib/dayLock";
 import { logBoardEdit } from "@/lib/boardGuard/store";
@@ -36,11 +34,9 @@ import { copySkips } from "@/lib/dayLimit/rules";
 // the target day (every job on it) and reported in dayLimit - "Darnell not copied to Fri 13 – 3-day limit". The rest
 // of the copy goes ahead.
 export const POST = withErrorHandling(async (req: NextRequest) => {
-  const denied = await guardOrCoordinator("MANAGER"); // the coordinator too (Ilies, 6 Dec 2026: "Yes, Alex, live board")
+  const denied = await guardOrCoordinator("MANAGER"); // the coordinator too (Ilies, 6 Dec 2026) - as a Manager since 10 Dec 2026 (CL-010 lifted)
   if (denied) return denied;
   const user = await getCurrentUser();
-  // CL-010 (7 Dec 2026): for the coordinator a COMPLETED job on the target day is left as it is (a Manager's).
-  const coordinator = user?.role === "COORDINATOR";
   const { from, to } = await req.json();
   if (!from || !to) {
     return NextResponse.json({ error: "from and to are required" }, { status: 400 });
@@ -141,7 +137,6 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
 
   let copied = 0;
   let merged = 0;
-  const completedKept = new Set<string>();
   for (const src of source) {
     // A nights-only project's day job with no times of its own copies forward
     // as a night shift (Mt Hutton had been carried along as blank day jobs).
@@ -150,10 +145,6 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
     const key = `${j.projectId ?? j.title}|${j.shift}`;
     const match = existingByKey.get(key);
     if (match) {
-      if (coordinator && match.status === "COMPLETED") {
-        completedKept.add(match.id);
-        continue;
-      }
       const already = new Set(match.assignments.map((a) => a.resourceId));
       const matchName = match.project?.name ?? match.title;
       const toAdd = free(j.assignments.filter((a) => !already.has(a.resourceId)), j.shift, matchName);
@@ -203,10 +194,5 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
   }
   if (copied || merged) await logBoardEdit(user, to, "COPY", `from ${from}: ${copied} job${copied === 1 ? "" : "s"} copied, ${merged} filled in`);
   const reply: Record<string, unknown> = { copied, merged, skipped, offHired: [...offHired], dayLimit: limits.notes };
-  if (coordinator) {
-    reply.completedKept = completedKept.size;
-    const note = completedKeptNote(completedKept.size);
-    if (note) reply.note = note;
-  }
-  return boardReply(NextResponse.json(reply), user?.role);
+  return NextResponse.json(reply);
 });

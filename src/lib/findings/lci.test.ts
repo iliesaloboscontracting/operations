@@ -8,7 +8,7 @@ import type { DateException } from "../dateExceptions";
 import { groupUncosted, lciDateExceptions, restartAlerts, supervisorGapsLci, uncostedDayCounts, type RestartProject } from "./lciRules";
 import { buildCard, cardIsMoneyFree, cardVariant, onCard, type CardFinding } from "./card";
 import { CARD, COORDINATOR_KINDS, DIRECTOR_KINDS, isNotASite, isTestProject, rulesOff, screenFor } from "./config";
-import { applyFindingAction, coordinatorMayAct, type Actor } from "./actions";
+import { applyFindingAction, coordinatorBoardMayAct, coordinatorMayAct, coordinatorSnoozeMax, type Actor } from "./actions";
 import { alertsDue, cleanupDue, closeReason, datedDay, planRun, pushMessages, type FindingState, type Op } from "./engine";
 import { applyOps, type FindingsTx } from "./apply";
 import { actionedOnQuery } from "./queries";
@@ -287,6 +287,35 @@ test("card, coordinator: only his kinds, operational, money-free - no commercial
   assert.ok(!coordinatorMayAct({ role: "COORDINATOR" }, { ruleCode: "NO_SUPERVISOR", audience: "OPERATIONAL" }, "RESOLVE"));
   assert.ok(!coordinatorMayAct({ role: "COORDINATOR" }, { ruleCode: "HIRE_IDLE", audience: "COMMERCIAL" }, "RESOLVE"));
   assert.ok(!coordinatorMayAct({ role: "MANAGER" }, hire, "RESOLVE")); // Managers go the ordinary way
+});
+
+test("10 Dec 2026: the coordinator's board card is the Operations card (no tender checks); he acts on it as a Manager", () => {
+  const alex = { email: "c@x", role: "COORDINATOR" };
+  assert.equal(cardVariant(alex, "board"), "OPERATIONS");
+  assert.equal(cardVariant(alex), "COORDINATOR"); // his "For you" card on /coordinator is unchanged
+  for (const role of ["VIEWER", "DIRECTOR", "ACCOUNTS", "TIMESHEETS", "YARD"]) assert.equal(cardVariant({ email: "x@x", role }, "board"), null, role);
+  const rows = [
+    f({ id: "nosup", ruleCode: "NO_SUPERVISOR" }),
+    f({ id: "idle", ruleCode: "HIRE_IDLE", audience: "COMMERCIAL", title: "Excavator idle - $450 a day" }),
+    f({ id: "tender", ruleCode: "TENDER_OVERDUE", audience: "COMMERCIAL", severity: "HIGH" }),
+    f({ id: "dir", ruleCode: "XERO_REAUTH", audience: "DIRECTOR" }),
+  ];
+  const ids = (c: CardDTO) => [...c.top, ...c.more].flatMap((e) => (e.kind === "ONE" ? [e.line] : e.items)).map((l) => l.id).sort();
+  assert.deepEqual(ids(buildCard(rows, "OPERATIONS", new Set(), alex)), ["idle", "nosup"]);
+  assert.deepEqual(ids(buildCard(rows, "OPERATIONS", new Set(), { email: "m@x", role: "MANAGER" })), ["idle", "nosup", "tender"]);
+  assert.equal(buildCard(rows, "OPERATIONS", new Set(), alex).snoozeMaxDays, 90);
+  for (const x of [{ ruleCode: "NO_SUPERVISOR", audience: "OPERATIONAL" }, { ruleCode: "HIRE_IDLE", audience: "COMMERCIAL" }, { ruleCode: "HIRE_OVERDUE", audience: "OPERATIONAL" }]) {
+    assert.ok(coordinatorBoardMayAct({ role: "COORDINATOR" }, x, "RESOLVE"), x.ruleCode);
+    assert.ok(coordinatorBoardMayAct({ role: "COORDINATOR" }, x, "DISMISS", { kind: "ACCEPTED_RISK" }), x.ruleCode);
+    assert.ok(!coordinatorBoardMayAct({ role: "COORDINATOR" }, x, "DISMISS", { kind: "FALSE_ALARM" }), x.ruleCode);
+    for (const a of ["ACKNOWLEDGE", "ASSIGN", "COMMENT", "VERIFY"]) assert.ok(!coordinatorBoardMayAct({ role: "COORDINATOR" }, x, a), a);
+  }
+  assert.ok(!coordinatorBoardMayAct({ role: "COORDINATOR" }, { ruleCode: "TENDER_OVERDUE", audience: "COMMERCIAL" }, "RESOLVE"));
+  assert.ok(!coordinatorBoardMayAct({ role: "COORDINATOR" }, { ruleCode: "XERO_REAUTH", audience: "DIRECTOR" }, "RESOLVE"));
+  assert.ok(!coordinatorBoardMayAct({ role: "MANAGER" }, { ruleCode: "NO_SUPERVISOR", audience: "OPERATIONAL" }, "RESOLVE"));
+  // LS-001 kept for his own kinds (14 days); the rest as a Manager (90).
+  assert.equal(coordinatorSnoozeMax({ ruleCode: "HIRE_OVERDUE" }), 14);
+  assert.equal(coordinatorSnoozeMax({ ruleCode: "NO_SUPERVISOR" }), 90);
 });
 
 test("kill switch LCI_RULES_OFF parses codes, any case, ignoring blanks", () => {

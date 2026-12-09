@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { guard, getCurrentUser, guardOrCoordinator } from "@/lib/auth";
-import { coordinatorProjectReply, coordinatorProjectWrite } from "@/lib/coordinatorBoard";
+import { coordinatorProjectWrite, seesProjectMoney } from "@/lib/coordinatorBoard";
 import { withErrorHandling } from "@/lib/apiHandler";
 import { completeness } from "@/lib/projectFile";
 import { currentSupervisor } from "@/lib/projectFileServer";
@@ -13,16 +13,17 @@ import { todaySydney } from "@/lib/today";
 // contacts, its Lobos office contact and its current supervisor (read from
 // the latest allocation). Viewer logins (crew) get the Site and Scope
 // information and only contacts marked for crew - never the contract figures
-// or the internal notes scratchpad.
+// or the internal notes scratchpad. The coordinator reads it as a Manager does since 10 Dec 2026 (Ilies: "Let him see
+// and change money").
 export const GET = withErrorHandling(async (
   _req: NextRequest,
   { params: paramsP }: { params: Promise<{ id: string }> }
 ) => {
   const params = await paramsP;
-  const denied = await guard("VIEWER");
+  const denied = await guardOrCoordinator("VIEWER");
   if (denied) return denied;
   const user = await getCurrentUser();
-  const isManager = user?.role === "ADMIN" || user?.role === "MANAGER";
+  const isManager = seesProjectMoney(user?.role);
 
   const project = await prisma.project.findUnique({
     where: { id: params.id },
@@ -65,25 +66,23 @@ export const PATCH = withErrorHandling(async (
   if (denied) return denied;
   const body = await req.json().catch(() => null);
   const user = await getCurrentUser();
-  // The COORDINATOR login (Ilies, 6 Dec 2026: "allow access to change project names" - "Name, client, address,
-  // status"): name, client, address and Active <-> Stand down only; any other field 400, a Completed or archived project
-  // 403 (lib/coordinatorBoard.ts). Then the same checks and history as a Manager's edit, with his name; a money-free reply.
-  if (user?.role === "COORDINATOR") {
-    const existing = await prisma.project.findUnique({ where: { id: params.id }, select: { name: true, client: true, address: true, status: true, archived: true } });
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "Send the project's details." }, { status: 400 });
+  // The COORDINATOR login (Ilies, 6 Dec 2026; every field a Manager changes since 10 Dec 2026 - Completed and reopening,
+  // job / quote numbers, dates, Regional, contract value): never archiving or an archived project (403), never the
+  // unpaid break (it changes hours - 403), never naming / renaming a Yard or test project (lib/coordinatorBoard.ts).
+  // Then the same checks and history as a Manager's edit, with his name.
+  const coordinator = user?.role === "COORDINATOR";
+  if (coordinator) {
+    const existing = await prisma.project.findUnique({ where: { id: params.id }, select: { name: true, archived: true, unpaidBreakMinutes: true } });
     if (!existing) return NextResponse.json({ error: "That project doesn't exist anymore." }, { status: 404 });
     const ok = coordinatorProjectWrite(body, existing);
     if ("error" in ok) return NextResponse.json({ error: ok.error }, { status: ok.status });
-    if (!Object.keys(ok.body).length) return NextResponse.json(coordinatorProjectReply({ id: params.id, ...existing }));
-    const out = await applyProjectPatch(params.id, ok.body, { by: user, source: "Project edit (coordinator)" });
-    if ("error" in out) return NextResponse.json({ error: out.error }, { status: out.status });
-    return NextResponse.json(coordinatorProjectReply(out.project as unknown as Record<string, unknown>));
   }
-  if (!body || typeof body !== "object") return NextResponse.json({ error: "Send the project's details." }, { status: 400 });
   // The checks and the update live in lib/recordPatch.ts (shared with approved changes, LCI phase 4); every field that
   // changed is kept in the project's history (keep forever, 10 Nov 2026).
   // Completing a project with bookings ahead: 409 { code: "has-bookings", bookings } until body.bookings is
   // "STAND_DOWN" or "CANCEL_BOOKINGS" (lib/projectComplete.ts); the outcome of a cancel comes back as `bookings`.
-  const out = await applyProjectPatch(params.id, body, { by: user, source: "Project edit" });
+  const out = await applyProjectPatch(params.id, body, { by: user, source: coordinator ? "Project edit (coordinator)" : "Project edit" });
   if ("error" in out) return NextResponse.json({ error: out.error, ...(out.code ? { code: out.code, bookings: out.bookings } : {}) }, { status: out.status });
   return NextResponse.json(out.bookings ? { ...out.project, bookings: out.bookings } : out.project);
 });

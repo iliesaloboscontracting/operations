@@ -102,7 +102,10 @@ export const COORDINATOR_PAGES = [
   // /site-documents is only the old address that redirects there, its sub-pages (topic, records, swms) stay below.
   "/site-documents",
   "/receipts", // tip dockets only - see and check, with $ (Ilies, 25 Nov 2026; lib/receipts/tipsAccess.ts, guardTipsOrManager)
-  "/command", // the live board (allocations) - he changes it as a Manager does, no money, no day sheet (Ilies, 6 Dec 2026)
+  "/command", // the live board (allocations) - he changes it as a Manager does, no day sheet (Ilies, 6 Dec 2026; money 10 Dec 2026)
+  // Projects (+ /projects/<id>) and the Completed page (Ilies, 10 Dec 2026: "alter and change projects", Completed jobs /
+  // projects, "Let him see and change money") - as a Manager, never archiving.
+  "/projects", "/completed",
   // "/board-draft" (his drafts, 2 Dec 2026) taken off 9 Dec 2026 - Ilies: "remove his board draft tab from the system"; he
   // works the live board directly (/command). Board drafts are switched off (BOARD_DRAFTS=on brings the routes back).
   // Incident reports, every one, to read and update (Ilies, 9 Dec 2026: "Yes, Alex, to have full access of those
@@ -112,7 +115,8 @@ export const COORDINATOR_PAGES = [
 export function isCoordinatorPage(path: string): boolean {
   const p = (path.split(/[?#]/)[0] || "/").replace(/\/+$/, "") || "/";
   return (COORDINATOR_PAGES as readonly string[]).includes(p) || /^\/daily-report\/[^/]+$/.test(p) || /^\/variations\/[^/]+$/.test(p)
-    || /^\/site-documents\/(topic|records\/[^/]+|swms\/[^/]+)$/.test(p) || /^\/incidents\/[^/]+$/.test(p);
+    || /^\/site-documents\/(topic|records\/[^/]+|swms\/[^/]+)$/.test(p) || /^\/incidents\/[^/]+$/.test(p)
+    || /^\/projects\/[^/]+$/.test(p);
 }
 // A link on one of his pages: kept when it goes to one of them, otherwise null (shown as plain text), as
 // directorHref() does for directors.

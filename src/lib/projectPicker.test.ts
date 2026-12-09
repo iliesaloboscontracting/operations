@@ -48,8 +48,8 @@ test("only a Completed project asks; Active, Inactive, none and the same value d
 test("the question offers 'Active again' only to a login that can change a project's status", () => {
   assert.deepEqual(completedPickQuestion(P("c1", "Bronte", "COMPLETED"), true)?.choices, ["REACTIVATE", "KEEP", "CANCEL"]);
   assert.deepEqual(completedPickQuestion(P("c1", "Bronte", "COMPLETED"), false)?.choices, ["KEEP", "CANCEL"]);
-  for (const r of ["ADMIN", "MANAGER"]) assert.equal(canReactivateProject(r), true, r);
-  for (const r of ["VIEWER", "COORDINATOR", "ACCOUNTS", "DIRECTOR", "TIMESHEETS", "", null, undefined, "admin"]) assert.equal(canReactivateProject(r), false, String(r));
+  for (const r of ["ADMIN", "MANAGER", "COORDINATOR"]) assert.equal(canReactivateProject(r), true, r); // the coordinator since 10 Dec 2026
+  for (const r of ["VIEWER", "ACCOUNTS", "DIRECTOR", "TIMESHEETS", "", null, undefined, "admin"]) assert.equal(canReactivateProject(r), false, String(r));
 });
 
 test("choices: Active again keeps it and reactivates; Still completed keeps it; Cancel goes back", () => {

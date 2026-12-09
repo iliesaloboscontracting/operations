@@ -258,10 +258,12 @@ function ContactForm({
 function ContactsTab({
   project,
   canEdit,
+  canRemove,
   reload,
 }: {
   project: ProjectFileDTO;
   canEdit: boolean;
+  canRemove: boolean; // removing a contact stays a Manager's (the coordinator adds and changes them - 10 Dec 2026)
   reload: () => Promise<void>;
 }) {
   const [editing, setEditing] = useState<string | "new" | null>(null);
@@ -379,7 +381,7 @@ function ContactsTab({
                       <button className="text-gray-500 hover:text-gray-200" title="Edit" onClick={() => setEditing(c.id)}>
                         <Pencil size={14} />
                       </button>
-                      <button
+                      {canRemove && <button
                         className="text-gray-500 hover:text-red-400"
                         title="Remove"
                         onClick={async () => {
@@ -389,7 +391,7 @@ function ContactsTab({
                         }}
                       >
                         <Trash2 size={14} />
-                      </button>
+                      </button>}
                     </>
                   )}
                 </div>
@@ -471,8 +473,12 @@ function SupervisorText({ project }: { project: ProjectFileDTO }) {
 
 export default function ProjectFilePage({ params: paramsP }: { params: Promise<{ id: string }> }) {
   const params = use(paramsP);
-  const { canEdit } = useAuth();
+  // The coordinator changes a project here as a Manager does (10 Dec 2026, Ilies: "alter and change projects", "Let
+  // him see and change money") - except archiving, removing a contact, the invoice names and the unpaid break (it
+  // changes hours; the server refuses a change). An archived project stays a Manager's.
+  const { canEdit: manager, coordinatorOnly } = useAuth();
   const [project, setProject] = useState<ProjectFileDTO | null>(null);
+  const canEdit = manager || (coordinatorOnly && !project?.archived);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
   const [editingDetails, setEditingDetails] = useState(false);
@@ -664,7 +670,7 @@ export default function ProjectFilePage({ params: paramsP }: { params: Promise<{
               </Card>
             )}
 
-            {canEdit && <InvoiceNames projectId={project.id} />}
+            {manager && <InvoiceNames projectId={project.id} />}
 
             {c && c.missing.length > 0 && (
               <Card title="Not filled in yet">
@@ -680,7 +686,7 @@ export default function ProjectFilePage({ params: paramsP }: { params: Promise<{
           </Card>
         )}
 
-        {tab === "contacts" && <ContactsTab project={project} canEdit={canEdit} reload={load} />}
+        {tab === "contacts" && <ContactsTab project={project} canEdit={canEdit} canRemove={manager} reload={load} />}
 
         {tab === "scope" && (
           <Card title="Scope">
@@ -699,7 +705,7 @@ export default function ProjectFilePage({ params: paramsP }: { params: Promise<{
           initial={project as any}
           onSave={saveDetails}
           onClose={() => setEditingDetails(false)}
-          onDelete={toggleArchive}
+          onDelete={manager ? toggleArchive : undefined}
           deleteLabel={project.archived ? "Unarchive" : "Archive"}
         />
       )}

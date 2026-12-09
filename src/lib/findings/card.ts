@@ -16,14 +16,16 @@
 //     disappearing.
 import { isOwner } from "../owner";
 import { assertNoMoney } from "../moneyGuard";
-import { CARD, COORDINATOR_KINDS, SNOOZE_MAX_DAYS, screenFor } from "./config";
+import { BOTH_SCREENS_KINDS, CARD, COORDINATOR_KINDS, SNOOZE_MAX_DAYS, screenFor } from "./config";
 import { agentRefusedOn } from "./actions";
 
 export type CardViewer = { email: string; role: string; directorAccess?: boolean | null };
 export type CardVariant = "OPERATIONS" | "COORDINATOR";
 
-export function cardVariant(u: CardViewer): CardVariant | null {
-  if (u.role === "COORDINATOR") return "COORDINATOR";
+// place "board" (10 Dec 2026, Ilies: board tools for Alex): on the board the coordinator gets the Operations card as a Manager
+// does - less the tender checks, which stay off his screens (buildCard) - and acts on it as a Manager does (Done / Snooze).
+export function cardVariant(u: CardViewer, place?: "board"): CardVariant | null {
+  if (u.role === "COORDINATOR") return place === "board" ? "OPERATIONS" : "COORDINATOR";
   if (isOwner(u.email) || u.role === "ADMIN" || u.role === "MANAGER") return "OPERATIONS";
   return null; // VIEWER, DIRECTOR, ACCOUNTS, TIMESHEETS, YARD
 }
@@ -124,7 +126,9 @@ export const sortLines = (a: CardLine, b: CardLine) =>
 
 // viewer: whose card it is - only used to keep each "Fix" link to a page they can open (cardHref).
 export function buildCard(findings: CardFinding[], variant: CardVariant, off: ReadonlySet<string> = new Set(), viewer?: CardViewer): CardDTO {
-  const lines = findings.filter((f) => onCard(f, variant, off)).map((f) => toLine(f, viewer)).sort(sortLines);
+  // The coordinator's board card: never a tender check (Ilies, 28 Nov 2026: the tender checks are never the coordinator's).
+  const notHis = (f: CardFinding) => viewer?.role === "COORDINATOR" && BOTH_SCREENS_KINDS.has(f.ruleCode);
+  const lines = findings.filter((f) => onCard(f, variant, off) && !notHis(f)).map((f) => toLine(f, viewer)).sort(sortLines);
   const main = lines.filter((l) => l.severity !== "INFO");
   const dataGaps = variant === "OPERATIONS" ? lines.filter((l) => l.severity === "INFO") : [];
   // Group: a rule with groupFrom+ lines is one entry, where its worst / oldest line would be.

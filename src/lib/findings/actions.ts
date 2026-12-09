@@ -70,6 +70,15 @@ export const coordinatorMayAct = (u: Pick<Actor, "role">, f: FindingRef & { stat
   u.role === "COORDINATOR" && COORDINATOR_KINDS.has(f.ruleCode) && f.audience === "OPERATIONAL" && screenFor(f) === "OPERATIONS"
   && (action === undefined || (COORDINATOR_ACTIONS as string[]).includes(action))
   && !(action === "DISMISS" && body?.kind !== "ACCEPTED_RISK"); // a snooze to a date, never "false alarm"
+// His board card (10 Dec 2026, Ilies: board tools for Alex - "Done / Snooze as a Manager can"): Done or Snooze on any
+// finding on it - an Operations-screen item, operational or commercial, never a tender check (both screens). Snooze up
+// to the Manager's 90 days, except his own kinds keep LS-001's 14 (coordinatorSnoozeMax).
+export const coordinatorBoardMayAct = (u: Pick<Actor, "role">, f: FindingRef, action?: string, body?: Record<string, unknown>) =>
+  u.role === "COORDINATOR" && screenFor(f) === "OPERATIONS" && (f.audience === "OPERATIONAL" || f.audience === "COMMERCIAL")
+  && !BOTH_SCREENS_KINDS.has(f.ruleCode)
+  && (action === undefined || (COORDINATOR_ACTIONS as string[]).includes(action))
+  && !(action === "DISMISS" && body?.kind !== "ACCEPTED_RISK");
+export const coordinatorSnoozeMax = (f: Pick<FindingRef, "ruleCode">) => (COORDINATOR_KINDS.has(f.ruleCode) ? SNOOZE_MAX_DAYS.coordinator : SNOOZE_MAX_DAYS.everyone);
 
 // ---------- one action ----------
 

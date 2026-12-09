@@ -27,8 +27,9 @@ export default function NeedsAttentionCard({ variant }: { variant: "board" | "co
   const [drawer, setDrawer] = useState(false);
   useEffect(() => { try { if (localStorage.getItem(KEY) === "closed") setOpen(false); } catch { /* no storage - stays open */ } }, []);
   const load = useCallback(() => {
-    apiFetch("/api/findings/card").then((r) => (r.ok ? r.json() : null)).then((d) => setData(d && !d.off ? d : null)).catch(() => undefined);
-  }, []);
+    // On the board the coordinator gets the Operations card as a Manager does (10 Dec 2026) - ?for=board.
+    apiFetch(variant === "board" ? "/api/findings/card?for=board" : "/api/findings/card").then((r) => (r.ok ? r.json() : null)).then((d) => setData(d && !d.off ? d : null)).catch(() => undefined);
+  }, [variant]);
   useEffect(load, [load]);
   useAutoRefresh(load);
   const hasAny = !!data && (data.top.length > 0 || data.dataGaps.length > 0);

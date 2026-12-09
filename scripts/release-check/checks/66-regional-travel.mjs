@@ -14,6 +14,8 @@
 // posters, sign-ins, travel legs and one approved far-past week (for the lock check); for the 24 Nov 2026 design a
 // third project ("RC regional crew") with a job on Tue 5 Mar 2019, DRIVER / SUPERVISOR links for three people, seeded
 // truck / site / Yard sign-ins and legs, an office-added leg, an approved (reopened, re-approved) week and a payroll review.
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { noMoney } from "../lib/context.mjs";
 import { makeLink, ownPhone } from "../lib/setup.mjs";
 
@@ -249,7 +251,11 @@ export default {
     t.status(await c.patch(`/api/attendance/travel/${never.id}`, "VIEWER", { endAt: new Date().toISOString(), reason: "rc" }), 403, "a Viewer can't correct travel");
     if (c.users.COORDINATOR) {
       t.status(await c.patch(`/api/attendance/travel/${never.id}`, "COORDINATOR", { endAt: new Date().toISOString(), reason: "rc" }), 403, "the COORDINATOR can't correct travel (view only)");
-      t.status(await c.patch(`/api/projects/${reg.id}`, "COORDINATOR", { regional: false }), c.hasPath("src/lib/coordinatorBoard.ts") ? 400 : 403, "the COORDINATOR can't change the Regional flag (not one of his project fields - 6 Dec 2026)");
+      // 6 Dec 2026: not one of his project fields (400); since 10 Dec 2026 every project field a Manager changes is his (200,
+      // put back by a Manager straight after).
+      const since10Dec = c.hasPath("src/lib/coordinatorBoard.ts") && /boardViewRole/.test(readFileSync(path.join(c.p.appDir, "src", "lib", "coordinatorBoard.ts"), "utf8"));
+      t.status(await c.patch(`/api/projects/${reg.id}`, "COORDINATOR", { regional: false }), since10Dec ? 200 : c.hasPath("src/lib/coordinatorBoard.ts") ? 400 : 403, "the COORDINATOR and the Regional flag (his since 10 Dec 2026)");
+      if (since10Dec) t.status(await c.patch(`/api/projects/${reg.id}`, "MANAGER", { regional: true }), 200, "a Manager turns Regional back on");
       const cw = (await c.json(`/api/timesheets?week=${week}`, "COORDINATOR")).body;
       t.ok(fourLegs(Object.values(cw?.people?.find((x) => x.resourceId === person.id)?.travel ?? {}).flat()), "the COORDINATOR sees the Travel column (view only)");
       const ca = (await c.json(`/api/attendance?date=${today}`, "COORDINATOR")).body;

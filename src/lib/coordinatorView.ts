@@ -7,7 +7,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "./auth";
 import { withoutAmounts } from "./coordinatorHire";
-import { forCoordinatorBoard } from "./coordinatorBoard";
 import { STRIPPED_ROLES, seesAmountsStripped } from "./toolTextWrite";
 
 export { STRIPPED_ROLES };
@@ -17,11 +16,5 @@ export async function viewJson(body: unknown, init?: ResponseInit) {
   return NextResponse.json(seesAmountsStripped(user?.role) ? withoutAmounts(body) : body, init);
 }
 
-// The live board's replies for the COORDINATOR login (6 Dec 2026, lib/coordinatorBoard.ts): a reply the board's own code
-// made (lib/boardOps.ts and the board routes) re-sent with every resource narrowed to a money-free tile and every amount
-// in free text taken out - same status. Anyone else gets the reply untouched.
-export async function boardReply(res: NextResponse, role: string | null | undefined): Promise<NextResponse> {
-  if (role !== "COORDINATOR") return res;
-  const body = await res.json().catch(() => null);
-  return NextResponse.json(forCoordinatorBoard(body), { status: res.status });
-}
+// The live board and projects (10 Dec 2026): the coordinator sees them as a Manager does - their replies are no longer
+// cut for him (lib/coordinatorBoard.ts boardViewRole). The other view routes above still take amounts out for him.

@@ -143,6 +143,8 @@ const COORDINATOR = [
   { href: "/day-review", label: "Day Review" },
   { href: "/calendar", label: "Calendar" },
   { href: "/command", label: "Allocations" }, // the live board (Ilies, 6 Dec 2026: "Yes, Alex, live board")
+  { href: "/projects", label: "Projects" }, // as a Manager, money included (Ilies, 10 Dec 2026)
+  { href: "/completed", label: "Completed" }, // reopen a completed job or project (10 Dec 2026)
   // "Board drafts" taken off 9 Dec 2026 (Ilies: "remove his board draft tab from the system") - he works the live board.
   { href: "/tools", label: "Tools" },
   { href: "/faults", label: "Faults" }, // vehicle & plant faults, pre-start checks (8 Nov 2026)

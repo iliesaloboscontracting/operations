@@ -10,14 +10,15 @@ import { formOffHireDay, offHiresByStatus } from "@/lib/offHire/rules";
 import { recordOffHire } from "@/lib/offHire/store";
 import { todaySydney } from "@/lib/today";
 import { coordinatorHireWrite, toCoordinatorHire } from "@/lib/coordinatorHire";
-import { toCoordinatorTile } from "@/lib/coordinatorBoard";
+import { boardViewRole } from "@/lib/coordinatorBoard";
 import { fullTimeInputError } from "@/lib/fullTime";
 import { duplicateNameMessage, sameNamePerson } from "@/lib/personNames";
 
 // GET /api/resources?type=PERSONNEL,EQUIPMENT&category=LABOUR
 // Includes assignments (+ job) so the UI can show "where is it today".
-// The COORDINATOR login (2 Nov 2026) gets the Hire register only (type=HIRE), in the money-free shape of
-// lib/coordinatorHire.ts; any other register is refused to him.
+// The COORDINATOR login (2 Nov 2026) gets the Hire register (type=HIRE) in the money-free shape of lib/coordinatorHire.ts,
+// as before (his Hire page). Since 10 Dec 2026 (Ilies: "Let him see and change money") everything else - the board's
+// pool (no type), the office staff for a project's office contact (type=PERSONNEL) - comes cut as a Manager's.
 export const GET = withErrorHandling(async (req: NextRequest) => {
   const denied = await guardOrCoordinator("VIEWER");
   if (denied) return denied;
@@ -25,11 +26,7 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
   const category = req.nextUrl.searchParams.get("category");
   const user = await getCurrentUser();
   const coordinator = user?.role === "COORDINATOR";
-  // The live board's Yard pool (Ilies, 6 Dec 2026: "Yes, Alex, live board"): with no type or category he gets every
-  // active resource as a money-free board tile (lib/coordinatorBoard.ts toCoordinatorTile - names, kind, role, rego,
-  // hire dates; never a rate, pay field, phone or note). A register by name stays refused, Hire aside.
-  const boardPool = coordinator && !type && !category;
-  if (coordinator && type !== "HIRE" && !boardPool) return NextResponse.json({ error: "You don't have permission to do that" }, { status: 403 });
+  const hireShape = coordinator && type === "HIRE";
 
   const resources = await prisma.resource.findMany({
     where: {
@@ -48,9 +45,8 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
     },
   });
 
-  if (boardPool) return NextResponse.json(resources.map((r) => toCoordinatorTile(r)));
-  if (coordinator) return NextResponse.json(resources.map(toCoordinatorHire));
-  for (const r of resources) toPublicResource(r, user?.role ?? null);
+  if (hireShape) return NextResponse.json(resources.map(toCoordinatorHire));
+  for (const r of resources) toPublicResource(r, boardViewRole(user?.role ?? null));
 
   return NextResponse.json(resources);
 });

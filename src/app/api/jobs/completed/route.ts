@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { guard, getCurrentUser } from "@/lib/auth";
+import { guardOrCoordinator, getCurrentUser } from "@/lib/auth";
+import { boardViewRole } from "@/lib/coordinatorBoard";
 import { withErrorHandling } from "@/lib/apiHandler";
 import { liveJobFields } from "@/lib/jobs";
 import { sanitizeJobs } from "@/lib/serializeResource";
@@ -8,9 +9,10 @@ import { sanitizeJobs } from "@/lib/serializeResource";
 // GET /api/jobs/completed -> every job marked Completed, newest first.
 // This is the "Completed" folder: jobs land here once their status is set to
 // Completed (and leave the Command Centre board), and moving one back to Active
-// returns it to the board for its date.
+// returns it to the board for its date. The coordinator too since 10 Dec 2026 (he reopens jobs as a Manager does) -
+// cut as a Manager's (lib/coordinatorBoard.ts boardViewRole).
 export const GET = withErrorHandling(async () => {
-  const denied = await guard("VIEWER");
+  const denied = await guardOrCoordinator("VIEWER");
   if (denied) return denied;
   const user = await getCurrentUser();
 
@@ -23,7 +25,7 @@ export const GET = withErrorHandling(async () => {
     },
   });
 
-  sanitizeJobs(jobs, user?.role ?? null);
+  sanitizeJobs(jobs, boardViewRole(user?.role ?? null));
 
   const out = jobs.map(({ project, ...j }) => ({
     ...j,

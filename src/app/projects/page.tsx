@@ -77,7 +77,9 @@ type Tab = "current" | "standDown" | "archived";
 const TAB_LIST: Record<Tab, ProjectList> = { current: "CURRENT", standDown: "STAND_DOWN", archived: "ARCHIVED" };
 
 export default function ProjectsPage() {
-  const { canEdit } = useAuth();
+  // The coordinator adds projects here as a Manager does (10 Dec 2026, Ilies: "alter and change projects").
+  const { canEdit: manager, coordinatorOnly } = useAuth();
+  const canEdit = manager || coordinatorOnly;
   const router = useRouter();
   const [projects, setProjects] = useState<ProjectDTO[]>([]);
   const [tab, setTab] = useState<Tab>("current");

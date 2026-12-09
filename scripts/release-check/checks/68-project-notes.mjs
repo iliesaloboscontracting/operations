@@ -28,7 +28,7 @@ export default {
     }
     const co = await c.json("/api/projects", "COORDINATOR");
     const cp = find(co);
-    t.ok(co.status === 200 && typeof cp?.notes === "string" && cp.notes.includes(`RC note ${tag}`) && noMoney(cp.notes),
-      "the coordinator still sees the notes, with the amount taken out", co.status);
+    // Since 10 Dec 2026 (Ilies: "Let him see and change money") the coordinator sees the project list as a Manager does.
+    t.ok(co.status === 200 && cp?.notes === notes, "the coordinator sees the notes as typed (a Manager's list, 10 Dec 2026)", co.status);
   },
 };

@@ -63,8 +63,9 @@ export default {
     t.status(j2, [200, 201], "with a reason it saves (Still completed)");
     if (job?.id) await db.job.delete({ where: { id: job.id } }).catch(() => {});
 
-    // (5) "Active again" = PATCH /api/projects/:id { status: "ACTIVE" }: refused below Manager, done by a Manager.
-    for (const who of ["VIEWER", "COORDINATOR", "ACCOUNTS", "DIRECTOR", "TIMESHEETS"])
+    // (5) "Active again" = PATCH /api/projects/:id { status: "ACTIVE" }: refused below Manager, done by a Manager (and by
+    // the coordinator since 10 Dec 2026 - checks/63-coordinator.mjs re-opens his own test project).
+    for (const who of ["VIEWER", "ACCOUNTS", "DIRECTOR", "TIMESHEETS"])
       t.status(await c.patch(`/api/projects/${com.id}`, who, { status: "ACTIVE" }), 403, `${who} can't set a Completed project back to Active`);
     t.status(await c.patch(`/api/projects/${com.id}`, null, { status: "ACTIVE" }), 401, "no login can't either");
     t.ok((await db.project.findUnique({ where: { id: com.id } }))?.status === "COMPLETED", "after the refusals it's still Completed");
