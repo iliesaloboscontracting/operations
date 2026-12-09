@@ -296,6 +296,12 @@ business, without becoming unnecessarily complicated.
   matched to the board's labour hire tiles on read (`lib/labourHireMatch.ts`).
   Weekly staff timesheets (`/timesheets`, `TimesheetWeek`) use sign-in times
   directly; a Manager approves and locks a week, an Admin reopens.
+  **Sign-out on a finished job** (9 Dec 2026, Ilies: "we need to implement that. to avoid this happening again" - Tom and Rio's
+  Finley sign-ins vanished from his link once he was moved to Buckenderra and Finley was Completed): a supervisor's own open
+  sign-in (not removed / rejected, within the 20 h still-on window) keeps that job on his SUPERVISOR link for signing out
+  only (`outOnlyJobsFor`, `outOnly` + OUT_ONLY_TEXT) - no QR, no tick in (MANUAL_IN 400), no hand-over (400); the crew's
+  and his own MANUAL_OUT work as before. The Sign-ins page shows a Completed job that has sign-ins (`attendanceForDate`).
+  Release check `124-signout-finished`.
   **Absences ("Not in today", `src/lib/absence/`, 23 Nov 2026):** Managers, Admins and the coordinator mark someone on
   that day's board (14 days back to tomorrow, NI-002) on the Sign-ins page. The choices are exactly **Sick, Annual leave,
   Unpaid absence** (30 Nov 2026, Ilies: "anunual leave, sick and unpaid absence"; `MARK_REASONS`). `NOT_IN` ("Not in")
