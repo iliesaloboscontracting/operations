@@ -656,7 +656,8 @@ export default {
         t.ok(nf2?.regulator?.current?.REFERENCE?.text === `RC-${tag}` && nf2.regulator.current.SITE?.yes === false && nf2.regulator.history.length === 3, "the report shows the current answers and keeps the history");
         // IL-010(b) (Ilies, option A): SafeWork has been told - only the owner or a director can class it not notifiable.
         const dApi = `/api/directors/incidents/${iid2}/class`;
-        const down = (basedOn, who) => ({ s36: ["NONE"], s37: ["NONE"], reason: `RC not a shock after all (${who}) ${tag}`, basedOn });
+        // A "Dangerous incident" type keeps a tick: a battery shock doesn't count, so this classes it not notifiable.
+        const down = (basedOn, who) => ({ s36: ["NONE"], s37: ["ELECTRIC_SHOCK"], shockSource: "LOW_VOLTAGE", reason: `RC a cordless tool after all (${who}) ${tag}`, basedOn });
         const coDown = await c.post(dApi, "COORDINATOR", down(null, "coordinator"));
         const coDownBody = await coDown.json().catch(() => null);
         t.ok(coDown.status === 403 && coDownBody?.error === "Only Ilies or a director can change this - SafeWork has been told.", "IL-010(b): the COORDINATOR can't class it not notifiable once SafeWork has been told (403, plain words)", `${coDown.status} ${JSON.stringify(coDownBody)}`);
