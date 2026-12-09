@@ -559,7 +559,9 @@ business, without becoming unnecessarily complicated.
      the driver's truck-QR sign-in that day, and shown beside the hours ("Confirmed by Fleetlog" / flagged for the
      office). Fleetlog never changes a sign-in, timesheet, JobActual, hours or cost - the sign-in stays the record and
      corrections stay the office's, with a reason. Positions / trips are seen by Managers, Admins and accounts only -
-     never a site link, the coordinator, the yard, viewers or any AI.
+     never the coordinator, the yard, viewers, a site link, the Operations Assistant or any AI tool - except that the
+     lead building agent (Claude) may look at the Fleetlog panel in Ilies's signed-in pane when he asks, to check the
+     setup or sort out a vehicle (Ilies, 9 Dec 2026: option 2); nothing it sees is stored, logged or copied anywhere.
   6. **Changing any of this** - another method, path, host, a webhook, a write of any kind, or a wider audience - needs
      Ilies's explicit approval first, then a security review. A builder, agent or Claude session never loosens it.
   Accepted risk (Ilies, 9 Dec 2026): the token belongs to an Admin login, so if it ever leaked it could change Fleetlog
@@ -571,7 +573,7 @@ business, without becoming unnecessarily complicated.
   (the pull, nightly, Refresh, marks, panel), `access.ts` / `guard.ts` (`guardFleetlog` = MANAGER / ADMIN, never the
   Operations AI login; `guardAccountsFleetlog` = ACCOUNTS / ADMIN). It calls only `vehicles` and `trips`; usage is
   counted from its own runs (Fleetlog's docs put usage at `applications/usage`, not on the path list - not called).
-  Nightly from 3am Sydney (instrumentation tick): yesterday + any of the 7 days before not read in full; "Refresh now"
+  Nightly from 3am Sydney (instrumentation tick): yesterday, the day before + any older day not final; "Refresh now"
   (Sign-ins page -> Fleetlog panel) at most every 15 min. Additive tables, nothing deleted: `FleetlogVehicle` (by
   Fleetlog id; `autoResourceId` by rego, `overrideResourceId` the office's choice or `NONE`), `FleetlogVehicleEvent`
   (append-only), `FleetlogTrip` (upsert by Fleetlog id; times, addresses, km, drive / idle - no coordinates, no
@@ -583,6 +585,15 @@ business, without becoming unnecessarily complicated.
   `scripts/server/set-fleetlog-token.sh` (token on stdin; prints "set" + an 8-character sha256 fingerprint). Unit
   tests `src/lib/fleetlog/fleetlog.test.ts`; release check `125-fleetlog` (a local fake Fleetlog - never the real
   API; `FLEETLOG_*` never in the test env).
+  Security fixes (Ilies approved FL-001..FL-006, 9 Dec 2026; FL-008 with them): FL-001 a Fleetlog time needs an
+  explicit Z / offset; rows that can't be read are counted per day (`FleetlogDay.unreadable`), the run's error type is
+  UNREADABLE_ROWS, such a day is never complete and shows "Fleetlog data unclear", never "No Fleetlog trips"; FL-002 the
+  nightly read always re-reads yesterday and the day before, a day is final only when read 24 h after it ended; FL-003
+  both `set-fleetlog-token.sh` and `set-intake-relay.sh` put the new .env together in root-only `/root/env-history` and
+  `mv` it in, refusing a symlinked .env or another filesystem; FL-004 clear the clipboard after sending the token
+  (runbook); FL-005 ids over 2147483647 are unreadable; FL-006 the vehicle link is conditional on what was seen (409
+  "This vehicle just changed"); FL-008 answers capped at 5 MB, the request count saved after every request, a refusal in
+  code is error type REFUSED.
 - **Daily site log** (LCI phase 1, 25 Oct 2026; Ilies: "yes to all, build";
   `src/lib/dailyLog/`): since 29 Oct 2026 (Ilies "go") **every supervisor**
   (`DAILY_LOG_PILOT_LINKS=all` - every active SUPERVISOR link, plus HANDOVER

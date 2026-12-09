@@ -7,7 +7,8 @@ rules are in CLAUDE.md, "Fleetlog (truck GPS), READ ONLY - the constitution". Th
 ## What it does
 
 - Every night from **3am Sydney** (after the 1:30 backup, Xero at 2am and the document index at 2:30am) the server
-  reads yesterday's trips from Fleetlog (plus any of the 7 days before that weren't read in full). A Manager or Admin
+  reads yesterday's and the day before's trips from Fleetlog again (late uploads), plus any older day of the last 7
+  not yet final (a day is final once read 24 h after it ended, with no unreadable rows). A Manager or Admin
   can press **Refresh now** (Sign-ins page -> Fleetlog panel) at most every 15 minutes - that reads today so far.
 - Fleetlog vehicles are matched to our trucks by rego (exactly one truck with that rego). The office can set a vehicle
   to a truck, or "not one of our trucks", on the panel.
@@ -16,14 +17,18 @@ rules are in CLAUDE.md, "Fleetlog (truck GPS), READ ONLY - the constitution". Th
     sign-in and sign-out;
   - **Check: Fleetlog truck on 6:40 am - off 3:10 pm** - one end is out by more than 15 minutes;
   - **No Fleetlog trips** - the day was read and the truck didn't move;
+  - **Fleetlog data unclear** - Fleetlog sent rows for that day that couldn't be read (counted on the panel), so "no
+    trips" can't be said;
   - **Fleetlog: truck on 6:40 am (no sign-out yet)** - still signed in.
   Two drivers on one truck in a day share its trips by time. No mark = the truck isn't linked or the day hasn't been
   read yet.
 - **Information only.** It never changes a sign-in, timesheet, JobActual, hours, cost or an approved week. Corrections
   stay the office's, with a reason, as today.
 - Who sees it: Managers and Admins (panel, Refresh, the marks); accounts (the marks on their timesheets view only).
-  Never the coordinator, the yard, viewers, the TIMESHEETS login, directors' pages, a site link, the Assistant or any
-  AI - the Operations AI (Building Agent) login is refused too.
+  Never the coordinator, the yard, viewers, the TIMESHEETS login, directors' pages, a site link, the Operations
+  Assistant or any AI tool - the Operations AI (Building Agent) login is refused too. The one exception (Ilies, 9 Dec
+  2026, option 2): the lead building agent (Claude) may look at the Fleetlog panel in Ilies's own signed-in pane when he
+  asks, to check the setup or sort out a vehicle - nothing it sees is stored, logged or copied anywhere.
 - Kept: trip start / end time, start / end address, km, drive and idle time. No coordinates, no Fleetlog driver.
   Nothing is deleted.
 
