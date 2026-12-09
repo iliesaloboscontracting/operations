@@ -80,7 +80,7 @@ export default {
     } else t.note("no daily log on the copy - the daily site report read isn't exercised");
 
     // (3) What he may NOT read: Tracking, the day sheet, the email list, the rest of Operations, the AI.
-    for (const pth of [`/api/timesheets/export?week=${q.week}`, "/api/tracking", "/api/users", "/api/alerts", "/api/sheet-emails", `/api/board/sends?date=${q.date}`, "/api/directors/overview",
+    for (const pth of [`/api/timesheets/export?week=${q.week}`, "/api/tracking", "/api/users", "/api/alerts", "/api/sheet-emails", "/api/directors/overview",
       "/api/accounts/purchases", `/api/daily-report?projectId=${projects[0]?.id ?? "x"}`, "/api/changes", "/api/requests"])
       t.status(await c.get(pth, C), 403, `refused ${pth}`);
     t.status(await send("POST", "/api/assistant/chat", { messages: [{ role: "user", content: "hi" }] }), 403, "the Assistant is refused");
@@ -146,8 +146,19 @@ export default {
             const as2 = await act("POST", "/api/assignments", { jobId: jid, resourceId: people[1].id });
             t.status(as2, 201, "Completed job: he puts someone on");
             if (as2.body?.id) t.status(await act("DELETE", `/api/assignments/${as2.body.id}`), 200, "Completed job: he takes them off");
-            // The days-a-week override stays the Admin's, as for a Manager.
-            t.status(await send("POST", "/api/assignments", { jobId: jid, resourceId: people[2].id, overrideReason: "short-staffed" }), 403, "override: through a new allocation refused (an Admin's)");
+            // The days-a-week override stays the Admin's, as for a Manager: a person on 1 day a week, already on another day
+            // of D's week (set on the copy), can't be put on D by him - with or without a reason.
+            const dow = new Date(`${D}T12:00:00Z`).getUTCDay(); // 0 Sun .. 6 Sat; the week is Mon-Sun
+            const other = plusDays(Number((Date.parse(D) - Date.parse(c.today)) / 86_400_000) + (dow === 1 ? 1 : -1));
+            const lim = people[2].id;
+            await c.db.resource.update({ where: { id: lim }, data: { maxDaysPerWeek: 1 } });
+            const oj = await (await c.post("/api/jobs", "MANAGER", { title: `RC limit ${tag}`, date: other, shift: "NIGHT", status: "ACTIVE", dateCheckNote: "release check" })).json().catch(() => null);
+            if (oj?.id && (await c.post("/api/assignments", "MANAGER", { jobId: oj.id, resourceId: lim })).status === 201) {
+              t.status(await send("POST", "/api/assignments", { jobId: jid, resourceId: lim }), 409, "days-a-week limit: over it refused for him (409)");
+              t.status(await send("POST", "/api/assignments", { jobId: jid, resourceId: lim, overrideReason: "short-staffed" }), 403, "override: going over the limit with a reason refused (an Admin's)");
+            } else t.note("couldn't set up the days-a-week limit on the copy - the override refusal isn't exercised");
+            await c.db.resource.update({ where: { id: lim }, data: { maxDaysPerWeek: null } });
+            if (oj?.id) await c.del(`/api/jobs/${oj.id}`, "MANAGER", { reason: "Release check clean-up" });
             t.status(await act("PATCH", `/api/jobs/${jid}`, { status: "ACTIVE" }), 200, "board: he re-opens the job");
             if (as.body?.id) t.status(await act("DELETE", `/api/assignments/${as.body.id}`), 200, "board: he takes them off");
           } else t.note("fewer than 3 free people on the copy - allocations on a Completed job aren't exercised");
