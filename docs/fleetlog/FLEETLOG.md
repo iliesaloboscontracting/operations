@@ -47,10 +47,23 @@ rules are in CLAUDE.md, "Fleetlog (truck GPS), READ ONLY - the constitution". Th
    It keeps a copy of the old `.env` in `/root/env-history/`, writes `FLEETLOG_TOKEN` (mode 600, owner `operations`),
    restarts Operations (a few seconds - do it outside site hours) and prints `set` with a fingerprint (the first 8
    characters of the token's sha256). It never prints the token.
-4. Open Sign-ins -> Fleetlog panel -> **Refresh now**. Check the vehicle list: every truck should be linked "by rego";
+4. **Straight after, clear the clipboard** (FL-004) - the token is still on it:
+
+   ```
+   Set-Clipboard -Value $null
+   ```
+
+   If Windows clipboard history is on, press **Win+V** and delete the token's entry there too (the "..." on the entry ->
+   Delete). Better still, keep clipboard history and "Sync across your devices" switched off (Settings -> System ->
+   Clipboard), so the token is never kept or sent anywhere.
+5. Open Sign-ins -> Fleetlog panel -> **Refresh now**. Check the vehicle list: every truck should be linked "by rego";
    set any that aren't.
 
-Rotate the token: make a new one in Fleetlog, repeat step 3, then delete the old one in Fleetlog.
+Rotate the token: make a new one in Fleetlog, repeat steps 3 and 4, then delete the old one in Fleetlog.
+
+**A read-only Fleetlog login removes the main risk.** The token belongs to an Admin Fleetlog login (accepted risk, 9 Dec
+2026): if it ever leaked, it could change Fleetlog data. If Fleetlog offers a read-only login (or a read-only token),
+make the token from that login instead - nothing else here changes.
 
 ## Switching it off
 

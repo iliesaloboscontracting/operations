@@ -9,6 +9,12 @@
 #      cmd /c "ssh -i %USERPROFILE%\.ssh\lobos_ops_lightsail ubuntu@52.64.25.179 sudo install -o root -g root -m 700 /dev/stdin /root/set-fleetlog-token.sh < scripts\server\set-fleetlog-token.sh"
 #   2. copy the token in Fleetlog (Account Settings -> Personal tokens), then send it from the clipboard:
 #      Get-Clipboard | ssh -i $env:USERPROFILE\.ssh\lobos_ops_lightsail ubuntu@52.64.25.179 sudo bash /root/set-fleetlog-token.sh
+#   3. straight after (FL-004), empty the clipboard:  Set-Clipboard -Value $null
+#      and if Windows clipboard history is on, press Win+V and delete the token's entry there too (or keep clipboard
+#      history and clipboard sync across devices switched off: Settings -> System -> Clipboard).
+#
+# The token belongs to an Admin Fleetlog login (accepted risk); if Fleetlog offers a read-only login, a token from that
+# login removes the risk - use it instead.
 #
 # The token comes in on stdin only (never an argument - arguments show in `ps` and shell history). It:
 #   1. tidies it (a byte-order mark, CR / LF and spaces PowerShell adds are dropped) and checks it looks like a token;
