@@ -575,6 +575,12 @@ export function notifiableAlert(d: { id: string; number: number; projectName: st
   };
   return linkSafe(msg) ? msg : null;
 }
+// IL-007: when the full words can't be sent (notifiableAlert -> null), the number only: "Notifiable incident INC-0004.
+// Open the report." - no site.
+export function notifiableAlertBare(d: { id: string; number: number }, url: string): IncidentAlert | null {
+  const msg = { title: "Notifiable incident", body: `Notifiable incident ${incidentNo(d.number)}. Open the report.`, url, tag: `incident-${d.id}`.slice(0, 40) };
+  return linkSafe(msg) ? msg : null;
+}
 // Who gets it: the owner, every active DIRECTOR login (Nick, Yoel) and every active COORDINATOR login (Alex) - never
 // the Building Agent login, a Manager or another Admin. A DIRECTOR's opens the Directors screen's copy; the owner's and
 // the coordinator's open /incidents.

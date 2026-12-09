@@ -9,7 +9,7 @@ import {
   NONE_OF_THESE, REGULATOR_KINDS, S36_ITEMS, S37_ITEMS, classWords, classifyIncident, incidentEmail, incidentMailto, lawSections,
   notifiableAlertsOn, otherLines, readLawList,
 } from "./incidentLaw";
-import { FORM_UPDATED, incidentAlert, notifiableAlert, notifiableRecipients, parseIncident, parseRegulator } from "./rules";
+import { FORM_UPDATED, incidentAlert, notifiableAlert, notifiableAlertBare, notifiableRecipients, parseIncident, parseRegulator } from "./rules";
 import { OWNER_EMAIL } from "../owner";
 import { assertNoMoney } from "../moneyGuard";
 
@@ -254,4 +254,15 @@ test("IL-006: the SafeWork record - basedOn (409), times around the incident, 50
   assert.deepEqual(await readJsonCapped(stream(JSON.stringify({ kind: "REFERENCE" }))), { b: { kind: "REFERENCE" } });
   assert.equal(((await readJsonCapped(stream(JSON.stringify({ text: "x".repeat(17 * 1024) })))) as { status: number }).status, 413);
   assert.equal(((await readJsonCapped(stream("{nope"))) as { status: number }).status, 400);
+});
+
+// ---------- IL-007: the alert's fall-backs ----------
+
+test("IL-007: no full notifiable words -> the number only, no site; nothing at all -> the owner-only alert", () => {
+  const b = notifiableAlertBare({ id: ID, number: 12 }, `/incidents/${ID}`);
+  assert.deepEqual(b, { title: "Notifiable incident", body: "Notifiable incident INC-0012. Open the report.", url: `/incidents/${ID}`, tag: `incident-${ID}`.slice(0, 40) });
+  const inc = readFileSync(path.join(__dirname, "incidents.ts"), "utf8");
+  assert.match(inc, /notifiableAlert\(d, u\.url\) \?\? notifiableAlertBare\(d, u\.url\)/);
+  assert.match(inc, /if \(msgs\.some\(\(m\) => !m\.msg\)\) return null;/);
+  assert.match(inc, /if \(sent !== null\) return sent;\s*\}\s*return ownerAlert\(d\);/);
 });

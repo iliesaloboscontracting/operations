@@ -20,7 +20,7 @@ import {
   type LawClass, type RegulatorKind,
 } from "./incidentLaw";
 import {
-  EVENT_LABEL, STATUS_LABEL, alertRecipients, allocateNumber, incidentAlert, incidentEvent, incidentNo, incidentStatus, linkMayUse, notifiableAlert,
+  EVENT_LABEL, STATUS_LABEL, alertRecipients, allocateNumber, incidentAlert, incidentEvent, incidentNo, incidentStatus, linkMayUse, notifiableAlert, notifiableAlertBare,
   notifiableRecipients, parseIncident, parseRegulator, personKey, pickCrew, safeworkLabel, scrubbedError, siteDocsOn, sydneyDay, treatmentLabel, typeLabel,
   type EventKind, type IncidentStatus,
 } from "./rules";
@@ -90,23 +90,33 @@ export async function sendIncident(link: ResolvedLink, body: Record<string, unkn
 //   2026) - the number, the site and the class only. INCIDENT_NOTIFIABLE_ALERTS=off -> the owner-only push below.
 // - Everything else (and every report on the old form): "Incident report INC-0004 sent - <project> (<supervisor>)" to
 //   the owner's own phones only, as before. Never a health detail.
+// IL-007 (Ilies approved 9 Dec 2026): a notifiable message that can't be made (e.g. the site's name is refused) is sent
+// as "Notifiable incident INC-0004. Open the report." with no site; if even that is refused, the owner-only alert.
 export async function alertIncident(id: string): Promise<number> {
   if (!siteDocsOn()) return 0;
   const d = await prisma.incidentReport.findUnique({ where: { id }, select: { id: true, number: true, projectName: true, supervisorName: true, form: true, lawClass: true, lawReasons: true, s37Items: true } });
   if (!d) return 0;
   if (d.form && d.lawClass === "NOTIFIABLE" && notifiableAlertsOn()) {
-    const users = await prisma.user.findMany({
-      where: { active: true, OR: [{ email: OWNER_EMAIL }, { role: { in: ["DIRECTOR", "COORDINATOR"] } }] },
-      select: { id: true, email: true, role: true, active: true },
-    });
-    const to = notifiableRecipients(users, OWNER_EMAIL, BUILDING_AGENT_EMAIL, d.id);
-    let sent = 0;
-    for (const u of to) {
-      const msg = notifiableAlert({ id: d.id, number: d.number, projectName: d.projectName, reasons: jsonList(d.lawReasons ?? "[]"), s37: jsonList(d.s37Items ?? "[]") }, u.url);
-      if (msg) sent += await pushToUsers([u.id], msg, "high");
-    }
-    return sent;
+    const sent = await pushNotifiable({ id: d.id, number: d.number, projectName: d.projectName, reasons: jsonList(d.lawReasons ?? "[]"), s37: jsonList(d.s37Items ?? "[]") });
+    if (sent !== null) return sent;
   }
+  return ownerAlert(d);
+}
+// The notifiable push to the owner, every active DIRECTOR and COORDINATOR (never the Building Agent). -> devices
+// reached, or null when no message could be made for someone (then the caller sends the owner-only alert).
+export async function pushNotifiable(d: { id: string; number: number; projectName: string; reasons: string[]; s37: string[] }): Promise<number | null> {
+  const users = await prisma.user.findMany({
+    where: { active: true, OR: [{ email: OWNER_EMAIL }, { role: { in: ["DIRECTOR", "COORDINATOR"] } }] },
+    select: { id: true, email: true, role: true, active: true },
+  });
+  const to = notifiableRecipients(users, OWNER_EMAIL, BUILDING_AGENT_EMAIL, d.id);
+  const msgs = to.map((u) => ({ u, msg: notifiableAlert(d, u.url) ?? notifiableAlertBare(d, u.url) }));
+  if (msgs.some((m) => !m.msg)) return null;
+  let sent = 0;
+  for (const { u, msg } of msgs) if (msg) sent += await pushToUsers([u.id], msg, "high");
+  return sent;
+}
+async function ownerAlert(d: { id: string; number: number; projectName: string; supervisorName: string }): Promise<number> {
   const msg = incidentAlert({ id: d.id, number: d.number, projectName: d.projectName, supervisor: d.supervisorName });
   if (!msg) return 0;
   const users = await prisma.user.findMany({ where: { active: true, email: OWNER_EMAIL }, select: { id: true, email: true, active: true } });
