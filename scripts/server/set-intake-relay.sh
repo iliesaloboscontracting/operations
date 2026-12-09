@@ -77,27 +77,48 @@ names_in() {
   printf '%s\n' "$out" | sed -E 's/^[[:space:]]*(export[[:space:]]+)?//; s/=$//' | sort -u
 }
 
+# history_dir: /root/env-history, root-only (dir 700). It is also where a new .env is put together (FL-003), so the
+# app's own user can never see or swap the file before it is moved into place.
+history_dir() {
+  mkdir -p "$HISTORY"
+  chown root:root "$HISTORY"
+  chmod 700 "$HISTORY"
+}
+
+# check_target <file> (FL-003): refuse a symlinked .env, and a .env on another filesystem than $HISTORY (the final mv
+# must be a rename, never a copy).
+check_target() {
+  local file="$1" dir
+  dir="$(dirname "$file")"
+  [ ! -L "$file" ] || fail "$file is a symlink - not changed"
+  history_dir
+  [ "$(stat -c %d "$HISTORY")" = "$(stat -c %d "$dir")" ] || fail "$HISTORY and $dir are on different filesystems - not changed"
+}
+
 # keep_copy <file> <label>: a root-only copy as it was, in /root/env-history (dir 700, files 600, never pruned -
-# Ilies keeps everything).
+# Ilies keeps everything). A symlinked .env is refused, never followed.
 keep_copy() {
   local file="$1" label="$2"
-  [ -f "$file" ] || return 0
-  mkdir -p "$HISTORY"
-  chmod 700 "$HISTORY"
+  [ -e "$file" ] || [ -L "$file" ] || return 0
+  check_target "$file"
   cp -p "$file" "$HISTORY/$label-$STAMP"
   chown root:root "$HISTORY/$label-$STAMP"
   chmod 600 "$HISTORY/$label-$STAMP"
 }
 
-# set_var <file> <NAME> <value>: replaces any NAME= line (or adds one), same owner, mode 600, via a temp file + mv -
-# only after checking the new file has exactly (old lines - removed + 1) lines and every other name is still there.
+# set_var <file> <NAME> <value>: replaces any NAME= line (or adds one). FL-003: the new file is put together in the
+# root-only $HISTORY (same filesystem), checked - exactly (old lines - removed + 1) lines, every other name still there -
+# then given the old file's owner (--no-dereference) and mode 600 there, and only then moved into place with mv -f.
 set_var() {
-  local file="$1" name="$2" value="$3" dir tmp rc before removed after want n missing
+  local file="$1" name="$2" value="$3" dir tmp rc before removed after want n missing ref
   local pattern="^[[:space:]]*(export[[:space:]]+)?${name}="
   dir="$(dirname "$file")"
-  tmp="$(mktemp "$dir/.env.relay.XXXXXX")"
+  check_target "$file"
+  tmp="$(mktemp -p "$HISTORY" .env.new.XXXXXX)"
   TMPS+=("$tmp")
+  chmod 600 "$tmp"
   if [ -f "$file" ]; then
+    ref="$file"
     before="$(count_lines "$file")"
     rc=0; removed="$(grep -c -E "$pattern" "$file")" || rc=$?
     [ "$rc" -le 1 ] || fail "Couldn't read $file"
@@ -105,13 +126,11 @@ set_var() {
     [ "$rc" -le 1 ] || fail "Couldn't read $file"
     # a last line with no newline would run into ours
     if [ -s "$tmp" ] && [ -n "$(tail -c 1 "$tmp")" ]; then printf '\n' >> "$tmp"; fi
-    chown --reference="$file" "$tmp"
   else
+    ref="$dir"
     before=0; removed=0
-    chown --reference="$dir" "$tmp"
   fi
   printf '%s=%s\n' "$name" "$value" >> "$tmp"
-  chmod 600 "$tmp"
   after="$(count_lines "$tmp")"
   want=$((before - removed + 1))
   [ "$after" -eq "$want" ] || fail "$file: expected $want lines, got $after - not changed"
@@ -123,6 +142,9 @@ set_var() {
     done < <(names_in "$file")
     [ -z "$missing" ] || fail "$file: these would be lost:$missing - not changed"
   fi
+  chown --no-dereference --reference="$ref" "$tmp"
+  chmod 600 "$tmp"
+  [ ! -L "$file" ] || fail "$file became a symlink - not changed"
   mv -f "$tmp" "$file"
 }
 
