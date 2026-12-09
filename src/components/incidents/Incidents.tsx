@@ -17,7 +17,7 @@ import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
 import { isOwner, OWNER_EMAIL } from "@/lib/owner";
 import { BUILDING_AGENT_EMAIL } from "@/lib/session";
 import { PRINT_CSS } from "@/lib/siteDocs/browser";
-import { EVENT_KINDS, EVENT_LABEL, SAFEWORK_PROMPT_OLD_FORM, TREATMENTS, mayOpenIncidents } from "@/lib/siteDocs/rules";
+import { EVENT_KINDS, EVENT_LABEL, TREATMENTS, mayOpenIncidents } from "@/lib/siteDocs/rules";
 import { NONE_OF_THESE, REGULATOR_KINDS, S36_ITEMS, S37_ITEMS, classifyIncident, incidentMailto, type RegulatorKind } from "@/lib/siteDocs/incidentLaw";
 import type { IncidentDetailDTO, IncidentRowDTO, RegulatorEntryDTO } from "@/lib/siteDocs/incidents";
 import type { IncidentFileDTO } from "@/lib/siteDocs/incidentFiles";
@@ -71,7 +71,7 @@ export function IncidentList({ base }: { base: string }) {
                   <span className="block text-xs text-gray-400">{when(r.occurredAt)} · {r.treatmentLabel} · {r.supervisor}{r.kind === "NOTIFIABLE" ? ` · ${r.classWords}` : ""}{r.notifiable ? ` · SafeWork: ${r.safework}` : ""}</span>
                 </span>
                 <KindBadge r={r} />
-                {r.kind === "OLD_FORM" && r.notifiable && <AlertTriangle size={16} className="shrink-0 text-red-400" aria-label="May be notifiable (old form)" />}
+
                 <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${TONE[r.status] ?? ""}`}>{r.statusLabel}</span>
               </Link>
             </li>
@@ -145,16 +145,14 @@ export function IncidentDetail({ id, back }: { id: string; back: string }) {
               <div className="font-bold text-red-700">Notifiable incident - {d.classWords}</div>
               <div className="text-xs text-gray-700">Work Health and Safety Act 2011 (NSW) s35{d.lawSections ? `, ${d.lawSections}` : ""}. SafeWork NSW must be notified immediately after becoming aware (s38); keep the site undisturbed until an inspector says otherwise (s39); keep this record for at least 5 years.</div>
               {d.phoneReportedPromptShown
-                ? <div className="mt-1">Has SafeWork been called? (supervisor, on the phone) <span className="font-semibold">{d.safework}</span> · red box shown on the phone: <span className="font-semibold">yes</span></div>
+                ? <div className="mt-1">Has SafeWork been called? (supervisor, on the phone) <span className="font-semibold">{d.safework}</span> · Phone reported the SafeWork box was shown: <span className="font-semibold">yes</span></div>
                 : <div className="mt-1">Not asked on the phone - it wasn&apos;t classed notifiable when it was sent.</div>}
             </div>
           )}
-          {old && d.notifiable && (
-            <div className="keep mb-4 border-2 border-red-700 p-2 text-sm">
-              <div className="font-bold text-red-700">May be notifiable to SafeWork NSW (old form)</div>
-              <div className="text-xs text-gray-700">Phone reported the SafeWork box was shown: <span className="font-semibold">{d.phoneReportedPromptShown ? "yes" : "no"}</span>. The box said: &quot;{SAFEWORK_PROMPT_OLD_FORM}&quot;</div>
-              <div className="mt-1">Has SafeWork been called? <span className="font-semibold">{d.safework}</span>{d.serious ? " · ticked serious injury or illness" : ""}</div>
-            </div>
+          {old && (
+            // IL-002 (Ilies approved 9 Dec 2026): a report sent on the old form isn't classed under the law - no SafeWork
+            // wording and no regulator section until someone reclassifies it.
+            <div className="keep mb-4 border border-gray-500 p-2 text-sm font-semibold text-gray-800">Old form - not classed under the law; reclassify to confirm.</div>
           )}
 
           <Sec n={++n} title="Report details">

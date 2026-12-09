@@ -12,7 +12,7 @@ import {
   parseArchive, parseFileMeta, parseIncident, parseRecord, parseSignOn, parseTopic, personKey, pickCrew, pickable, safeFileName, siteDocsOn, weekOf,
   lateSignOnJobs, newSwmsAlert, newSwmsRecipients, scrubbedError, signedAfterSignOut,
   MONEY_REFUSED, SUBBIE_LABEL, SUBBIE_ROLE, alreadySigned, isStaffName, overSubbieCap, parseSubbie, signerKeys, subbieAlreadySigned, subbieKey, subbieKeys, subbieRefusal, SUBBIE_LOBOS, SUBBIE_PLAIN, checkSubbie, isLobosCompany, mixesScripts, namesMatch, refusalCounts, staffMatchKey, staffWords,
-  SAFEWORK_PROMPT_OLD_FORM, notifiableRecipients,
+  notifiableRecipients,
   type CrewRow,
 } from "./rules";
 import { checkUpload, readSignature, sniffFile } from "./checks";
@@ -134,7 +134,7 @@ test("the SafeWork prompt: only when the law classes it NOTIFIABLE (9 Dec 2026) 
   // The old "serious" tick means nothing now.
   assert.equal(ok({ serious: true }).notifiable, false);
   assert.ok(SAFEWORK_PROMPT.includes("notifiable incident under the WHS Act") && SAFEWORK_PROMPT.includes("SafeWork NSW"));
-  assert.ok(SAFEWORK_PROMPT_OLD_FORM.startsWith("This may need to be reported to SafeWork NSW straight away."), "the old box's words kept for old-form reports");
+
   // Never contacts anyone: nothing in the feature calls out except the phone pushes.
   for (const f of filesUnder(__dirname)) assert.doesNotMatch(readFileSync(f, "utf8"), /safework\.nsw|fetch\(\s*["'`]https?:|nodemailer|sendMail/i, path.basename(f));
 });

@@ -121,7 +121,7 @@ test("IL-005: stored keys point at the stored people / other lines; the detail t
 
 test("the email is built by plain code in the detail - never an AI", () => {
   const inc = readFileSync(path.join(__dirname, "incidents.ts"), "utf8");
-  assert.match(inc, /email: incidentEmail\(\{ number: base\.number, site, occurredAt: base\.occurredAt, injured, notifiable: base\.notifiable \}\)/);
+  assert.match(inc, /email: incidentEmail\(\{ number: base\.number, site, occurredAt: base\.occurredAt, injured, notifiable: base\.kind === "OLD_FORM" \? null : base\.notifiable \}\)/);
   const ui = readFileSync(path.join(__dirname, "..", "..", "components", "incidents", "Incidents.tsx"), "utf8");
   assert.match(ui, /href=\{incidentMailto\(d\.email\)\}/);
   assert.match(ui, /navigator\.clipboard\?\.writeText\(text\)/, "Copy fallback");
@@ -311,4 +311,16 @@ test("IL-001: the newest RECLASS decides the class; what was sent stays; old-for
   assert.match(route, /await guardIncidentEditors\(\)/);
   assert.match(route, /if \(!reclassOn\(\)\) return NextResponse\.json\(\{ error: "Changing the class is switched off for now\." \}, \{ status: 503 \}\)/);
   assert.match(route, /readJsonCapped\(req\.body\)/);
+});
+
+// ---------- IL-002: old-form reports ----------
+
+test("IL-002: an old-form report not reclassified - Notifiable: To be confirmed, no SafeWork wording, no regulator record", () => {
+  const e = incidentEmail({ number: "INC-0003", site: "RC Site", occurredAt: "2026-12-01T01:00:00.000Z", injured: null, notifiable: null });
+  assert.match(e.body, /\nPerson\(s\) injured: See the attached report\nNotifiable: To be confirmed$/);
+  const inc = readFileSync(path.join(__dirname, "incidents.ts"), "utf8");
+  assert.match(inc, /const showsNotifiable = \(e: Effective, _r\?: unknown\) => e\.kind === "NOTIFIABLE";/, "the stored old flag no longer opens the SafeWork record");
+  const ui = readFileSync(path.join(__dirname, "..", "..", "components", "incidents", "Incidents.tsx"), "utf8");
+  assert.match(ui, /Old form - not classed under the law; reclassify to confirm\./);
+  assert.doesNotMatch(ui, /SAFEWORK_PROMPT_OLD_FORM|May be notifiable/);
 });

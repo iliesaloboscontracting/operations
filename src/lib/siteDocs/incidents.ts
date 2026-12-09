@@ -196,8 +196,10 @@ async function classEventsOf(ids: string[]): Promise<Map<string, ClassEv[]>> {
 const classLabelOf = (kind: ReportKind, reasons: string[], s37: string[]) =>
   kind === "NOTIFIABLE" ? `Notifiable - ${classWords({ reasons, s37 })}` : kind === "MINOR" ? "Handled in-house (not notifiable)" : "Sent on the old form (before 9 Dec 2026)";
 export const reportKind = (r: { form: string | null; lawClass: string | null }): ReportKind => (!r.form ? "OLD_FORM" : r.lawClass === "NOTIFIABLE" ? "NOTIFIABLE" : "MINOR");
-// What the report counts as notifiable: the class in force; a report on the old form never changed - its stored flag.
-const showsNotifiable = (e: Effective, r: { notifiable: boolean }) => e.kind === "NOTIFIABLE" || (e.kind === "OLD_FORM" && r.notifiable);
+// What the report counts as notifiable: the class in force. IL-002 (Ilies approved 9 Dec 2026): a report on the old form
+// that hasn't been reclassified isn't classed under the law - not notifiable here (no SafeWork wording, no regulator
+// record) and its email says "Notifiable: To be confirmed"; its stored flag is ignored.
+const showsNotifiable = (e: Effective, _r?: unknown) => e.kind === "NOTIFIABLE";
 const row = (r: Row, status: IncidentStatus, evs: ClassEv[]): IncidentRowDTO => {
   const e = effectiveClass(r, evs);
   const notifiable = showsNotifiable(e, r);
@@ -262,7 +264,7 @@ export async function incidentDetail(id: string): Promise<IncidentDetailDTO | nu
     s36: s36.map((k) => ({ key: k, label: s36Label(k) })), s37: s37.map((k) => ({ key: k, label: s37Label(k) })),
     lawSections: base.kind === "OLD_FORM" ? "" : lawSections({ treatment: eff.treatment, s36, s37 }),
     regulator,
-    email: incidentEmail({ number: base.number, site, occurredAt: base.occurredAt, injured, notifiable: base.notifiable }),
+    email: incidentEmail({ number: base.number, site, occurredAt: base.occurredAt, injured, notifiable: base.kind === "OLD_FORM" ? null : base.notifiable }),
     sentAs: {
       classLabel: classLabelOf(reportKind(d), jsonList(d.lawReasons ?? "[]"), jsonList(d.s37Items ?? "[]")), treatmentLabel: treatmentLabel(d.treatment, !d.form),
       s36: jsonList(d.s36Items ?? "[]").map(s36Label), s37: jsonList(d.s37Items ?? "[]").map(s37Label),

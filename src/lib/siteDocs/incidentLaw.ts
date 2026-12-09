@@ -138,7 +138,8 @@ export type RegulatorInput = { kind: RegulatorKind; happenedAt: Date | null; tex
 // report. Then the site location and the persons injured ... is it a notifiable injury? Yes or no? Then that's it.") ----
 // Built by plain code from the report's own fields - never by any AI. No recipient: Ilies picks one each time.
 // injured: the names ticked "Injured?" on the phone (IL-005); null = a report sent before that tick existed.
-export type EmailInput = { number: string; site: string; occurredAt: string; injured: string[] | null; notifiable: boolean };
+// notifiable: null = an old-form report not reclassified yet (IL-002) -> "To be confirmed".
+export type EmailInput = { number: string; site: string; occurredAt: string; injured: string[] | null; notifiable: boolean | null };
 export const sydneyDate = (iso: string) => new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Sydney", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(iso));
 export function incidentEmail(d: EmailInput): { subject: string; body: string } {
   const subject = `Incident report ${d.number} - ${d.site} - ${sydneyDate(d.occurredAt)}`;
@@ -149,7 +150,7 @@ export function incidentEmail(d: EmailInput): { subject: string; body: string } 
     "",
     `Site: ${d.site}`,
     `Person(s) injured: ${d.injured === null ? "See the attached report" : d.injured.length ? d.injured.join(", ") : "None"}`,
-    `Notifiable: ${d.notifiable ? "Yes" : "No"}`,
+    `Notifiable: ${d.notifiable === null ? "To be confirmed" : d.notifiable ? "Yes" : "No"}`,
   ].join("\n");
   return { subject, body };
 }

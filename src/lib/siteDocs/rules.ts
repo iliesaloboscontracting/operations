@@ -152,9 +152,6 @@ export const safeworkLabel = (k: string | null) => (k ? SAFEWORK_ANSWERS.find((t
 // and no SafeWork wording anywhere (Ilies: minor incidents are handled in-house). Nobody is ever contacted automatically
 // - the phone shows the box and records the answer.
 export const SAFEWORK_PROMPT = "From what you've ticked, this is a notifiable incident under the WHS Act - it has to be reported to SafeWork NSW straight away. Call SafeWork NSW (13 10 50) and don't disturb the site unless it's needed to make it safe or help someone. Then tell the office.";
-// The box the OLD form showed (25 Nov - 9 Dec 2026: a dangerous incident, medical treatment, lost time or "serious"
-// ticked). Kept only so a report sent on the old form shows exactly what its phone showed.
-export const SAFEWORK_PROMPT_OLD_FORM = "This may need to be reported to SafeWork NSW straight away. Call SafeWork NSW and don't disturb the site unless it's needed to make it safe or help someone. Then tell the office.";
 
 export const incidentNo = (n: number) => `INC-${String(n).padStart(4, "0")}`;
 
