@@ -11,7 +11,7 @@ import { prisma } from "../prisma";
 import type { ResolvedLink } from "../siteLinks";
 import { fromSydneyLocal } from "../shiftTimes";
 import { pushToUsers } from "../push";
-import { OWNER_EMAIL } from "../owner";
+import { OWNER_EMAIL, isOwner } from "../owner";
 import { BUILDING_AGENT_EMAIL } from "../session";
 import { linkLabel } from "../dailyLog/money";
 import { readSignature } from "./checks";
@@ -155,9 +155,12 @@ export type IncidentDetailDTO = IncidentRowDTO & {
   events: { kind: string; label: string; status: string; note: string; by: string; at: string }[];
   // The law form's answers (empty on the old form) and the sections they meet.
   s36: { key: string; label: string }[]; s37: { key: string; label: string }[]; lawSections: string;
-  // Notifiable reports (and old-form reports flagged then): the regulator-notification record - the current answer of
-  // each kind (newest) and every entry in order. null on a report that isn't notifiable.
+  // The regulator-notification record - the current answer of each kind (newest) and every entry in order. IL-010(a):
+  // shown whenever the report is notifiable OR has entries (a recorded notification never disappears); null otherwise.
+  // regulatorOpen = new entries can be added (notifiable now). recordKept = "Classed not notifiable on <date> by <name>
+  // - record kept" when the report isn't notifiable now but has entries or a stored phone answer.
   regulator: { current: Partial<Record<RegulatorKind, RegulatorEntryDTO>>; history: RegulatorEntryDTO[] } | null;
+  regulatorOpen: boolean; recordKept: string | null;
   email: { subject: string; body: string }; // the "Email summary" - plain code, no recipient
   // IL-001: what the phone sent (kept as sent) and every change since, oldest first.
   sentAs: { classLabel: string; treatmentLabel: string; s36: string[]; s37: string[]; shockSource: string | null };
@@ -218,7 +221,8 @@ const row = (r: Row, status: IncidentStatus, evs: ClassEv[]): IncidentRowDTO => 
   const notifiable = showsNotifiable(e, r);
   return {
     id: r.id, number: incidentNo(r.number), day: r.day, occurredAt: r.occurredAt.toISOString(), project: r.projectName, jobNo: r.jobNo, type: r.type, typeLabel: typeLabel(r.type),
-    treatment: e.treatment, treatmentLabel: treatmentLabel(e.treatment, e.kind === "OLD_FORM"), notifiable, safework: notifiable ? safeworkLabel(r.safeworkCalled) : "-",
+    // IL-010(a): the phone's stored answer is always shown, whatever the class now (old SafeWork answers as stored).
+    treatment: e.treatment, treatmentLabel: treatmentLabel(e.treatment, e.kind === "OLD_FORM"), notifiable, safework: safeworkLabel(r.safeworkCalled),
     supervisor: r.supervisorName, sentAt: r.createdAt.toISOString(), status, statusLabel: STATUS_LABEL[status],
     kind: e.kind, lawClass: e.cls, classWords: e.kind === "NOTIFIABLE" ? classWords({ reasons: e.reasons, s37: e.counted }) : "",
     classEventId: e.lastEventId, reclassified: !!e.reclass,
@@ -258,13 +262,21 @@ export async function incidentDetail(id: string): Promise<IncidentDetailDTO | nu
   const base = row(d, incidentStatus(events), evs);
   const eff = effectiveClass(d, evs);
   const s36 = eff.s36, s37 = eff.s37;
+  // IL-010(a): the record is read whatever the class - a recorded notification never disappears.
+  const regRows = await prisma.incidentRegulatorEvent.findMany({ where: { incidentId: id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
   let regulator: IncidentDetailDTO["regulator"] = null;
-  if (base.notifiable) {
-    const rows = await prisma.incidentRegulatorEvent.findMany({ where: { incidentId: id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
-    const history = rows.map(regulatorEntry);
+  if (base.notifiable || regRows.length) {
+    const history = regRows.map(regulatorEntry);
     const current: Partial<Record<RegulatorKind, RegulatorEntryDTO>> = {};
     for (const e of history) current[e.kind] = e; // the newest of each kind wins
     regulator = { current, history };
+  }
+  const hasNotified = regRows.some((e) => e.kind === "NOTIFIED");
+  let recordKept: string | null = null;
+  if (!base.notifiable && (regRows.length || d.safeworkCalled)) {
+    const down = [...evs].reverse().find((e) => e.kind === "RECLASS" && e.lawClass !== "NOTIFIABLE");
+    recordKept = down ? `Classed not notifiable on ${sydneyDate(down.createdAt)} by ${down.byName} - record kept`
+      : base.kind === "OLD_FORM" ? "Old form - not classed under the law - record kept" : "Classed not notifiable - record kept";
   }
   // The site for the email: the project's name, and its address when the project has one.
   const project = d.projectId ? await prisma.project.findUnique({ where: { id: d.projectId }, select: { address: true } }) : null;
@@ -278,8 +290,9 @@ export async function incidentDetail(id: string): Promise<IncidentDetailDTO | nu
     events: events.map((e) => ({ kind: e.kind, label: EVENT_LABEL[e.kind as EventKind] ?? e.kind, status: STATUS_LABEL[e.status as IncidentStatus] ?? e.status, note: e.note, by: e.byName, at: e.createdAt.toISOString() })),
     s36: s36.map((k) => ({ key: k, label: s36Label(k) })), s37: s37.map((k) => ({ key: k, label: s37Label(k) })),
     lawSections: base.kind === "OLD_FORM" ? "" : lawSections({ treatment: eff.treatment, s36, s37: eff.counted }),
-    regulator,
-    email: incidentEmail({ number: base.number, site, occurredAt: base.occurredAt, injured, notifiable: base.kind === "OLD_FORM" ? null : base.notifiable }),
+    regulator, regulatorOpen: base.notifiable, recordKept,
+    // IL-010(c): SafeWork told (a NOTIFIED entry) but classed not notifiable now -> "To be confirmed", never "No".
+    email: incidentEmail({ number: base.number, site, occurredAt: base.occurredAt, injured, notifiable: base.kind === "OLD_FORM" ? null : base.notifiable ? true : hasNotified ? null : false }),
     sentAs: {
       classLabel: classLabelOf(reportKind(d), jsonList(d.lawReasons ?? "[]"), countedS37(jsonList(d.s37Items ?? "[]"), d.shockSource)), treatmentLabel: treatmentLabel(d.treatment, !d.form),
       s36: jsonList(d.s36Items ?? "[]").map(s36Label), s37: jsonList(d.s37Items ?? "[]").map(s37Label), shockSource: shockSourceLabel(d.shockSource),
@@ -292,7 +305,10 @@ export async function incidentDetail(id: string): Promise<IncidentDetailDTO | nu
 }
 // IL-001: change a report's class after Send (append-only). basedOn = the newest class event the page showed (or null)
 // - another change since -> 409. MINOR -> NOTIFIABLE sends the notifiable push, the first time it becomes notifiable.
-export async function reclassify(id: string, who: { id: string; name: string }, body: Record<string, unknown>): Promise<{ classEventId: string; kind: ReportKind } | Fail> {
+// IL-010(b) (Ilies chose option A, 9 Dec 2026): once SafeWork has been told (a NOTIFIED entry), changing the report to
+// not notifiable is for the owner or a DIRECTOR only - the coordinator gets 403. Other changes are unchanged.
+export const DOWNGRADE_DENIED = "Only Ilies or a director can change this - SafeWork has been told.";
+export async function reclassify(id: string, who: { id: string; name: string; email?: string | null; role?: string | null }, body: Record<string, unknown>): Promise<{ classEventId: string; kind: ReportKind } | Fail> {
   if (!reclassOn()) return { error: "Changing the class is switched off for now.", status: 503 };
   if (typeof id !== "string" || !ID.test(id)) return { error: "not found", status: 404 };
   if (body.basedOn !== null && typeof body.basedOn !== "string") return { error: "Reload the page, then change the class.", status: 400 };
@@ -311,6 +327,9 @@ export async function reclassify(id: string, who: { id: string; name: string }, 
     const treatment = p.kind === "CHECKED" ? before.treatment : p.treatment ?? before.treatment;
     const shockSource = p.kind === "CHECKED" ? before.shockSource : p.shockSource;
     const law = classifyIncident(p.kind === "CHECKED" ? { treatment, s36: before.s36, s37: before.s37, shockSource } : { treatment, s36: p.s36, s37: p.s37, shockSource });
+    if (p.kind === "RECLASS" && law.cls !== "NOTIFIABLE" && !(isOwner(who.email) || who.role === "DIRECTOR")) {
+      if (await prisma.incidentRegulatorEvent.count({ where: { incidentId: id, kind: "NOTIFIED" } })) return { error: DOWNGRADE_DENIED, status: 403 };
+    }
     let made: { id: string };
     try {
       made = await prisma.incidentClassEvent.create({
@@ -349,6 +368,8 @@ export function injuredNames(keys: string | null, people: { name: string }[], ot
   return jsonList(keys).map((k) => (/^P\d+$/.test(k) ? people[Number(k.slice(1))]?.name : /^O\d+$/.test(k) ? lines[Number(k.slice(1))] : undefined))
     .map((n) => (n ? linkLabel(n, "") : "")).filter(Boolean);
 }
+const SYD_DATE = new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Sydney", day: "numeric", month: "short", year: "numeric" });
+const sydneyDate = (d: Date) => SYD_DATE.format(d);
 // One entry in a notifiable report's regulator-notification record (append-only), one at a time. The report itself is
 // never touched. A report that isn't notifiable has no such record (409).
 // IL-006 (Ilies approved 9 Dec 2026): basedOn (optional) = the current entry of that kind the page showed (its id, or

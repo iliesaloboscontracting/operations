@@ -9,7 +9,7 @@ import {
   NONE_OF_THESE, REGULATOR_KINDS, S36_ITEMS, S37_ITEMS, classWords, classifyIncident, incidentEmail, incidentMailto, lawSections,
   SHOCK_SOURCES, notifiableAlertsOn, otherLines, possiblyNotifiable, readLawList, readShockSource,
 } from "./incidentLaw";
-import { FORM_UPDATED, incidentAlert, notifiableAlert, notifiableAlertBare, notifiableRecipients, parseIncident, parseReclass, parseRegulator, reclassOn } from "./rules";
+import { FORM_UPDATED, incidentAlert, notifiableAlert, notifiableAlertBare, notifiableRecipients, parseIncident, parseReclass, parseRegulator, reclassOn, safeworkLabel } from "./rules";
 import { OWNER_EMAIL } from "../owner";
 import { assertNoMoney } from "../moneyGuard";
 
@@ -121,7 +121,7 @@ test("IL-005: stored keys point at the stored people / other lines; the detail t
 
 test("the email is built by plain code in the detail - never an AI", () => {
   const inc = readFileSync(path.join(__dirname, "incidents.ts"), "utf8");
-  assert.match(inc, /email: incidentEmail\(\{ number: base\.number, site, occurredAt: base\.occurredAt, injured, notifiable: base\.kind === "OLD_FORM" \? null : base\.notifiable \}\)/);
+  assert.match(inc, /email: incidentEmail\(\{ number: base\.number, site, occurredAt: base\.occurredAt, injured, notifiable: base\.kind === "OLD_FORM" \? null : base\.notifiable \? true : hasNotified \? null : false \}\)/);
   const ui = readFileSync(path.join(__dirname, "..", "..", "components", "incidents", "Incidents.tsx"), "utf8");
   assert.match(ui, /href=\{incidentMailto\(d\.email\)\}/);
   assert.match(ui, /navigator\.clipboard\?\.writeText\(text\)/, "Copy fallback");
@@ -227,7 +227,7 @@ test("a minor report carries no SafeWork wording: the phone shows the box only w
   const ui = readFileSync(path.join(__dirname, "..", "..", "components", "incidents", "Incidents.tsx"), "utf8");
   assert.match(ui, /\{notifiable && \(\s*<div className="keep mb-4 border-2 border-red-700/, "the notifiable banner");
   assert.match(ui, /"Handled in-house"/);
-  assert.match(ui, /\{d\.regulator && <RegulatorForm/, "the SafeWork record only when the server sends one (notifiable)");
+  assert.match(ui, /\{d\.regulator && d\.regulatorOpen && <RegulatorForm/, "new SafeWork entries only while notifiable (IL-010: the record itself stays)");
 });
 
 // ---------- IL-004: a stale phone page ----------
@@ -397,4 +397,26 @@ test("electric shock: mains or don't know counts (notifiable); battery / low vol
   const law = readFileSync(path.join(__dirname, "incidentLaw.ts"), "utf8");
   assert.match(law, /SafeWork NSW's guidance/);
   assert.match(law, /WHS Regulation 2025 \(NSW\) on this couldn't be fetched/);
+});
+
+// ---------- IL-010: a recorded SafeWork notification never disappears ----------
+
+test("IL-010: the record and the phone's answer stay; only the owner or a director downgrades once SafeWork is told; email To be confirmed", async () => {
+  const { DOWNGRADE_DENIED } = await import("./incidents");
+  assert.equal(DOWNGRADE_DENIED, "Only Ilies or a director can change this - SafeWork has been told.");
+  const inc = readFileSync(path.join(__dirname, "incidents.ts"), "utf8");
+  assert.match(inc, /if \(p\.kind === "RECLASS" && law\.cls !== "NOTIFIABLE" && !\(isOwner\(who\.email\) \|\| who\.role === "DIRECTOR"\)\) \{\n\s*if \(await prisma\.incidentRegulatorEvent\.count\(\{ where: \{ incidentId: id, kind: "NOTIFIED" \} \}\)\) return \{ error: DOWNGRADE_DENIED, status: 403 \};/);
+  assert.match(inc, /if \(base\.notifiable \|\| regRows\.length\) \{/, "the record is shown whatever the class");
+  assert.match(inc, /safework: safeworkLabel\(r\.safeworkCalled\),/, "the stored answer always shows");
+  assert.match(inc, /notifiable: base\.kind === "OLD_FORM" \? null : base\.notifiable \? true : hasNotified \? null : false/);
+  assert.match(inc, /`Classed not notifiable on \$\{sydneyDate\(down\.createdAt\)\} by \$\{down\.byName\} - record kept`/);
+  // New entries stay refused while it isn't notifiable.
+  assert.match(inc, /if \(!showsNotifiable\(effectiveClass\(d, [^\n]*\), d\)\) return \{ error: "This report isn't notifiable[^"]*", status: 409 \}/);
+  const ui = readFileSync(path.join(__dirname, "..", "..", "components", "incidents", "Incidents.tsx"), "utf8");
+  assert.match(ui, /\{d\.regulator && d\.regulatorOpen && <RegulatorForm d=\{d\} onChanged=\{load\} \/>\}/);
+  assert.match(ui, /\{!notifiable && d\.recordKept && \(/);
+  // An old-form stored YES is shown as stored.
+  assert.equal(safeworkLabel("YES"), "SafeWork called (asked on the earlier form): Yes - SafeWork has been called");
+  const e = incidentEmail({ number: "INC-0002", site: "RC Site", occurredAt: "2026-12-01T01:00:00.000Z", injured: [], notifiable: null });
+  assert.match(e.body, /\nNotifiable: To be confirmed$/);
 });

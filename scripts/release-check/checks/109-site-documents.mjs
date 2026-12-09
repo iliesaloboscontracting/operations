@@ -566,8 +566,20 @@ export default {
         supervisorName: S.name, resourceId: S.id, siteLinkId: L.sup.id, linkKind: "SUPERVISOR",
       } });
       const oldD = (await c.json(`/api/directors/incidents/${oldRow.id}`, "OWNER")).body?.incident;
-      t.ok(oldD?.kind === "OLD_FORM" && oldD.treatmentLabel === "Medical treatment" && oldD.notifiable === false && oldD.safework === "-" && oldD.s36.length === 0 && oldD.lawSections === "" && oldD.regulator === null,
-        "IL-002: an old-form report shows its old labels, is not classed under the law - no SafeWork answer, no regulator record", JSON.stringify({ k: oldD?.kind, t: oldD?.treatmentLabel, n: oldD?.notifiable }));
+      t.ok(oldD?.kind === "OLD_FORM" && oldD.treatmentLabel === "Medical treatment" && oldD.notifiable === false && oldD.s36.length === 0 && oldD.lawSections === "" && oldD.regulator === null && oldD.regulatorOpen === false,
+        "IL-002: an old-form report shows its old labels, is not classed under the law - no regulator record", JSON.stringify({ k: oldD?.kind, t: oldD?.treatmentLabel, n: oldD?.notifiable }));
+      t.ok(oldD?.safework === "SafeWork called (asked on the earlier form): Not needed" && oldD.recordKept === "Old form - not classed under the law - record kept", "IL-010(a): ...its stored SafeWork answer is still shown, record kept", JSON.stringify({ s: oldD?.safework, r: oldD?.recordKept }));
+      // IL-010(a): an old-form report with a stored YES shows its answer.
+      const oldYes = await db.incidentReport.create({ data: {
+        number: oldNo + 1, jobId: J.id, projectId: P.id, day: c.today, projectName: P.name, jobNo: null, type: "INJURY", treatment: "LOST_TIME", bodyPart: "Knee",
+        occurredAt: new Date(Date.now() - 3_600_000), location: "RC old form 2", people: JSON.stringify([{ name: `RC Old2 ${tag}`, company: null, staff: true }]), others: null,
+        whatHappened: "RC old form report two - made-up", immediateAction: "First aid", witnesses: null, serious: false, notifiable: true, promptShown: true, safeworkCalled: "YES",
+        supervisorName: S.name, resourceId: S.id, siteLinkId: L.handover.id, linkKind: "HANDOVER",
+      } });
+      const oyD = (await c.json(`/api/directors/incidents/${oldYes.id}`, "COORDINATOR")).body?.incident;
+      const oyRow = ((await c.json("/api/directors/incidents", "OWNER")).body?.rows ?? []).find((x) => x.id === oldYes.id);
+      t.ok(oyD?.safework === "SafeWork called (asked on the earlier form): Yes - SafeWork has been called" && oyRow?.safework === oyD.safework && !!oyD.recordKept,
+        "IL-010(a): an old-form report with a stored YES shows its answer (page and list)", JSON.stringify({ s: oyD?.safework }));
       t.ok(/\nPerson\(s\) injured: See the attached report\nNotifiable: To be confirmed$/.test(oldD?.email?.body ?? ""), "...its email: Notifiable: To be confirmed", JSON.stringify(oldD?.email?.body ?? ""));
       t.status(await c.post(`/api/directors/incidents/${oldRow.id}/regulator`, "OWNER", { kind: "REFERENCE", text: "RC-OLD" }), 409, "...no SafeWork record until it's reclassified");
       t.status(await c.post(`/api/directors/incidents/${oldRow.id}/class`, "OWNER", { s36: ["NONE"], s37: ["SPILL"], reason: `RC classed under the law ${tag}`, basedOn: null }), 201, "...reclassified under the law (notifiable)");
@@ -633,6 +645,26 @@ export default {
         t.ok(reg.length === 3 && reg[0].kind === "NOTIFIED" && reg[0].byName && reg[0].byUserId && reg.every((r) => r.createdAt), "kept as new rows, each with who and when", String(reg.length));
         const nf2 = (await c.json(`/api/directors/incidents/${iid2}`, "OWNER")).body?.incident;
         t.ok(nf2?.regulator?.current?.REFERENCE?.text === `RC-${tag}` && nf2.regulator.current.SITE?.yes === false && nf2.regulator.history.length === 3, "the report shows the current answers and keeps the history");
+        // IL-010(b) (Ilies, option A): SafeWork has been told - only the owner or a director can class it not notifiable.
+        const dApi = `/api/directors/incidents/${iid2}/class`;
+        const down = (basedOn, who) => ({ s36: ["NONE"], s37: ["NONE"], reason: `RC not a shock after all (${who}) ${tag}`, basedOn });
+        const coDown = await c.post(dApi, "COORDINATOR", down(null, "coordinator"));
+        const coDownBody = await coDown.json().catch(() => null);
+        t.ok(coDown.status === 403 && coDownBody?.error === "Only Ilies or a director can change this - SafeWork has been told.", "IL-010(b): the COORDINATOR can't class it not notifiable once SafeWork has been told (403, plain words)", `${coDown.status} ${JSON.stringify(coDownBody)}`);
+        const diDown = await c.post(dApi, "DIRECTOR", down(null, "director"));
+        t.status(diDown, 201, "...a DIRECTOR can");
+        const nf3 = (await c.json(`/api/directors/incidents/${iid2}`, "COORDINATOR")).body?.incident;
+        t.ok(nf3?.kind === "MINOR" && nf3.regulatorOpen === false && nf3.regulator?.history?.length === 3 && nf3.regulator.current.NOTIFIED?.text === "RC Coordinator"
+          && /^Classed not notifiable on \d{1,2} [A-Z][a-z]{2} \d{4} by .+ - record kept$/.test(nf3.recordKept ?? "") && nf3.safework === "Management told: Not yet",
+          "IL-010(a): ...the record stays (read only), the phone's answer stays, \"Classed not notifiable on <date> by <name> - record kept\"", JSON.stringify({ k: nf3?.kind, r: nf3?.recordKept, s: nf3?.safework }));
+        t.ok(/\nNotifiable: To be confirmed$/.test(nf3?.email?.body ?? ""), "IL-010(c): ...its email says To be confirmed, never No", JSON.stringify(nf3?.email?.body ?? ""));
+        t.status(await c.post(rApi, "OWNER", { kind: "REFERENCE", text: `RC-X-${tag}` }), 409, "...no new SafeWork entries while it isn't notifiable");
+        const coUp = await c.post(dApi, "COORDINATOR", { s36: ["NONE"], s37: ["ELECTRIC_SHOCK"], shockSource: "MAINS", reason: `RC it was a shock ${tag}`, basedOn: nf3?.classEventId ?? null });
+        t.status(coUp, 201, "...the COORDINATOR can still class it notifiable again");
+        const nf4 = (await c.json(`/api/directors/incidents/${iid2}`, "OWNER")).body?.incident;
+        t.status(await c.post(dApi, "OWNER", down(nf4?.classEventId ?? null, "owner")), 201, "...and the owner can class it not notifiable");
+        const nf5 = (await c.json(`/api/directors/incidents/${iid2}`, "OWNER")).body?.incident;
+        t.status(await c.post(dApi, "COORDINATOR", { s36: ["NONE"], s37: ["ELECTRIC_SHOCK"], shockSource: "MAINS", reason: `RC back to notifiable ${tag}`, basedOn: nf5?.classEventId ?? null }), 201, "...(left notifiable for the checks below)");
         // The coordinator updates the follow-up and attaches the PDF too (Ilies, 9 Dec 2026: "yes, he can update them too").
         t.status(await c.post(`/api/directors/incidents/${iid3}/events`, "COORDINATOR", { kind: "INVESTIGATION", note: "RC coordinator spoke to the builder", from: "OPEN" }), 201, "the COORDINATOR adds a follow-up note");
         const ev = await db.incidentEvent.findFirst({ where: { incidentId: iid3 }, orderBy: { createdAt: "desc" } });

@@ -68,7 +68,7 @@ export function IncidentList({ base }: { base: string }) {
                 <span className="w-24 shrink-0 font-mono text-sm font-semibold text-gray-100">{r.number}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-semibold text-gray-100">{r.typeLabel} · {r.project}{r.jobNo ? <span className="ml-1.5 text-xs font-normal text-gray-500">{r.jobNo}</span> : null}</span>
-                  <span className="block text-xs text-gray-400">{when(r.occurredAt)} · {r.treatmentLabel} · {r.supervisor}{r.kind === "NOTIFIABLE" ? ` · ${r.classWords}` : ""}{r.notifiable && r.safework !== "-" ? ` · ${r.safework}` : ""}</span>
+                  <span className="block text-xs text-gray-400">{when(r.occurredAt)} · {r.treatmentLabel} · {r.supervisor}{r.kind === "NOTIFIABLE" ? ` · ${r.classWords}` : ""}{r.safework !== "-" ? ` · ${r.safework}` : ""}</span>
                 </span>
                 <KindBadge r={r} />
                 {r.possiblyNotifiable && <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-300">Possibly notifiable - check</span>}
@@ -156,6 +156,13 @@ export function IncidentDetail({ id, back }: { id: string; back: string }) {
             // wording and no regulator section until someone reclassifies it.
             <div className="keep mb-4 border border-gray-500 p-2 text-sm font-semibold text-gray-800">Old form - not classed under the law; reclassify to confirm.</div>
           )}
+          {!notifiable && d.recordKept && (
+            // IL-010(a): what was recorded stays on the report whatever the class is now.
+            <div className="keep mb-4 border border-gray-500 p-2 text-sm text-gray-800">
+              <div className="font-semibold">{d.recordKept}</div>
+              {d.safework !== "-" && <div className="mt-1">Supervisor&apos;s answer on the phone: <span className="font-semibold">{d.safework}</span></div>}
+            </div>
+          )}
 
           <Sec n={++n} title="Report details">
             <Rows rows={[
@@ -188,6 +195,7 @@ export function IncidentDetail({ id, back }: { id: string; back: string }) {
           </Sec>
           {d.regulator && (
             <Sec n={++n} title="Regulator notification (SafeWork NSW)">
+              {!d.regulatorOpen && <p className="mb-1 text-[11px] text-gray-600">Kept as recorded - read only while the report isn&apos;t notifiable.</p>}
               <RegulatorSheet current={d.regulator.current} />
               {d.regulator.history.length > 1 && <p className="mt-1 text-[11px] text-gray-600">{d.regulator.history.length} entries kept - the newest of each is shown.</p>}
             </Sec>
@@ -223,7 +231,7 @@ export function IncidentDetail({ id, back }: { id: string; back: string }) {
           <EmailSummary d={d} tick={fileTick} />
           <ReportFile id={d.id} onChanged={() => setFileTick((x) => x + 1)} />
           <ClassForm d={d} onChanged={load} />
-          {d.regulator && <RegulatorForm d={d} onChanged={load} />}
+          {d.regulator && d.regulatorOpen && <RegulatorForm d={d} onChanged={load} />}
           <SignLinks id={d.id} onChanged={() => setSignTick((x) => x + 1)} />
           <FollowUp d={d} onChanged={load} />
         </aside>
