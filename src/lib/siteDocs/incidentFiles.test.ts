@@ -20,10 +20,11 @@ test("file names are tidied for the download header", () => {
   assert.equal(incidentFileName(""), "Incident report.pdf");
 });
 
-test("the routes are owner / DIRECTOR only (guardIncidents), and the file is served with safe headers", () => {
+test("the routes: readers GET, editors POST (owner, DIRECTOR, COORDINATOR - 9 Dec 2026), and the file is served with safe headers", () => {
   const post = readFileSync("src/app/api/directors/incidents/[id]/files/route.ts", "utf8");
   const get = readFileSync("src/app/api/directors/incidents/[id]/files/[fileId]/route.ts", "utf8");
-  assert.equal((post.match(/guardIncidents\(\)/g) ?? []).length, 2);
-  assert.match(get, /guardIncidents\(\)/);
+  assert.match(post, /export const GET = [\s\S]*?await guardIncidentReaders\(\)/);
+  assert.match(post, /export const POST = [\s\S]*?await guardIncidentEditors\(\)/);
+  assert.match(get, /await guardIncidentReaders\(\)/);
   assert.match(get, /fileReply\(f\.bytes, "application\/pdf"/);
 });

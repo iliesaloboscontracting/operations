@@ -1,0 +1,207 @@
+// Incident reports classed by the law (Ilies, 9 Dec 2026): every s36 / s37 item, the minor cases, the email summary for
+// both kinds, the notifiable alert's words and recipients, and the regulator-notification record. Made-up data only.
+// `npm test`.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import {
+  NONE_OF_THESE, REGULATOR_KINDS, S36_ITEMS, S37_ITEMS, classWords, classifyIncident, incidentEmail, incidentMailto, injuryRecorded, lawSections,
+  notifiableAlertsOn, readLawList,
+} from "./incidentLaw";
+import { incidentAlert, notifiableAlert, notifiableRecipients, parseRegulator } from "./rules";
+import { OWNER_EMAIL } from "../owner";
+import { assertNoMoney } from "../moneyGuard";
+
+const err = (x: unknown) => (x && typeof x === "object" && "error" in x ? (x as { error: string }).error : null);
+const AGENT = "iliesa+agent@loboscontracting.com.au";
+const ID = "cm00000000000000000000042";
+const NOW = new Date("2026-12-09T03:00:00.000Z"); // 2pm Sydney
+const local = (s: string) => new Date(`${s}:00+11:00`);
+
+// ---------- the classifier ----------
+
+test("every s36 item (and death) is NOTIFIABLE, whatever the treatment", () => {
+  for (const i of S36_ITEMS) {
+    for (const treatment of ["NONE", "FIRST_AID", "MEDICAL", "LOST_TIME"]) {
+      const c = classifyIncident({ treatment, s36: [i.key], s37: [] });
+      assert.equal(c.cls, "NOTIFIABLE", `${i.key} / ${treatment}`);
+      assert.deepEqual(c.reasons, [i.key === "DEATH" ? "DEATH" : "SERIOUS_INJURY"], i.key);
+    }
+  }
+  assert.equal(S36_ITEMS.length, 10);
+  assert.deepEqual(S36_ITEMS.map((i) => i.law), ["s35(a)", "s36(b)(i)", "s36(b)(ii)", "s36(b)(iii)", "s36(b)(iv)", "s36(b)(v)", "s36(b)(vi)", "s36(b)(vii)", "s36(b)(viii)", "s36(c)"]);
+});
+
+test("admitted to hospital as an in-patient is s36(a) - NOTIFIABLE on its own", () => {
+  const c = classifyIncident({ treatment: "ADMITTED", s36: [], s37: [] });
+  assert.deepEqual([c.cls, c.reasons], ["NOTIFIABLE", ["SERIOUS_INJURY"]]);
+  assert.equal(lawSections({ treatment: "ADMITTED", s36: [], s37: [] }), "s36(a)");
+});
+
+test("every s37 item is a dangerous incident - NOTIFIABLE even with nobody hurt", () => {
+  for (const i of S37_ITEMS) {
+    const c = classifyIncident({ treatment: "NONE", s36: [], s37: [i.key] });
+    assert.deepEqual([c.cls, c.reasons], ["NOTIFIABLE", ["DANGEROUS_INCIDENT"]], i.key);
+    assert.match(classWords(c), /^dangerous incident \(.+\)$/, i.key);
+  }
+  assert.equal(S37_ITEMS.length, 10);
+  assert.equal(classWords(classifyIncident({ treatment: "NONE", s36: [], s37: ["ELECTRIC_SHOCK"] })), "dangerous incident (electric shock)");
+  // An electric shock is never downgraded on a guess (the voltage question is Ilies's call - see incidentLaw.ts).
+  assert.equal(classifyIncident({ treatment: "FIRST_AID", s36: [], s37: ["ELECTRIC_SHOCK"] }).cls, "NOTIFIABLE");
+});
+
+test("minor cases are NOT_NOTIFIABLE: first aid, a doctor or clinic visit, lost time, a near miss, nothing ticked", () => {
+  for (const treatment of ["NONE", "FIRST_AID", "MEDICAL", "LOST_TIME"]) {
+    const c = classifyIncident({ treatment, s36: [], s37: [] });
+    assert.deepEqual([c.cls, c.reasons], ["NOT_NOTIFIABLE", []], treatment);
+    assert.equal(classWords(c), "");
+  }
+  // Unknown keys never count (a made-up tick can't make or break the class).
+  assert.equal(classifyIncident({ treatment: "NONE", s36: ["PAPERCUT"], s37: ["SPILT_COFFEE"] }).cls, "NOT_NOTIFIABLE");
+});
+
+test("several reasons at once: the words join them, the sections list them all", () => {
+  const c = classifyIncident({ treatment: "ADMITTED", s36: ["DEATH", "BURN"], s37: ["EXPLOSION_FIRE", "ELECTRIC_SHOCK"] });
+  assert.deepEqual(c.reasons, ["DEATH", "SERIOUS_INJURY", "DANGEROUS_INCIDENT"]);
+  assert.equal(classWords(c), "death and serious injury or illness and dangerous incident (explosion or fire, electric shock)");
+  assert.equal(lawSections({ treatment: "ADMITTED", s36: c.s36, s37: c.s37 }), "s36(a), s35(a), s36(b)(iv), s37(b), s37(e)");
+});
+
+test("the two questions: a tick list, or None of these on its own", () => {
+  assert.deepEqual(readLawList([NONE_OF_THESE], "s36"), []);
+  assert.deepEqual(readLawList(["BURN", "EYE", "BURN"], "s36"), ["BURN", "EYE"]);
+  assert.deepEqual(readLawList(["ELECTRIC_SHOCK"], "s37"), ["ELECTRIC_SHOCK"]);
+  for (const bad of [undefined, null, [], "BURN", [NONE_OF_THESE, "BURN"], ["ELECTRIC_SHOCK"], [1], Array(30).fill("BURN")]) assert.ok(err(readLawList(bad, "s36")), JSON.stringify(bad));
+  assert.ok(err(readLawList(["BURN"], "s37")), "an s36 key isn't an s37 answer");
+});
+
+// ---------- the email summary ----------
+
+test("email summary, minor: hi, attached, site, person(s) injured, Notifiable: No - no SafeWork anywhere, no recipient", () => {
+  const e = incidentEmail({ number: "INC-0007", site: "RC Bondi strip-out, 1 Test St Bondi", occurredAt: "2026-12-08T23:30:00.000Z", injured: ["Sam Test", "Jo Example"], notifiable: false });
+  assert.equal(e.subject, "Incident report INC-0007 - RC Bondi strip-out, 1 Test St Bondi - 09/12/2026");
+  assert.equal(e.body, ["Hi,", "", "Please see attached incident report.", "", "Site: RC Bondi strip-out, 1 Test St Bondi", "Person(s) injured: Sam Test, Jo Example", "Notifiable: No"].join("\n"));
+  assert.doesNotMatch(e.subject + e.body, /safework|regulator|s3[5-9]/i);
+  const url = incidentMailto(e);
+  assert.ok(url.startsWith("mailto:?subject="), "no address - Ilies picks who each time");
+  assert.equal(decodeURIComponent(url.split("&body=")[1]), e.body);
+});
+
+test("email summary, notifiable: the same five lines with Notifiable: Yes; nobody injured = None", () => {
+  const e = incidentEmail({ number: "INC-0008", site: "RC Wolli Creek", occurredAt: "2026-12-09T01:00:00.000Z", injured: [], notifiable: true });
+  assert.equal(e.body.split("\n").filter(Boolean).length, 5);
+  assert.match(e.body, /^Person\(s\) injured: None$/m);
+  assert.match(e.body, /^Notifiable: Yes$/m);
+  assert.doesNotMatch(e.body, /what happened|witness|treatment|body part|hand|reference/i, "nothing else - it's all in the attached PDF");
+});
+
+test("who counts as injured: an injury type, any treatment, or a death / s36 tick", () => {
+  assert.equal(injuryRecorded({ type: "NEAR_MISS", treatment: "NONE", s36: [] }), false);
+  assert.equal(injuryRecorded({ type: "DANGEROUS", treatment: "NONE", s36: [] }), false, "a shock with nobody hurt");
+  assert.equal(injuryRecorded({ type: "INJURY", treatment: "NONE", s36: [] }), true);
+  assert.equal(injuryRecorded({ type: "HAZARD", treatment: "FIRST_AID", s36: [] }), true);
+  assert.equal(injuryRecorded({ type: "DANGEROUS", treatment: "NONE", s36: ["DEATH"] }), true);
+});
+
+test("the email is built by plain code in the detail - never an AI", () => {
+  const inc = readFileSync(path.join(__dirname, "incidents.ts"), "utf8");
+  assert.match(inc, /email: incidentEmail\(\{ number: base\.number, site, occurredAt: base\.occurredAt, injured, notifiable: base\.notifiable \}\)/);
+  const ui = readFileSync(path.join(__dirname, "..", "..", "components", "incidents", "Incidents.tsx"), "utf8");
+  assert.match(ui, /href=\{incidentMailto\(d\.email\)\}/);
+  assert.match(ui, /navigator\.clipboard\?\.writeText\(text\)/, "Copy fallback");
+  assert.match(ui, /download=\{file\.fileName\}/, "Download PDF");
+  for (const s of [inc, ui, readFileSync(path.join(__dirname, "incidentLaw.ts"), "utf8")]) assert.doesNotMatch(s, /@anthropic-ai|api\.anthropic|openai|nodemailer|sendMail/i);
+});
+
+// ---------- the notifiable alert ----------
+
+test("the notifiable alert: number, site and class only - no body part, treatment, name or typed words", () => {
+  const a = notifiableAlert({ id: ID, number: 4, projectName: "RC Bondi strip-out", reasons: ["DANGEROUS_INCIDENT"], s37: ["ELECTRIC_SHOCK"] }, `/incidents/${ID}`);
+  assert.ok(a);
+  assert.equal(a!.title, "Notifiable incident");
+  assert.equal(a!.body, "Notifiable incident INC-0004 - RC Bondi strip-out - dangerous incident (electric shock). Open the report.");
+  assert.equal(a!.url, `/incidents/${ID}`);
+  const s = notifiableAlert({ id: ID, number: 5, projectName: "RC Site", reasons: ["SERIOUS_INJURY"], s37: [] }, `/directors/incidents/${ID}`);
+  assert.equal(s!.body, "Notifiable incident INC-0005 - RC Site - serious injury or illness. Open the report.");
+  for (const word of ["amputation", "burn", "hand", "eye", "admitted", "first aid", "lost time"]) assert.ok(!JSON.stringify(s).toLowerCase().includes(word), word);
+  assert.equal(notifiableAlert({ id: ID, number: 6, projectName: "RC", reasons: [], s37: [] }, "/x"), null, "nothing to say = no alert");
+  const priced = notifiableAlert({ id: ID, number: 7, projectName: "$450 Coogee job", reasons: ["DANGEROUS_INCIDENT"], s37: ["SPILL"] }, "/x");
+  assert.ok(priced && !priced.body.includes("$") && assertNoMoney(JSON.stringify(priced)));
+  // A report that isn't notifiable keeps today's owner-only words.
+  assert.equal(incidentAlert({ id: ID, number: 9, projectName: "RC Site", supervisor: "RC Sup" })!.body, "Incident report INC-0009 sent - RC Site (RC Sup)");
+});
+
+test("notifiable recipients: owner, active directors, active coordinator(s); never the Building Agent; the link each opens", () => {
+  const users = [
+    { id: "o", email: OWNER_EMAIL, role: "ADMIN", active: true },
+    { id: "d1", email: "d1@x.y", role: "DIRECTOR", active: true }, { id: "d0", email: "d0@x.y", role: "DIRECTOR", active: false },
+    { id: "c1", email: "c1@x.y", role: "COORDINATOR", active: true },
+    { id: "ag", email: AGENT, role: "DIRECTOR", active: true }, { id: "a", email: "a@x.y", role: "ADMIN", active: true }, { id: "m", email: "m@x.y", role: "MANAGER", active: true },
+    { id: "v", email: "v@x.y", role: "VIEWER", active: true }, { id: "y", email: "y@x.y", role: "YARD", active: true }, { id: "ac", email: "ac@x.y", role: "ACCOUNTS", active: true },
+  ];
+  const to = notifiableRecipients(users, OWNER_EMAIL, AGENT, ID);
+  assert.deepEqual(to.map((u) => u.id), ["o", "d1", "c1"]);
+  assert.deepEqual(to.map((u) => u.url), [`/incidents/${ID}`, `/directors/incidents/${ID}`, `/incidents/${ID}`]);
+});
+
+test("kill switch INCIDENT_NOTIFIABLE_ALERTS=off", () => {
+  assert.equal(notifiableAlertsOn({}), true);
+  assert.equal(notifiableAlertsOn({ INCIDENT_NOTIFIABLE_ALERTS: " OFF " }), false);
+  assert.equal(notifiableAlertsOn({ INCIDENT_NOTIFIABLE_ALERTS: "on" }), true);
+});
+
+// ---------- the regulator-notification record ----------
+
+test("the SafeWork record: each part's rules, no future times, no amounts, no hidden characters", () => {
+  const p = (b: Record<string, unknown>) => parseRegulator(b, NOW, local);
+  assert.deepEqual(REGULATOR_KINDS.map((k) => k.key), ["NOTIFIED", "REFERENCE", "SITE", "INSPECTOR", "WRITTEN_NOTICE"]);
+  const n = p({ kind: "NOTIFIED", at: "2026-12-09T13:10", text: "RC Owner" }) as { happenedAt: Date; text: string };
+  assert.ok(!err(n), err(n) ?? "");
+  assert.equal(n.happenedAt.toISOString(), "2026-12-09T02:10:00.000Z");
+  assert.equal(err(p({ kind: "NOTIFIED", text: "RC Owner" })), "When was SafeWork NSW notified?");
+  assert.equal(err(p({ kind: "NOTIFIED", at: "2026-12-09T13:10" })), "Who notified SafeWork NSW?");
+  assert.equal(err(p({ kind: "NOTIFIED", at: "2026-12-09T18:00", text: "RC" })), "That time is in the future.");
+  assert.ok(!err(p({ kind: "REFERENCE", text: "RC-12345" })));
+  assert.ok(err(p({ kind: "REFERENCE", text: "" })));
+  assert.ok(!err(p({ kind: "SITE", yes: true })));
+  assert.equal(err(p({ kind: "SITE", yes: false })), "Say what was disturbed and why.");
+  assert.ok(!err(p({ kind: "SITE", yes: false, text: "Lead unplugged to make it safe" })));
+  assert.ok(err(p({ kind: "SITE" })), "yes or no needed");
+  assert.equal(err(p({ kind: "INSPECTOR", yes: true })), "When did the inspector attend?");
+  assert.ok(!err(p({ kind: "INSPECTOR", yes: false })));
+  assert.equal((p({ kind: "INSPECTOR", yes: false, at: "2026-12-09T13:00" }) as { happenedAt: Date | null }).happenedAt, null, "no time kept when nobody came");
+  assert.ok(!err(p({ kind: "WRITTEN_NOTICE", yes: false })));
+  assert.ok(!err(p({ kind: "WRITTEN_NOTICE", yes: true })), "asked for, not sent yet");
+  assert.ok(!err(p({ kind: "WRITTEN_NOTICE", yes: true, at: "2026-12-09T13:30" })));
+  assert.ok(err(p({ kind: "SOMETHING" })));
+  assert.match(err(p({ kind: "SITE", yes: false, text: "Moved the $400 lead" })) ?? "", /amounts/);
+  assert.match(err(p({ kind: "REFERENCE", text: "RC‮123" })) ?? "", /hidden or control character/);
+  assert.match(err(p({ kind: "REFERENCE", text: "RC\u0007123" })) ?? "", /hidden or control character/);
+  assert.ok(!err(p({ kind: "SITE", yes: false, text: "Line one\nline two" })), "a new line is fine in the notes");
+});
+
+test("the SafeWork record is append-only and only on a notifiable report", () => {
+  const inc = readFileSync(path.join(__dirname, "incidents.ts"), "utf8");
+  assert.match(inc, /if \(!showsNotifiable\(d\)\) return \{ error: "This report isn't notifiable[^"]*", status: 409 \}/);
+  assert.match(inc, /prisma\.incidentRegulatorEvent\.create\(\{\s*data: \{ incidentId: id, kind: p\.kind, happenedAt: p\.happenedAt, text: p\.text, yes: p\.yes, byUserId: who\.id, byName: who\.name\.slice\(0, 80\) \}/);
+  assert.doesNotMatch(inc, /incidentRegulatorEvent\.(update|upsert|delete)/);
+  const schema = readFileSync(path.join(__dirname, "..", "..", "..", "prisma", "schema.prisma"), "utf8");
+  const model = schema.match(/model IncidentRegulatorEvent \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(model, /byUserId\s+String/);
+  assert.match(model, /byName\s+String/);
+  assert.match(model, /createdAt\s+DateTime\s+@default\(now\(\)\)/);
+  // The new IncidentReport columns are all optional (additive): old reports keep null and show as sent.
+  const report = schema.match(/model IncidentReport \{[\s\S]*?\n\}/)?.[0] ?? "";
+  for (const col of ["form", "lawClass", "lawReasons", "s36Items", "s37Items"]) assert.match(report, new RegExp(`\\n\\s+${col}\\s+String\\?`), col);
+});
+
+test("a minor report carries no SafeWork wording: the phone shows the box only when NOTIFIABLE", () => {
+  const form = readFileSync(path.join(__dirname, "..", "..", "components", "site", "IncidentForm.tsx"), "utf8");
+  assert.match(form, /const notifiable = classifyIncident\(\{ treatment, s36: real\(s36\), s37: real\(s37\) \}\)\.cls === "NOTIFIABLE";/);
+  assert.match(form, /\{notifiable && \(\s*<section className="rounded-2xl border-2 border-red-500/);
+  const ui = readFileSync(path.join(__dirname, "..", "..", "components", "incidents", "Incidents.tsx"), "utf8");
+  assert.match(ui, /\{notifiable && \(\s*<div className="keep mb-4 border-2 border-red-700/, "the notifiable banner");
+  assert.match(ui, /"Handled in-house"/);
+  assert.match(ui, /\{d\.regulator && <RegulatorForm/, "the SafeWork record only when the server sends one (notifiable)");
+});

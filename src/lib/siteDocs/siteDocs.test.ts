@@ -8,10 +8,11 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import {
   BODY_PARTS, INCIDENT_TYPES, LIMITS, PRESTART_TOPICS, SAFEWORK_PROMPT, TREATMENTS, allDifferent, alertRecipients, allocateNumber, crewList, currentSwms,
-  fileHeaders, incidentAlert, incidentEvent, incidentNo, incidentStatus, isNotifiable, linkMayUse, linkSafe, mayReadIncidents, mayReadSiteDocs, mondayOf,
+  fileHeaders, incidentAlert, incidentEvent, incidentNo, incidentStatus, linkMayUse, linkSafe, mayOpenIncidents, mayReadIncidents, mayReadSiteDocs, mayUpdateIncidents, mondayOf,
   parseArchive, parseFileMeta, parseIncident, parseRecord, parseSignOn, parseTopic, personKey, pickCrew, pickable, safeFileName, siteDocsOn, weekOf,
   lateSignOnJobs, newSwmsAlert, newSwmsRecipients, scrubbedError, signedAfterSignOut,
   MONEY_REFUSED, SUBBIE_LABEL, SUBBIE_ROLE, alreadySigned, isStaffName, overSubbieCap, parseSubbie, signerKeys, subbieAlreadySigned, subbieKey, subbieKeys, subbieRefusal, SUBBIE_LOBOS, SUBBIE_PLAIN, checkSubbie, isLobosCompany, mixesScripts, namesMatch, refusalCounts, staffMatchKey, staffWords,
+  SAFEWORK_PROMPT_OLD_FORM, notifiableRecipients,
   type CrewRow,
 } from "./rules";
 import { checkUpload, readSignature, sniffFile } from "./checks";
@@ -32,7 +33,7 @@ const local = (s: string) => new Date(`${s}:00+11:00`);
 const incident = (x: Record<string, unknown> = {}) => ({
   jobId: id(1), type: "NEAR_MISS", treatment: "NONE", bodyPart: "Not applicable", occurredAt: "2026-11-25T13:30", location: "Level 3 east stairs",
   people: [id(10)], others: "", whatHappened: "A sheet of ply slid off the stack near the stairs.", immediateAction: "Area taped off, stack re-strapped.",
-  witnesses: "", serious: false, promptShown: false, safeworkCalled: null, photoIds: [], signature: PNG, ...x,
+  witnesses: "", s36: ["NONE"], s37: ["NONE"], promptShown: false, safeworkCalled: null, photoIds: [], signature: PNG, ...x,
 });
 
 // ---------- validation ----------
@@ -90,7 +91,7 @@ test("an incident: the lists, when (not the future, not over 30 days), where, wh
   assert.equal(ok.notifiable, false);
   assert.equal(ok.safeworkCalled, null);
   assert.deepEqual(INCIDENT_TYPES.map((t) => t.label), ["Injury", "Near miss", "Hazard", "Property damage", "Environmental", "Dangerous incident"]);
-  assert.deepEqual(TREATMENTS.map((t) => t.label), ["None", "First aid", "Medical treatment", "Lost time"]);
+  assert.deepEqual(TREATMENTS.map((t) => t.label), ["None", "First aid", "Doctor or clinic (not admitted)", "Admitted to hospital (in-patient)", "Lost time"]);
   assert.ok((BODY_PARTS as readonly string[]).includes("Not applicable"));
   for (const [x, why] of [
     [{ type: "SPILL" }, "type"], [{ treatment: "" }, "treatment"], [{ bodyPart: "Tail" }, "body part"], [{ occurredAt: "yesterday" }, "time"],
@@ -107,24 +108,34 @@ test("an incident: the lists, when (not the future, not over 30 days), where, wh
 
 // ---------- the SafeWork prompt ----------
 
-test("the SafeWork prompt: dangerous incident, medical treatment, lost time or serious - and the answer is recorded", () => {
-  assert.equal(isNotifiable({ type: "DANGEROUS", treatment: "NONE" }), true);
-  assert.equal(isNotifiable({ type: "INJURY", treatment: "MEDICAL" }), true);
-  assert.equal(isNotifiable({ type: "INJURY", treatment: "LOST_TIME" }), true);
-  assert.equal(isNotifiable({ type: "INJURY", treatment: "FIRST_AID", serious: true }), true);
-  assert.equal(isNotifiable({ type: "INJURY", treatment: "FIRST_AID" }), false);
-  assert.equal(isNotifiable({ type: "NEAR_MISS", treatment: "NONE", serious: "yes" }), false, "only a real tick");
-  assert.equal(err(parseIncident(incident({ type: "DANGEROUS", promptShown: false, safeworkCalled: "YES" }), NOW, local)), "Read the SafeWork box first.");
-  assert.match(err(parseIncident(incident({ treatment: "MEDICAL", promptShown: true }), NOW, local)) ?? "", /Has SafeWork been called/);
-  for (const a of ["YES", "NOT_YET", "NOT_NEEDED"]) {
-    const ok = parseIncident(incident({ treatment: "LOST_TIME", promptShown: true, safeworkCalled: a }), NOW, local) as { notifiable: boolean; promptShown: boolean; safeworkCalled: string };
-    assert.deepEqual([ok.notifiable, ok.promptShown, ok.safeworkCalled], [true, true, a]);
+test("the SafeWork prompt: only when the law classes it NOTIFIABLE (9 Dec 2026) - and then the answer is recorded", () => {
+  const ok = (x: Record<string, unknown>) => parseIncident(incident(x), NOW, local) as { notifiable: boolean; promptShown: boolean; safeworkCalled: string | null; lawClass: string; lawReasons: string[]; serious: boolean; s36: string[]; s37: string[] };
+  // Minor: first aid, a doctor visit, lost time, a near miss - NOT notifiable, no box, no answer kept even if sent.
+  for (const x of [{ treatment: "FIRST_AID", type: "INJURY", bodyPart: "Hand" }, { treatment: "MEDICAL", type: "INJURY", bodyPart: "Hand" }, { treatment: "LOST_TIME", type: "INJURY", bodyPart: "Knee" }, {}]) {
+    const r = ok({ ...x, promptShown: true, safeworkCalled: "YES" });
+    assert.ok(!err(r), err(r) ?? "");
+    assert.deepEqual([r.lawClass, r.notifiable, r.promptShown, r.safeworkCalled, r.serious], ["NOT_NOTIFIABLE", false, false, null, false], JSON.stringify(x));
   }
-  assert.equal((parseIncident(incident({ serious: true, promptShown: true, safeworkCalled: "NOT_YET" }), NOW, local) as { notifiable: boolean }).notifiable, true);
-  // Not notifiable: an answer sent anyway isn't kept.
-  assert.equal((parseIncident(incident({ safeworkCalled: "YES" }), NOW, local) as { safeworkCalled: string | null }).safeworkCalled, null);
-  assert.ok(SAFEWORK_PROMPT.startsWith("This may need to be reported to SafeWork NSW straight away."));
-  // Never contacts anyone: nothing in the feature calls out except the owner's push.
+  // Notifiable: the box must have been shown, and the answer is kept.
+  assert.equal(err(parseIncident(incident({ treatment: "ADMITTED", type: "INJURY" }), NOW, local)), "Read the SafeWork box first.");
+  assert.match(err(parseIncident(incident({ type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], promptShown: true }), NOW, local)) ?? "", /Has SafeWork been called/);
+  for (const a of ["YES", "NOT_YET", "NOT_NEEDED"]) {
+    const r = ok({ type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], promptShown: true, safeworkCalled: a });
+    assert.deepEqual([r.lawClass, r.notifiable, r.promptShown, r.safeworkCalled, r.lawReasons], ["NOTIFIABLE", true, true, a, ["DANGEROUS_INCIDENT"]]);
+  }
+  const amp = ok({ type: "INJURY", treatment: "FIRST_AID", s36: ["AMPUTATION"], promptShown: true, safeworkCalled: "NOT_YET" });
+  assert.deepEqual([amp.lawClass, amp.serious, amp.s36], ["NOTIFIABLE", true, ["AMPUTATION"]], "s36 item = serious, whatever the treatment");
+  // The questions must be answered; "None of these" stands alone; a dangerous incident says which.
+  assert.match(err(parseIncident(incident({ s36: [] }), NOW, local)) ?? "", /Did it involve any of these/);
+  assert.match(err(parseIncident(incident({ s37: undefined }), NOW, local)) ?? "", /Did any of these happen/);
+  assert.match(err(parseIncident(incident({ s36: ["NONE", "BURN"] }), NOW, local)) ?? "", /None of these/);
+  assert.ok(err(parseIncident(incident({ s37: ["FIRE"] }), NOW, local)), "not on the list");
+  assert.equal(err(parseIncident(incident({ type: "DANGEROUS" }), NOW, local)), "Which dangerous incident was it? Tick it in the list.");
+  // The old "serious" tick means nothing now.
+  assert.equal(ok({ serious: true }).notifiable, false);
+  assert.ok(SAFEWORK_PROMPT.includes("notifiable incident under the WHS Act") && SAFEWORK_PROMPT.includes("SafeWork NSW"));
+  assert.ok(SAFEWORK_PROMPT_OLD_FORM.startsWith("This may need to be reported to SafeWork NSW straight away."), "the old box's words kept for old-form reports");
+  // Never contacts anyone: nothing in the feature calls out except the phone pushes.
   for (const f of filesUnder(__dirname)) assert.doesNotMatch(readFileSync(f, "utf8"), /safework\.nsw|fetch\(\s*["'`]https?:|nodemailer|sendMail/i, path.basename(f));
 });
 
@@ -258,8 +269,8 @@ const filesUnder = (dir: string): string[] => {
   try { walk(dir); } catch { /* missing */ }
   return out;
 };
-const MODELS = ["siteDocFile", "siteDocFileEvent", "swmsSignature", "siteDocRecord", "siteDocSignature", "siteDocTopic", "incidentReport", "incidentSignature", "incidentEvent"];
-const TABLES = ["SiteDocFile", "SiteDocFileEvent", "SwmsSignature", "SiteDocRecord", "SiteDocSignature", "SiteDocTopic", "IncidentReport", "IncidentSignature", "IncidentEvent"];
+const MODELS = ["siteDocFile", "siteDocFileEvent", "swmsSignature", "siteDocRecord", "siteDocSignature", "siteDocTopic", "incidentReport", "incidentSignature", "incidentEvent", "incidentRegulatorEvent"];
+const TABLES = ["SiteDocFile", "SiteDocFileEvent", "SwmsSignature", "SiteDocRecord", "SiteDocSignature", "SiteDocTopic", "IncidentReport", "IncidentSignature", "IncidentEvent", "IncidentRegulatorEvent"];
 test("immutable: no update or delete of a file, a record, a signature, a version, a topic or an incident - anywhere, raw SQL too", () => {
   const src = path.join(__dirname, "..", "..");
   const all = [...filesUnder(src), ...filesUnder(path.join(src, "..", "scripts")).filter((f) => !f.includes(`${path.sep}release-check${path.sep}`))];
@@ -276,6 +287,7 @@ test("immutable: no update or delete of a file, a record, a signature, a version
   const office = readFileSync(path.join(__dirname, "office.ts"), "utf8");
   assert.match(office, /siteDocFileEvent\.create\(\{ data: \{ fileId: id, action: "ARCHIVED"/, "archiving is its own row");
   assert.match(readFileSync(path.join(__dirname, "incidents.ts"), "utf8"), /incidentEvent\.create\(/, "follow-up is a new event");
+  assert.match(readFileSync(path.join(__dirname, "incidents.ts"), "utf8"), /incidentRegulatorEvent\.create\(/, "the SafeWork record is a new row");
   // Nothing in the feature touches hours or costs: sign-ins are only read.
   for (const f of filesUnder(__dirname)) assert.doesNotMatch(readFileSync(f, "utf8"), /prisma\.(siteAttendance|jobActual|allocationCost|timesheetWeek|assignment|hoursApproval)\.(create|update|upsert|delete|createMany|updateMany|deleteMany)/, path.basename(f));
   assert.ok(incidentEvent("OPEN", { kind: "CLOSED", note: "Investigated, toolbox talk held" }));
@@ -297,25 +309,56 @@ test("incident follow-up: Open -> Investigating -> Closed, reopen with why, note
 
 // ---------- who sees what ----------
 
-test("who sees incidents: the owner and DIRECTOR logins - nobody else", () => {
+const AGENT = "iliesa+agent@loboscontracting.com.au";
+test("who reads and updates incidents: the owner, DIRECTOR and COORDINATOR logins (9 Dec 2026) - nobody else", () => {
   const owner = { role: "ADMIN", email: OWNER_EMAIL };
-  assert.ok(mayReadIncidents(owner, OWNER_EMAIL));
-  assert.ok(mayReadIncidents({ ...owner, email: ` ${OWNER_EMAIL.toUpperCase()} ` }, OWNER_EMAIL));
-  assert.ok(mayReadIncidents({ role: "DIRECTOR", email: "yoel@loboscontracting.com.au" }, OWNER_EMAIL));
-  for (const role of ROLES.filter((r) => r !== "DIRECTOR")) assert.equal(mayReadIncidents({ role, email: "someone@loboscontracting.com.au" }, OWNER_EMAIL), false, role);
-  assert.equal(mayReadIncidents({ role: "MANAGER", email: "iliesa+agent@loboscontracting.com.au" }, OWNER_EMAIL), false, "the Building Agent");
-  assert.equal(mayReadIncidents({ role: "ADMIN", email: "nick@loboscontracting.com.au" }, OWNER_EMAIL), false, "another Admin (even with the director tick)");
+  for (const may of [mayOpenIncidents, mayUpdateIncidents]) {
+    assert.ok(may(owner, OWNER_EMAIL, AGENT));
+    assert.ok(may({ ...owner, email: ` ${OWNER_EMAIL.toUpperCase()} ` }, OWNER_EMAIL, AGENT));
+    assert.ok(may({ role: "DIRECTOR", email: "yoel@loboscontracting.com.au" }, OWNER_EMAIL, AGENT));
+    assert.ok(may({ role: "COORDINATOR", email: "alex@loboscontracting.com.au" }, OWNER_EMAIL, AGENT), "Alex: \"full access\", \"he can update them too\"");
+    for (const role of ROLES.filter((r) => r !== "DIRECTOR" && r !== "COORDINATOR")) assert.equal(may({ role, email: "someone@loboscontracting.com.au" }, OWNER_EMAIL, AGENT), false, role);
+    for (const role of ROLES) assert.equal(may({ role, email: AGENT }, OWNER_EMAIL, AGENT), false, `the Building Agent as ${role}`);
+    assert.equal(may({ role: "ADMIN", email: "nick@loboscontracting.com.au" }, OWNER_EMAIL, AGENT), false, "another Admin (even with the director tick)");
+  }
+  // guardIncidents (owner / DIRECTOR) is now only in front of the owner-only signing links.
+  assert.ok(mayReadIncidents(owner, OWNER_EMAIL) && mayReadIncidents({ role: "DIRECTOR", email: "x@y.z" }, OWNER_EMAIL));
+  assert.equal(mayReadIncidents({ role: "COORDINATOR", email: "alex@loboscontracting.com.au" }, OWNER_EMAIL), false);
   const auth = readFileSync(path.join(__dirname, "..", "auth.ts"), "utf8");
   assert.match(auth, /export async function guardIncidents\(\)[\s\S]*?mayReadIncidents\(user, OWNER_EMAIL\)/);
+  assert.match(auth, /export async function guardIncidentReaders\(\)[\s\S]*?mayOpenIncidents\(user, OWNER_EMAIL, BUILDING_AGENT_EMAIL\)/);
+  assert.match(auth, /export async function guardIncidentEditors\(\)[\s\S]*?mayUpdateIncidents\(user, OWNER_EMAIL, BUILDING_AGENT_EMAIL\)/);
   const src = path.join(__dirname, "..", "..", "app", "api", "directors", "incidents");
   const routes = filesUnder(src);
-  assert.ok(routes.length >= 5);
+  assert.ok(routes.length >= 11, `${routes.length} incident routes`);
+  // Every route: which guard in front of which method. Reads = readers; updates = editors; signing links = owner only.
+  const expect: Record<string, string[]> = {
+    "route.ts": ["GET:guardIncidentReaders"],
+    "[id]/route.ts": ["GET:guardIncidentReaders"],
+    "[id]/photo/[mediaId]/route.ts": ["GET:guardIncidentReaders"],
+    "[id]/signature/route.ts": ["GET:guardIncidentReaders"],
+    "[id]/signoffs/[signOffId]/signature/route.ts": ["GET:guardIncidentReaders"],
+    "[id]/files/[fileId]/route.ts": ["GET:guardIncidentReaders"],
+    "[id]/files/route.ts": ["GET:guardIncidentReaders", "POST:guardIncidentEditors"],
+    "[id]/events/route.ts": ["POST:guardIncidentEditors"],
+    "[id]/regulator/route.ts": ["POST:guardIncidentEditors"],
+    "[id]/sign/route.ts": ["GET:guardIncidentReaders", "POST:guardIncidents"],
+    "[id]/sign/[requestId]/cancel/route.ts": ["POST:guardIncidents"],
+  };
+  assert.deepEqual(routes.map((f) => path.relative(src, f).split(path.sep).join("/")).sort(), Object.keys(expect).sort(), "every incident route is listed here");
   for (const f of routes) {
+    const rel = path.relative(src, f).split(path.sep).join("/");
     const s = readFileSync(f, "utf8");
-    assert.match(s, /await guardIncidents\(\)/, path.relative(src, f));
+    const got = [...s.matchAll(/export const (GET|POST) = withErrorHandling\([\s\S]*?await (guardIncident\w*)\(\)/g)].map((m) => `${m[1]}:${m[2]}`);
+    assert.deepEqual(got, expect[rel], rel);
     assert.doesNotMatch(s, /guardDirector\(|guard\("/, "never the looser guards");
   }
-  assert.ok(!(COORDINATOR_PAGES as readonly string[]).some((p) => p.includes("incident")) && !isCoordinatorPage("/incidents") && !isCoordinatorPage("/site-documents/incidents"));
+  for (const rel of ["[id]/sign/route.ts", "[id]/sign/[requestId]/cancel/route.ts"]) {
+    assert.match(readFileSync(path.join(src, ...rel.split("/")), "utf8"), /if \(!isOwner\(g\.user\.email\)\) return NextResponse\.json\(\{ error: "Only the owner (makes|cancels) signing links\." \}, \{ status: 403 \}\)/, `${rel}: the owner only`);
+  }
+  // His pages: /incidents and one report; never the Directors screen's copy. The yard: never.
+  assert.ok((COORDINATOR_PAGES as readonly string[]).includes("/incidents") && isCoordinatorPage("/incidents") && isCoordinatorPage("/incidents/abc123"));
+  assert.ok(!isCoordinatorPage("/incidents/abc/edit") && !isCoordinatorPage("/directors/incidents"));
   assert.ok(!isYardPage("/incidents"));
 });
 
@@ -358,9 +401,21 @@ test("the incident alert: the owner only, the number + project + supervisor - no
     { id: "admin", email: "nick@loboscontracting.com.au", active: true }, { id: "director", email: "yoel@loboscontracting.com.au", active: true },
     { id: "coord", email: "alex@loboscontracting.com.au", active: true },
   ];
-  assert.deepEqual(alertRecipients(users, OWNER_EMAIL), ["owner"]);
+  assert.deepEqual(alertRecipients(users, OWNER_EMAIL), ["owner"], "a report that isn't notifiable: the owner only, as before");
+  const withRoles = [
+    { id: "owner", email: OWNER_EMAIL, role: "ADMIN", active: true }, { id: "nick-admin", email: "nick@loboscontracting.com.au", role: "ADMIN", active: true },
+    { id: "nick", email: "nick.d@loboscontracting.com.au", role: "DIRECTOR", active: true }, { id: "yoel", email: "yoel@loboscontracting.com.au", role: "DIRECTOR", active: true },
+    { id: "alex", email: "alex@loboscontracting.com.au", role: "COORDINATOR", active: true }, { id: "old-dir", email: "gone@x.y", role: "DIRECTOR", active: false },
+    { id: "agent", email: "iliesa+agent@loboscontracting.com.au", role: "COORDINATOR", active: true }, { id: "mgr", email: "m@x.y", role: "MANAGER", active: true },
+  ];
+  assert.deepEqual(notifiableRecipients(withRoles, OWNER_EMAIL, "iliesa+agent@loboscontracting.com.au", id(5)), [
+    { id: "owner", url: `/incidents/${id(5)}` }, { id: "nick", url: `/directors/incidents/${id(5)}` }, { id: "yoel", url: `/directors/incidents/${id(5)}` },
+    { id: "alex", url: `/incidents/${id(5)}` },
+  ], "a notifiable report: the owner, the active directors and the coordinator - never the Building Agent, a Manager or another Admin");
   const inc = readFileSync(path.join(__dirname, "incidents.ts"), "utf8");
   assert.match(inc, /alertRecipients\(users, OWNER_EMAIL\)/);
+  assert.match(inc, /if \(d\.form && d\.lawClass === "NOTIFIABLE" && notifiableAlertsOn\(\)\)/, "only a law-form NOTIFIABLE report reaches the directors and the coordinator");
+  assert.match(inc, /notifiableRecipients\(users, OWNER_EMAIL, BUILDING_AGENT_EMAIL, d\.id\)/);
   assert.match(inc, /pushToUsers\(to, msg/);
   assert.match(inc, /incidentAlert\(\{ id: d\.id, number: d\.number, projectName: d\.projectName, supervisor: d\.supervisorName \}\)/, "only these four fields go into the alert");
   assert.doesNotMatch(inc, /pushToAdmins|pushToSiteLinks/);

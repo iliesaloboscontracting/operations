@@ -3381,6 +3381,14 @@ model IncidentReport {
   notifiable      Boolean // the SafeWork prompt applied (dangerous incident, medical treatment, lost time or serious)
   promptShown     Boolean // the phone showed the red SafeWork box before Send
   safeworkCalled  String? // YES | NOT_YET | NOT_NEEDED - the supervisor's answer (notifiable only)
+  // Classed by the law (Ilies, 9 Dec 2026; src/lib/siteDocs/incidentLaw.ts - WHS Act 2011 (NSW) ss35-37). All null on a
+  // report sent on the old form (before 9 Dec 2026), which shows exactly as it was stored. On the law form, serious =
+  // something on the s36 list (or a death) was ticked, and notifiable = lawClass NOTIFIABLE.
+  form            String? // LAW_2026_12 - the phone asked the legal questions; null = the old form
+  lawClass        String? // NOTIFIABLE | NOT_NOTIFIABLE
+  lawReasons      String? // JSON ["DEATH" | "SERIOUS_INJURY" | "DANGEROUS_INCIDENT"]
+  s36Items        String? // JSON - "Did it involve any of these?" (death + s36 items; [] = none of these)
+  s37Items        String? // JSON - "Did any of these happen?" (s37 items; [] = none of these)
   photoIds        String             @default("[]") // MediaObject ids (area INCIDENT, this link's, READY)
   supervisorName  String
   resourceId      String?
@@ -3392,6 +3400,7 @@ model IncidentReport {
   files           IncidentFile[]
   signRequests    IncidentSignRequest[]
   signOffs        IncidentSignOff[]
+  regulator       IncidentRegulatorEvent[]
 
   @@index([createdAt])
   @@index([siteLinkId, createdAt])
@@ -3468,6 +3477,27 @@ model IncidentSignOff {
   sha256     String
   ip         String?
   createdAt  DateTime            @default(now())
+
+  @@index([incidentId, createdAt])
+}
+
+// The regulator-notification record on a notifiable incident (Ilies, 9 Dec 2026: "a separate incident report with the
+// extra steps for the reporting side - to keep everything compliant and above board"). The office side fills it in
+// (owner, DIRECTOR, COORDINATOR - guardIncidentEditors): NOTIFIED (when + by whom), REFERENCE (the notification /
+// reference number), SITE (left undisturbed? what was disturbed and why - s39), INSPECTOR (attended? when),
+// WRITTEN_NOTICE (asked for within 48 hours? when sent - s38(4)). Append-only: no update or delete path; the newest
+// row of a kind is its current answer, earlier rows stay as the history, each with who and when.
+model IncidentRegulatorEvent {
+  id         String         @id @default(cuid())
+  incidentId String
+  incident   IncidentReport @relation(fields: [incidentId], references: [id], onDelete: Restrict)
+  kind       String // NOTIFIED | REFERENCE | SITE | INSPECTOR | WRITTEN_NOTICE
+  happenedAt DateTime?
+  text       String?
+  yes        Boolean?
+  byUserId   String
+  byName     String
+  createdAt  DateTime       @default(now())
 
   @@index([incidentId, createdAt])
 }

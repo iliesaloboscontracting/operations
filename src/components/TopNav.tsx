@@ -153,7 +153,8 @@ const COORDINATOR = [
   { href: "/receipts", label: "Tip dockets" }, // tip dockets only - see and check, with $ (25 Nov 2026)
   { href: "/purchases", label: "Purchases" },
   { href: "/messages", label: "Messages" },
-  { href: "/documents", label: "Documents" }, // search + Site documents, one place (Ilies, 26 Nov 2026) - never incidents
+  { href: "/documents", label: "Documents" }, // search + Site documents, one place (Ilies, 26 Nov 2026)
+  { href: "/incidents", label: "Incidents" }, // every incident report, read + update (Ilies, 9 Dec 2026: "full access")
 ];
 // The yard computer's screen (Ilies, 4 Nov 2026): the yard jobs, the stock take (Yard Stage B) and the Tools pages
 // (lib/roles.ts YARD_PAGES).

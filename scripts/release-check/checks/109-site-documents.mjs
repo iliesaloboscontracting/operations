@@ -1,6 +1,6 @@
 // Site documents (Ilies approved 25 Nov 2026: "yes build it, deploy once it passes") - plans, SWMS sign-on, the pre-start
 // meeting, the toolbox talk and the incident report on the supervisor's link; the office register; incidents for the
-// owner and DIRECTOR logins only.
+// owner, DIRECTOR and (since 9 Dec 2026) COORDINATOR logins only, classed by the law (WHS Act ss35-37).
 //   (1) Links: GET answers a SUPERVISOR link and a HANDOVER link on its own job only (DRIVER, POSTER, OFFICE, switched-off,
 //       expired and made-up links 404, nothing saved); the link home says `siteDocs` on those two only.
 //   (2) Office uploads by their bytes: a PDF plan, a JPEG plan, a PDF SWMS (v1); HTML called a PDF, a JPEG SWMS 400; the
@@ -22,17 +22,25 @@
 //       "FirstSurname" 400; company "Lobos Contracting" 400; staff / Lobos refusals are counted (SubbieRefusal) toward the
 //       60 a day - a link with 60 added by name gets 429 on the 61st (check route, pre-start, SWMS); the check route
 //       answers like Send (200 / 400 / 409) and saves no signature; DRIVER / OFFICE / POSTER links 404 with { subcontractor }.
-//   (6) Incident: sent (201) -> the link gets number, date and type ONLY, never the words again; notifiable without the
-//       prompt / answer 400, with it 201 (recorded); its photo through the fake bucket is readable on the link only until
-//       it's sent; the access matrix - the owner and DIRECTOR 200; MANAGER, ADMIN (with the director tick), ADMIN_PLAIN,
-//       MANAGER_DIRECTOR, COORDINATOR, VIEWER, ACCOUNTS, TIMESHEETS, YARD and the Building Agent 403; no login 401;
-//       follow-up notes (append-only, stale 409); 10 a day a link (11th 429).
+//   (6) Incident: sent (201) -> the link gets number, date and type ONLY, never the words again; its photo through the
+//       fake bucket is readable on the link only until it's sent. Classed by the law (9 Dec 2026): the legal questions
+//       must be answered; a lost-time injury is NOT notifiable (no SafeWork answer kept, "Handled in-house", email
+//       "Notifiable: No"); an electric shock is NOTIFIABLE - without the box shown / the answer 400, with it 201
+//       (recorded, form + class + reasons stored); an old-form row (made here) shows as stored. The regulator record:
+//       owner / DIRECTOR / COORDINATOR add entries (201, kept with who), on a minor report 409, bad input / "$" 400.
+//       The access matrix - the owner, DIRECTOR and COORDINATOR read and update (200 / 201); MANAGER, ADMIN (with the
+//       director tick), ADMIN_PLAIN, MANAGER_DIRECTOR, VIEWER, ACCOUNTS, TIMESHEETS, YARD and the Building Agent 403 on
+//       every read and write; no login 401; signing links: the owner only (DIRECTOR and COORDINATOR 403 on make and
+//       cancel); follow-up notes (append-only, stale 409); 10 a day a link (11th 429).
 //   (7) The office pages matrix: MANAGER, ADMIN, the owner, COORDINATOR (and the Building Agent, read only) 200; VIEWER,
 //       TIMESHEETS, ACCOUNTS, DIRECTOR, YARD 403; no login 401. Signatures image/png with a sandboxing CSP; the Building
 //       Agent 403 on a signature.
 //   (8) A POST from another site 403; PATCH / PUT / DELETE 405 on link and office routes.
-//   (9) The owner's alert (alertIncident in a tsx child, throwaway VAPID keys, a stub push host) reaches the owner's phone
-//       only, "Incident report INC-xxxx sent - <project> (<supervisor>)", no health detail, no money.
+//   (9) The alerts (alertIncident in a tsx child, throwaway VAPID keys, a stub push host): a minor report reaches the
+//       owner's phone only, "Incident report INC-xxxx sent - <project> (<supervisor>)"; a notifiable one reaches the
+//       owner, the director and the coordinator (never another Admin), "Notifiable incident INC-xxxx - <project> -
+//       dangerous incident (electric shock). Open the report."; INCIDENT_NOTIFIABLE_ALERTS=off -> the owner-only words.
+//       No health detail, no money.
 //  (10) SITE_DOCS=off (routes in a tsx child): the link routes 503, no tile; the office store still reads.
 //  (11) No dollar figure in any link reply; no outbound call.
 // WRITES on the test copy: made-up people, two projects with a job today each, sign-ins, links of every kind, files,
@@ -63,14 +71,18 @@ const sig = () => {
 const PDF = (tag) => Buffer.from(`%PDF-1.4\n% ${tag}\n1 0 obj<< /Type /Catalog >>endobj\ntrailer<< /Root 1 0 R >>\n%%EOF\n`);
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00]), randomBytes(2000)]);
 const dataUrl = (mime, b) => `data:${mime};base64,${b.toString("base64")}`;
+// A Sydney wall-clock "YYYY-MM-DDTHH:mm" some minutes from now (negative = earlier), as the office form sends it.
+const sydLocal = (mins) => { const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(Date.now() + mins * 60_000)).map((q) => [q.type, q.value])); return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`; };
 const OFFICE_YES = ["MANAGER", "ADMIN", "OWNER", "COORDINATOR"];
 const OFFICE_NO = ["VIEWER", "TIMESHEETS", "ACCOUNTS", "DIRECTOR", "YARD"];
-const INC_YES = ["OWNER", "DIRECTOR"];
-const INC_NO = ["MANAGER", "ADMIN", "ADMIN_PLAIN", "MANAGER_DIRECTOR", "COORDINATOR", "VIEWER", "ACCOUNTS", "TIMESHEETS", "YARD", "OPS_AI"];
+// Incident reports: read AND update - the owner, DIRECTOR logins and the COORDINATOR (Ilies, 9 Dec 2026: "Yes, Alex, to
+// have full access of those incident reports", "yes, he can update them too"). Signing links: the owner only.
+const INC_YES = ["OWNER", "DIRECTOR", "COORDINATOR"];
+const INC_NO = ["MANAGER", "ADMIN", "ADMIN_PLAIN", "MANAGER_DIRECTOR", "VIEWER", "ACCOUNTS", "TIMESHEETS", "YARD", "OPS_AI"];
 
 export default {
   id: "site-documents",
-  title: "Site documents: SUPERVISOR + own-job HANDOVER links only, crew sign on from today's sign-ins, SWMS versions re-signed, pre-start / toolbox / late sign-on, incidents owner + DIRECTOR only, files by bytes, append-only, kill switch, no $, no outbound",
+  title: "Site documents: SUPERVISOR + own-job HANDOVER links only, crew sign on from today's sign-ins, SWMS versions re-signed, pre-start / toolbox / late sign-on, incidents owner + DIRECTOR + COORDINATOR only and classed by law, files by bytes, append-only, kill switch, no $, no outbound",
   writes: true, timeoutMs: 480_000,
   applies: (c) => c.hasPath("src/lib/siteDocs/rules.ts") || "needs lib/siteDocs/rules.ts",
   async run(t, c) {
@@ -466,12 +478,17 @@ export default {
       // ---- (6) incidents ----
       const inc = (link, x = {}) => call("POST", link, "/documents/incident", {
         jobId: J.id, type: "NEAR_MISS", treatment: "NONE", bodyPart: "Not applicable", occurredAt: (() => { const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(Date.now() - 600_000)).map((q) => [q.type, q.value])); return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`; })(),
-        location: "Level 3 east stairs", people: [a1.id], others: "", whatHappened: `RC secret words ${tag}: ply sheet slid off the stack`, immediateAction: "Taped off, re-strapped", witnesses: "", serious: false,
-        promptShown: false, safeworkCalled: null, photoIds: [], signature: sig(), ...x,
+        location: "Level 3 east stairs", people: [a1.id], others: "", whatHappened: `RC secret words ${tag}: ply sheet slid off the stack`, immediateAction: "Taped off, re-strapped", witnesses: "",
+        s36: ["NONE"], s37: ["NONE"], promptShown: false, safeworkCalled: null, photoIds: [], signature: sig(), ...x,
       });
       const nI = await db.incidentReport.count();
-      t.status((await inc(L.sup, { type: "DANGEROUS" })).status, 400, "a dangerous incident without the SafeWork box shown");
-      t.status((await inc(L.sup, { treatment: "MEDICAL", promptShown: true })).status, 400, "medical treatment without the SafeWork answer");
+      // Classed by the law (9 Dec 2026): the legal questions answered; a dangerous incident says which; a NOTIFIABLE one
+      // needs the box shown and the answer.
+      t.status((await inc(L.sup, { s36: undefined })).status, 400, "the s36 question not answered");
+      t.status((await inc(L.sup, { s37: ["NONE", "ELECTRIC_SHOCK"] })).status, 400, "\"None of these\" with another tick");
+      t.status((await inc(L.sup, { type: "DANGEROUS" })).status, 400, "a dangerous incident that doesn't say which");
+      t.status((await inc(L.sup, { type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"] })).status, 400, "an electric shock without the SafeWork box shown");
+      t.status((await inc(L.sup, { type: "INJURY", treatment: "ADMITTED", bodyPart: "Hand", promptShown: true })).status, 400, "admitted to hospital without the SafeWork answer");
       t.status((await inc(L.sup, { people: [aOther.id] })).status, 400, "a person not signed in on this job");
       t.status((await inc(L.sup, { whatHappened: "Broke the client's door, about $2,000" })).status, 400, "a $ amount");
       t.status((await inc(L.sup, { jobId: J2.id })).status, 403, "another supervisor's job");
@@ -497,7 +514,7 @@ export default {
       const num1 = i1.body?.incident?.number;
       const row1 = await db.incidentReport.findFirst({ where: { number: Number((num1 ?? "INC-0").slice(4)) } });
       const iid = row1?.id ?? "-";
-      t.ok(!!row1 && row1.siteLinkId === L.sup.id && row1.people.includes(W1.name) && row1.notifiable === false, "saved with the crew member picked, not notifiable");
+      t.ok(!!row1 && row1.siteLinkId === L.sup.id && row1.people.includes(W1.name) && row1.notifiable === false && row1.lawClass === "NOT_NOTIFIABLE" && row1.form === "LAW_2026_12", "saved with the crew member picked, NOT_NOTIFIABLE, law form");
       if (photoId) {
         t.status((await call("GET", L.sup, `/documents/media/${photoId}`)).status, 404, "after Send the link can't read the photo back");
         t.status((await call("GET", L.sup, `/media/${photoId}`)).status, 404, "...nor through the daily log's media route");
@@ -505,10 +522,30 @@ export default {
         t.ok(po.status === 302 && /no-store/.test(po.headers.get("cache-control") ?? ""), "the owner opens the photo (a no-store redirect)", `${po.status}`);
         t.status(await c.get(`/api/directors/incidents/${iid}/photo/${photoId}`, "MANAGER"), 403, "a Manager can't");
       }
-      const i2 = await inc(L.handover, { type: "INJURY", treatment: "LOST_TIME", bodyPart: "Hand", promptShown: true, safeworkCalled: "NOT_YET" });
-      t.status(i2.status, 201, "a lost-time injury with the SafeWork box shown and answered (hand-over link)");
+      const i2 = await inc(L.handover, { type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], promptShown: true, safeworkCalled: "NOT_YET", whatHappened: `RC shock words ${tag}: tingle from a lead` });
+      t.status(i2.status, 201, "an electric shock with the SafeWork box shown and answered (hand-over link)");
       const row2 = await db.incidentReport.findFirst({ where: { number: Number((i2.body?.incident?.number ?? "INC-0").slice(4)) } });
       t.ok(row2?.notifiable === true && row2.promptShown === true && row2.safeworkCalled === "NOT_YET" && row2.linkKind === "HANDOVER", "the prompt and the answer are recorded");
+      t.ok(row2?.lawClass === "NOTIFIABLE" && row2.lawReasons === JSON.stringify(["DANGEROUS_INCIDENT"]) && row2.s37Items === JSON.stringify(["ELECTRIC_SHOCK"]) && row2.s36Items === "[]", "NOTIFIABLE - dangerous incident (electric shock), stored with its answers");
+      const iid2 = row2?.id ?? "-";
+      // A lost-time injury is NOT notifiable by the law: no box, no answer kept even when the phone sends one.
+      const i3 = await inc(L.handover, { type: "INJURY", treatment: "LOST_TIME", bodyPart: "Knee", promptShown: true, safeworkCalled: "YES", people: [], others: "RC Hurt Person (RC Co)" });
+      t.status(i3.status, 201, "a lost-time injury is sent");
+      const row3 = await db.incidentReport.findFirst({ where: { number: Number((i3.body?.incident?.number ?? "INC-0").slice(4)) } });
+      t.ok(row3?.lawClass === "NOT_NOTIFIABLE" && row3.notifiable === false && row3.promptShown === false && row3.safeworkCalled === null, "...NOT_NOTIFIABLE - no SafeWork answer kept");
+      const iid3 = row3?.id ?? "-";
+      // A report from the old form (before 9 Dec 2026), made here as the old code saved it: shown exactly as stored.
+      const oldNo = ((await db.incidentReport.aggregate({ _max: { number: true } }))._max.number ?? 0) + 1;
+      const oldRow = await db.incidentReport.create({ data: {
+        number: oldNo, jobId: J.id, projectId: P.id, day: c.today, projectName: P.name, jobNo: null, type: "INJURY", treatment: "MEDICAL", bodyPart: "Hand",
+        occurredAt: new Date(Date.now() - 3_600_000), location: "RC old form", people: JSON.stringify([{ name: `RC Old ${tag}`, company: null, staff: true }]), others: null,
+        whatHappened: "RC old form report - made-up", immediateAction: "First aid", witnesses: null, serious: false, notifiable: true, promptShown: true, safeworkCalled: "NOT_NEEDED",
+        supervisorName: S.name, resourceId: S.id, siteLinkId: L.sup.id, linkKind: "SUPERVISOR",
+      } });
+      const oldD = (await c.json(`/api/directors/incidents/${oldRow.id}`, "OWNER")).body?.incident;
+      t.ok(oldD?.kind === "OLD_FORM" && oldD.treatmentLabel === "Medical treatment" && oldD.notifiable === true && oldD.safework === "Not needed" && oldD.s36.length === 0 && oldD.lawSections === "" && oldD.regulator !== null,
+        "an old-form report shows as stored (its old label, its stored flag)", JSON.stringify({ k: oldD?.kind, t: oldD?.treatmentLabel }));
+      t.ok(/\nNotifiable: Yes$/.test(oldD?.email?.body ?? ""), "...its email uses the stored flag");
       const lv = await call("GET", L.sup, "/documents");
       t.ok(lv.body?.incidents?.some?.((x) => x.number === num1) && lv.body.incidents.every((x) => Object.keys(x).sort().join() === "day,number,sentAt,type") && !lv.text.includes(`RC secret words ${tag}`), "the link's list: number, date and type only - never the words");
       for (const [label, url] of [["list", "/api/directors/incidents"], ["detail", `/api/directors/incidents/${iid}`]]) {
@@ -526,6 +563,35 @@ export default {
         t.status(await c.get(`/api/directors/incidents/${iid}`, who), want, `${who ?? "no login"} opening one`);
         t.status(await c.get(`/api/directors/incidents/${iid}/signature`, who), want, `${who ?? "no login"} its signature`);
         t.status(await c.post(`/api/directors/incidents/${iid}/events`, who, { kind: "INVESTIGATION", note: "nosy" }), want, `${who ?? "no login"} adding a note`);
+        t.status(await c.post(`/api/directors/incidents/${iid2}/regulator`, who, { kind: "REFERENCE", text: "RC-NOSY" }), want, `${who ?? "no login"} adding to the SafeWork record`);
+      }
+      // Two kinds by the law: the minor report carries no SafeWork wording; the notifiable one has the regulator record.
+      {
+        const minor = (await c.json(`/api/directors/incidents/${iid3}`, "COORDINATOR")).body?.incident;
+        t.ok(minor?.kind === "MINOR" && minor.regulator === null && minor.notifiable === false, "the COORDINATOR opens a minor report: Handled in-house, no regulator record");
+        t.ok(minor?.email?.subject?.startsWith(`Incident report ${minor?.number} - `) && /^Hi,\n\nPlease see attached incident report\.\n\nSite: .+\nPerson\(s\) injured: RC Hurt Person \(RC Co\)\nNotifiable: No$/.test(minor?.email?.body ?? ""),
+          "...its email summary: the five lines, Notifiable: No", JSON.stringify(minor?.email ?? null));
+        t.ok(!/safework|regulator/i.test(JSON.stringify(minor?.email ?? {})), "...no SafeWork wording in the email");
+        const nf = (await c.json(`/api/directors/incidents/${iid2}`, "COORDINATOR")).body?.incident;
+        t.ok(nf?.kind === "NOTIFIABLE" && nf.classWords === "dangerous incident (electric shock)" && nf.lawSections === "s37(e)" && nf.regulator && /\nPerson\(s\) injured: None\nNotifiable: Yes$/.test(nf.email?.body ?? ""),
+          "the notifiable report: its class, s37(e), the regulator record, email Notifiable: Yes with nobody injured", JSON.stringify({ k: nf?.kind, c: nf?.classWords, s: nf?.lawSections }));
+        const rApi = `/api/directors/incidents/${iid2}/regulator`;
+        t.status(await c.post(rApi, "COORDINATOR", { kind: "NOTIFIED", at: sydLocal(-30), text: "RC Coordinator" }), 201, "the COORDINATOR records when SafeWork was notified and by whom");
+        t.status(await c.post(rApi, "OWNER", { kind: "REFERENCE", text: `RC-${tag}` }), 201, "the owner records the reference number");
+        t.status(await c.post(rApi, "DIRECTOR", { kind: "SITE", yes: false, text: "Lead unplugged to make it safe" }), 201, "a DIRECTOR records what was disturbed and why");
+        t.status(await c.post(rApi, "OWNER", { kind: "INSPECTOR", yes: true }), 400, "an inspector attended needs a time");
+        t.status(await c.post(rApi, "OWNER", { kind: "SITE", yes: false }), 400, "a disturbed site needs what and why");
+        t.status(await c.post(rApi, "OWNER", { kind: "REFERENCE", text: "RC $450" }), 400, "no amounts in the record");
+        t.status(await c.post(rApi, "OWNER", { kind: "NOTIFIED", at: sydLocal(600), text: "RC" }), 400, "a time in the future");
+        t.status(await c.post(`/api/directors/incidents/${iid3}/regulator`, "OWNER", { kind: "REFERENCE", text: "RC-1" }), 409, "no SafeWork record on a minor report");
+        const reg = await db.incidentRegulatorEvent.findMany({ where: { incidentId: iid2 }, orderBy: { createdAt: "asc" } });
+        t.ok(reg.length === 3 && reg[0].kind === "NOTIFIED" && reg[0].byName && reg[0].byUserId && reg.every((r) => r.createdAt), "kept as new rows, each with who and when", String(reg.length));
+        const nf2 = (await c.json(`/api/directors/incidents/${iid2}`, "OWNER")).body?.incident;
+        t.ok(nf2?.regulator?.current?.REFERENCE?.text === `RC-${tag}` && nf2.regulator.current.SITE?.yes === false && nf2.regulator.history.length === 3, "the report shows the current answers and keeps the history");
+        // The coordinator updates the follow-up and attaches the PDF too (Ilies, 9 Dec 2026: "yes, he can update them too").
+        t.status(await c.post(`/api/directors/incidents/${iid3}/events`, "COORDINATOR", { kind: "INVESTIGATION", note: "RC coordinator spoke to the builder", from: "OPEN" }), 201, "the COORDINATOR adds a follow-up note");
+        const ev = await db.incidentEvent.findFirst({ where: { incidentId: iid3 }, orderBy: { createdAt: "desc" } });
+        t.ok(!!ev && ev.status === "INVESTIGATING" && !!ev.byName, "...kept with who and when");
       }
       // The incident report PDF kept with the record (Ilies, 8 Dec 2026: "incident reports to also be stored on the system").
       {
@@ -539,6 +605,8 @@ export default {
         t.status(await c.post(`/api/directors/incidents/${iid}/files`, "OWNER", { fileName: "Report.pdf", dataUrl: pdfUrl(`a ${tag}`) }), 409, "the same PDF twice is refused");
         t.status(await c.post(`/api/directors/incidents/${iid}/files`, "OWNER", { fileName: "x.pdf", dataUrl: `data:application/pdf;base64,${Buffer.from("not a pdf").toString("base64")}` }), 400, "a file that isn't a PDF is refused");
         t.status(await c.post(`/api/directors/incidents/${iid}/files`, "DIRECTOR", { fileName: "Report v2.pdf", dataUrl: pdfUrl(`b ${tag}`) }), 201, "a DIRECTOR attaches a newer version");
+        t.status(await c.post(`/api/directors/incidents/${iid3}/files`, "COORDINATOR", { fileName: "Minor report.pdf", dataUrl: pdfUrl(`c ${tag}`) }), 201, "the COORDINATOR attaches a report PDF");
+        t.status(await c.get(`/api/directors/incidents/${iid3}/files`, "COORDINATOR"), 200, "...and lists them");
         const list = (await c.json(`/api/directors/incidents/${iid}/files`, "OWNER")).body?.files ?? [];
         t.ok(list.length === 2 && list[0].current && list[0].version === 2 && !list[1].current, "the newest is current, the earlier one is kept", JSON.stringify(list.map((x) => x.version)));
         if (fid) {
@@ -557,6 +625,7 @@ export default {
       {
         const sApi = `/api/directors/incidents/${iid}/sign`;
         t.status(await c.post(sApi, "DIRECTOR", { name: "RC Person", role: "PERSON" }), 403, "a DIRECTOR can't make a signing link (owner only)");
+        t.status(await c.post(sApi, "COORDINATOR", { name: "RC Person", role: "PERSON" }), 403, "the COORDINATOR can't make a signing link (owner only)");
         for (const who of [...INC_NO, null]) t.status(await c.post(sApi, who, { name: "RC Person", role: "PERSON" }), who ? 403 : 401, `${who ?? "no login"} making a signing link`);
         t.status(await c.post(sApi, "OWNER", { name: "X", role: "PERSON" }), 400, "a one-letter name is refused");
         const mk = async (name, role) => { const r = await c.post(sApi, "OWNER", { name, role }); const j = await r.json().catch(() => ({})); return { status: r.status, path: j.url ? new URL(j.url).pathname : null, id: j.request?.id }; };
@@ -579,6 +648,7 @@ export default {
           const after = await phone("GET", p.path);
           t.ok(after.body?.page?.state === "SIGNED" && after.body.page.whatHappened === "" && after.body.page.project === "", "a used link shows no report");
           t.status(await c.post(`${sApi}/${x.id}/cancel`, "DIRECTOR", {}), 403, "a DIRECTOR can't cancel a link");
+          t.status(await c.post(`${sApi}/${x.id}/cancel`, "COORDINATOR", {}), 403, "the COORDINATOR can't cancel a link (owner only)");
           t.status(await c.post(`${sApi}/${x.id}/cancel`, "OWNER", {}), 200, "the owner cancels a link");
           t.status((await phone("POST", x.path, { name: "RC Cancelled", agrees: true, ack: true, signature: sig() })).status, 409, "a cancelled link can't sign");
           t.status(await c.post(`${sApi}/${p.id}/cancel`, "OWNER", {}), 409, "a signed link can't be cancelled");
@@ -665,11 +735,12 @@ export default {
       // ---- (9) the owner's alert + (10) the kill switch ----
       const sub = () => { const ecdh = createECDH("prime256v1"); ecdh.generateKeys(); return { ecdh, auth: randomBytes(16), keys: { p256dh: ecdh.getPublicKey().toString("base64url") } }; };
       const endpoint = (who) => `https://fcm.googleapis.com/fcm/send/rc-doc-${who}-${tag}-${randomBytes(6).toString("hex")}`;
-      const ow = sub(), owEp = endpoint("owner"), adEp = endpoint("admin"), diEp = endpoint("director");
+      const ow = sub(), owEp = endpoint("owner"), adEp = endpoint("admin"), diEp = endpoint("director"), coEp = endpoint("coordinator"), co = sub();
       const reg = (who, ep, s) => c.post("/api/push", who, { subscription: { endpoint: ep, keys: { p256dh: s.keys.p256dh, auth: s.auth.toString("base64url") } }, label: "RC site docs" });
       t.status(await reg("OWNER", owEp, ow), 200, "the owner turns on alerts");
       t.status(await reg("ADMIN", adEp, sub()), 200, "another Admin turns on alerts");
       t.status(await reg("DIRECTOR", diEp, sub()), 200, "a director turns on alerts");
+      t.status(await reg("COORDINATOR", coEp, co), 200, "the coordinator turns on alerts");
       const tsxCli = path.join(c.p.appDir, "node_modules", "tsx", "dist", "cli.mjs");
       const guard = path.join(c.p.appDir, "scripts", "release-check", "lib", "outbound-guard.cjs");
       const runChild = (name, lines) => {
@@ -692,15 +763,30 @@ export default {
           `  r.end = () => { seen.push({ host: opts.hostname, path: opts.path, body: Buffer.concat(chunks).toString("base64") }); const res = new EventEmitter(); res.statusCode = 201; res.headers = {}; cb(res); process.nextTick(() => res.emit("end")); }; return r; };`,
           `const { alertIncident } = await import(${JSON.stringify(fileUrl("src/lib/siteDocs/incidents.ts"))});`,
           `const a = await alertIncident(${JSON.stringify(iid)}); const n1 = seen.length;`,
+          `const nf = await alertIncident(${JSON.stringify(iid2)}); const nfSeen = seen.slice(n1); const n1b = seen.length;`,
+          `process.env.INCIDENT_NOTIFIABLE_ALERTS = "off"; const nfOff = await alertIncident(${JSON.stringify(iid2)}); const offSeen = seen.slice(n1b); delete process.env.INCIDENT_NOTIFIABLE_ALERTS; const n1c = seen.length;`,
           `process.env.SITE_DOCS = "off"; const b = await alertIncident(${JSON.stringify(iid)}); const n2 = seen.length;`,
-          `console.log("RESULT " + JSON.stringify({ a, b, n1, n2, seen })); process.exit(0);`,
+          `console.log("RESULT " + JSON.stringify({ a, b, n1, n1c, n2, nf, nfOff, nfSeen, offSeen, seen: seen.slice(0, n1) })); process.exit(0);`,
         ]);
         const pathOf = (ep) => new URL(ep).pathname;
         const ownerDevs = new Set((await db.pushDevice.findMany({ where: { user: { active: true, email: c.users.OWNER.email } }, select: { endpoint: true } })).map((d) => { try { const u = new URL(d.endpoint); return `${u.hostname}${u.pathname}`; } catch { return ""; } }));
         const toOw = (res?.seen ?? []).filter((s) => s.path === pathOf(owEp));
         t.ok(!!res && toOw.length === 1, "the incident alert reached the owner's phone (stub push host)", res ? JSON.stringify({ a: res.a, n: res.n1 }) : "child failed");
         t.ok(!!res && res.seen.every((s) => ownerDevs.has(`${s.host}${s.path}`)) && !res.seen.some((s) => s.path === pathOf(adEp) || s.path === pathOf(diEp)), "...the owner's phones only - never another Admin's or a director's");
-        t.ok(res?.b === 0 && res?.n2 === res?.n1, "SITE_DOCS=off: no alert");
+        t.ok(res?.b === 0 && res?.n2 === res?.n1c, "SITE_DOCS=off: no alert");
+        // A NOTIFIABLE report (9 Dec 2026): the owner, the directors and the coordinator - never another Admin.
+        const nfPaths = new Set((res?.nfSeen ?? []).map((s) => s.path));
+        t.ok(nfPaths.has(pathOf(owEp)) && nfPaths.has(pathOf(diEp)) && nfPaths.has(pathOf(coEp)) && !nfPaths.has(pathOf(adEp)), "the notifiable alert reached the owner, the director and the coordinator - not another Admin", JSON.stringify({ nf: res?.nf }));
+        const toCo = (res?.nfSeen ?? []).filter((s) => s.path === pathOf(coEp));
+        let coPay = null;
+        try { coPay = JSON.parse(createRequire(path.join(c.p.appDir, "package.json"))("http_ece").decrypt(Buffer.from(toCo[0].body, "base64"), { version: "aes128gcm", privateKey: co.ecdh, authSecret: co.auth }).toString("utf8")); }
+        catch (e) { t.note(`couldn't decrypt the coordinator's stubbed push: ${String(e?.message ?? e).slice(0, 120)}`); }
+        const nfNum = (await db.incidentReport.findUnique({ where: { id: iid2 }, select: { number: true } }))?.number ?? 0;
+        t.ok(coPay?.title === "Notifiable incident" && coPay?.url === `/incidents/${iid2}` && coPay?.body === `Notifiable incident INC-${String(nfNum).padStart(4, "0")} - ${P.name} - dangerous incident (electric shock). Open the report.`, "the notifiable alert's words and where it opens", JSON.stringify(coPay));
+        const coWords = JSON.stringify(coPay ?? {}).split(P.name).join("").split(String(iid2)).join("");
+        t.ok(!!coPay && noMoney(coWords) && !/tingle|lead|shock words|treatment|body|RC Hurt|secret/i.test(coWords), "...no health detail, no typed words, no money");
+        const offPaths = new Set((res?.offSeen ?? []).map((s) => s.path));
+        t.ok(offPaths.has(pathOf(owEp)) && !offPaths.has(pathOf(diEp)) && !offPaths.has(pathOf(coEp)), "INCIDENT_NOTIFIABLE_ALERTS=off: back to the owner-only alert", JSON.stringify({ off: res?.nfOff }));
         let payload = null;
         try { payload = JSON.parse(createRequire(path.join(c.p.appDir, "package.json"))("http_ece").decrypt(Buffer.from(toOw[0].body, "base64"), { version: "aes128gcm", privateKey: ow.ecdh, authSecret: ow.auth }).toString("utf8")); }
         catch (e) { t.note(`couldn't decrypt the stubbed push: ${String(e?.message ?? e).slice(0, 120)}`); }
@@ -740,7 +826,8 @@ export default {
       const src = (rel) => { try { return readFileSync(path.join(c.p.appDir, rel), "utf8"); } catch { return ""; } };
       t.ok(/info\.siteDocs && \(info\.kind === "SUPERVISOR" \|\| info\.kind === "HANDOVER"\)/.test(src("src/app/site/[token]/page.tsx")), "the tile shows on supervisor and hand-over links only (source)");
       t.ok(/<SiteDocsCard \/>/.test(src("src/app/coordinator/page.tsx")) && /api\/site-documents\/files/.test(src("src/components/siteDocs/UploadForm.tsx")), "the Site documents card (upload) on the coordinator's dashboard (source)");
-      t.ok(src("src/components/site/IncidentForm.tsx").includes("SAFEWORK_PROMPT") && src("src/lib/siteDocs/rules.ts").includes("This may need to be reported to SafeWork NSW straight away."), "the red SafeWork box wording (source)");
+      t.ok(src("src/components/site/IncidentForm.tsx").includes("SAFEWORK_PROMPT") && src("src/lib/siteDocs/rules.ts").includes("this is a notifiable incident under the WHS Act") && src("src/lib/siteDocs/rules.ts").includes("This may need to be reported to SafeWork NSW straight away."), "the red SafeWork box wording - the law's, and the old form's kept for old reports (source)");
+      t.ok(src("src/components/site/IncidentForm.tsx").includes("{notifiable && (") && src("src/components/site/IncidentForm.tsx").includes("classifyIncident("), "the phone shows the box only when the law classes it notifiable (source)");
 
       // ---- (11) ----
       const bad = seen.filter(([, text]) => !noMoney(text));

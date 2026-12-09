@@ -97,18 +97,21 @@ export const COORDINATOR_PAGES = [
   "/timesheets/labour-hire", // labour hire hours, view + export (Ilies, 11 Nov 2026: "Managers + Admins + Alex")
   "/bins", // bins out and picked up, view only - client's bins are variations he tracks (Ilies, 23 Nov 2026)
   "/variations", // variation / day dockets signed on site - he sets To price / Priced / Sent to client (Ilies, 25 Nov 2026)
-  // Site documents: plans, SWMS + register, pre-starts, toolbox talks, topic of the week (Ilies, 25 Nov 2026) - never
-  // incidents. Since 26 Nov 2026 the office side is /documents?tab=site (Ilies: "Yes, one place: Documents");
+  // Site documents: plans, SWMS + register, pre-starts, toolbox talks, topic of the week (Ilies, 25 Nov 2026). Since
+  // 26 Nov 2026 the office side is /documents?tab=site (Ilies: "Yes, one place: Documents");
   // /site-documents is only the old address that redirects there, its sub-pages (topic, records, swms) stay below.
   "/site-documents",
   "/receipts", // tip dockets only - see and check, with $ (Ilies, 25 Nov 2026; lib/receipts/tipsAccess.ts, guardTipsOrManager)
   "/command", // the live board (allocations) - he changes it as a Manager does, no money, no day sheet (Ilies, 6 Dec 2026)
   "/board-draft", // his draft of a day's board - nothing live until the owner confirms (Ilies, 2 Dec 2026; lib/boardDraft)
+  // Incident reports, every one, to read and update (Ilies, 9 Dec 2026: "Yes, Alex, to have full access of those
+  // incident reports" - "All"; "yes, he can update them too") + /incidents/<id>. Signing links stay the owner's.
+  "/incidents",
 ] as const;
 export function isCoordinatorPage(path: string): boolean {
   const p = (path.split(/[?#]/)[0] || "/").replace(/\/+$/, "") || "/";
   return (COORDINATOR_PAGES as readonly string[]).includes(p) || /^\/daily-report\/[^/]+$/.test(p) || /^\/variations\/[^/]+$/.test(p)
-    || /^\/site-documents\/(topic|records\/[^/]+|swms\/[^/]+)$/.test(p);
+    || /^\/site-documents\/(topic|records\/[^/]+|swms\/[^/]+)$/.test(p) || /^\/incidents\/[^/]+$/.test(p);
 }
 // A link on one of his pages: kept when it goes to one of them, otherwise null (shown as plain text), as
 // directorHref() does for directors.

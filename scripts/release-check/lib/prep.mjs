@@ -5,7 +5,8 @@
 // their own synthetic rows. Uses node:sqlite only - works before the Prisma client is generated.
 const SIG_TABLES = ["SwmsSignature", "SiteDocSignature", "IncidentSignature"];
 // Children of IncidentReport added 8 Dec 2026 (IS-001) - deleted before it (RESTRICT), sign-offs before their requests.
-const INCIDENT_CHILDREN = ["IncidentSignOff", "IncidentSignRequest", "IncidentFile"];
+// + IncidentRegulatorEvent (9 Dec 2026): the SafeWork notification record (who notified, reference, inspector).
+const INCIDENT_CHILDREN = ["IncidentSignOff", "IncidentSignRequest", "IncidentFile", "IncidentRegulatorEvent"];
 const has = (db, t) => !!db.prepare("select name from sqlite_master where type='table' and name = ?").get(t);
 const count = (db, sql) => Number(db.prepare(sql).get().n);
 

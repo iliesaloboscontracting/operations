@@ -26,15 +26,16 @@ test("the secret is 32 random bytes, base64url", () => {
   assert.ok(!isSecret("A".repeat(42)) && !isSecret("../../x") && !isSecret(undefined));
 });
 
-test("the routes: owner-only links, owner / DIRECTOR reads, the phone gets no-store money-guarded replies", () => {
+test("the routes: owner-only links, owner / DIRECTOR / COORDINATOR reads (9 Dec 2026), the phone gets no-store money-guarded replies", () => {
   const make = readFileSync("src/app/api/directors/incidents/[id]/sign/route.ts", "utf8");
   const cancel = readFileSync("src/app/api/directors/incidents/[id]/sign/[requestId]/cancel/route.ts", "utf8");
   const sig = readFileSync("src/app/api/directors/incidents/[id]/signoffs/[signOffId]/signature/route.ts", "utf8");
   const phone = readFileSync("src/app/api/site/sign/[secret]/route.ts", "utf8");
-  assert.equal((make.match(/guardIncidents\(\)/g) ?? []).length, 2);
+  assert.match(make, /export const GET = [\s\S]*?await guardIncidentReaders\(\);/, "the list: the readers");
+  assert.match(make, /export const POST = [\s\S]*?await guardIncidents\(\);[\s\S]*?!isOwner\(g\.user\.email\)/, "making a link: the owner only");
   assert.match(make, /if \(!isOwner\(g\.user\.email\)\) return NextResponse\.json\(\{ error: "Only the owner makes signing links\." \}, \{ status: 403 \}\)/);
   assert.match(cancel, /guardIncidents\(\)[\s\S]*!isOwner\(g\.user\.email\)/);
-  assert.match(sig, /guardIncidents\(\)/);
+  assert.match(sig, /await guardIncidentReaders\(\)/);
   assert.match(phone, /return safe\(out\)/);
   assert.match(phone, /return safe\(out, 201\)/);
 });

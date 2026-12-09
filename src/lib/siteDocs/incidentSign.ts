@@ -128,7 +128,7 @@ async function requestFor(secret: string) {
   return prisma.incidentSignRequest.findUnique({
     where: { tokenHash: hashOf(secret) },
     select: { id: true, incidentId: true, role: true, name: true, expiresAt: true, usedAt: true, cancelledAt: true,
-      incident: { select: { number: true, projectName: true, occurredAt: true, location: true, type: true, treatment: true, bodyPart: true, whatHappened: true, immediateAction: true } } },
+      incident: { select: { number: true, projectName: true, occurredAt: true, location: true, type: true, treatment: true, bodyPart: true, whatHappened: true, immediateAction: true, form: true } } },
   });
 }
 
@@ -146,7 +146,7 @@ export async function signPage(secret: string, now = new Date()): Promise<{ page
   return {
     page: {
       number: incidentNo(i.number), project: open ? i.projectName : "", when: open ? sydney(i.occurredAt) : "", where: open ? i.location : "", type: open ? typeLabel(i.type) : "",
-      injury: open && role === "PERSON" ? { treatment: treatmentLabel(i.treatment), bodyPart: i.bodyPart } : null,
+      injury: open && role === "PERSON" ? { treatment: treatmentLabel(i.treatment, !i.form), bodyPart: i.bodyPart } : null, // old form: its old label
       whatHappened: open ? i.whatHappened : "", doneStraightAway: open ? i.immediateAction : "",
       forName: r.name, role, roleLabel: ROLES[role] ?? role, declaration: SIGN_DECLARATION, state,
     },
