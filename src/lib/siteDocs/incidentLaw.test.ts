@@ -406,7 +406,12 @@ test("IL-010: the record and the phone's answer stay; only the owner or a direct
   const { DOWNGRADE_DENIED } = await import("./incidents");
   assert.equal(DOWNGRADE_DENIED, "Only Ilies or a director can change this - SafeWork has been told.");
   const inc = readFileSync(path.join(__dirname, "incidents.ts"), "utf8");
-  assert.match(inc, /if \(p\.kind === "RECLASS" && law\.cls !== "NOTIFIABLE" && !\(isOwner\(who\.email\) \|\| who\.role === "DIRECTOR"\)\) \{\n\s*if \(await prisma\.incidentRegulatorEvent\.count\(\{ where: \{ incidentId: id, kind: "NOTIFIED" \} \}\)\) return \{ error: DOWNGRADE_DENIED, status: 403 \};/);
+  assert.match(inc, /if \(p\.kind === "RECLASS" && law\.cls !== "NOTIFIABLE" && !\(isOwner\(who\.email\) \|\| who\.role === "DIRECTOR"\)\) \{\n\s*const reg = await prisma\.incidentRegulatorEvent\.findMany\(\{ where: \{ incidentId: id \}, select: \{ kind: true, yes: true \} \}\);\n\s*if \(reg\.some\(safeworkInvolved\)\) return \{ error: DOWNGRADE_DENIED, status: 403 \};/);
+  // IL-015: "SafeWork involved" = NOTIFIED, a REFERENCE, or an INSPECTOR who attended - the same test in both places.
+  const { safeworkInvolved } = await import("./incidents");
+  assert.deepEqual([["NOTIFIED", null], ["REFERENCE", null], ["INSPECTOR", true], ["INSPECTOR", false], ["SITE", false], ["WRITTEN_NOTICE", true]].map(([kind, yes]) => safeworkInvolved({ kind: kind as string, yes: yes as boolean | null })),
+    [true, true, true, false, false, false]);
+  assert.match(inc, /const hasNotified = regRows\.some\(safeworkInvolved\);/);
   assert.match(inc, /if \(base\.notifiable \|\| regRows\.length\) \{/, "the record is shown whatever the class");
   assert.match(inc, /safework: safeworkLabel\(r\.safeworkCalled\),/, "the stored answer always shows");
   assert.match(inc, /notifiable: base\.kind === "OLD_FORM" \? null : base\.notifiable \? true : hasNotified \? null : false/);
