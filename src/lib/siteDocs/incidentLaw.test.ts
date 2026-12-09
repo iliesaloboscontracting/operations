@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
   NONE_OF_THESE, REGULATOR_KINDS, S36_ITEMS, S37_ITEMS, classWords, classifyIncident, incidentEmail, incidentMailto, lawSections,
-  notifiableAlertsOn, otherLines, readLawList,
+  notifiableAlertsOn, otherLines, possiblyNotifiable, readLawList,
 } from "./incidentLaw";
 import { FORM_UPDATED, incidentAlert, notifiableAlert, notifiableAlertBare, notifiableRecipients, parseIncident, parseReclass, parseRegulator, reclassOn } from "./rules";
 import { OWNER_EMAIL } from "../owner";
@@ -289,7 +289,7 @@ test("IL-001: the reclassify input - the legal questions, an optional treatment,
 test("IL-001: the newest RECLASS decides the class; what was sent stays; old-form reports can be classed", async () => {
   const { effectiveClass } = await import("./incidents");
   const sent = { id: ID, number: 1, day: "2026-12-09", occurredAt: NOW, projectName: "RC", jobNo: null, type: "INJURY", treatment: "MEDICAL", notifiable: false, safeworkCalled: null,
-    supervisorName: "RC", createdAt: NOW, form: "LAW_2026_12", lawClass: "NOT_NOTIFIABLE", lawReasons: "[]", s36Items: "[]", s37Items: "[]" };
+    supervisorName: "RC", createdAt: NOW, form: "LAW_2026_12", lawClass: "NOT_NOTIFIABLE", lawReasons: "[]", s36Items: "[]", s37Items: "[]", bodyPart: "Hand(s)" };
   const ev = (id: string, lawClass: string, x: Partial<{ s36Items: string; s37Items: string; treatment: string; kind: string; lawReasons: string }> = {}) => ({
     id, kind: "RECLASS", treatment: "ADMITTED", s36Items: "[]", s37Items: "[]", lawClass, lawReasons: lawClass === "NOTIFIABLE" ? '["SERIOUS_INJURY"]' : "[]", reason: "RC why", byName: "RC", createdAt: NOW, ...x,
   });
@@ -304,7 +304,7 @@ test("IL-001: the newest RECLASS decides the class; what was sent stays; old-for
   const inc = readFileSync(path.join(__dirname, "incidents.ts"), "utf8");
   assert.match(inc, /if \(\(before\.lastEventId \?\? null\) !== body\.basedOn\) return \{ error: JUST_CHANGED, status: 409 \};/);
   assert.match(inc, /const wasEver = \(d\.form && d\.lawClass === "NOTIFIABLE"\) \|\| evs\.some\(\(e\) => e\.kind === "RECLASS" && e\.lawClass === "NOTIFIABLE"\);/, "the push goes once");
-  assert.match(inc, /alert: law\.cls === "NOTIFIABLE" && !wasEver/);
+  assert.match(inc, /alert: p\.kind === "RECLASS" && law\.cls === "NOTIFIABLE" && !wasEver/, "a \"checked\" never pushes");
   assert.match(inc, /if \(!showsNotifiable\(effectiveClass\(d, \(await classEventsOf\(\[id\]\)\)\.get\(id\) \?\? \[\]\), d\)\) return/, "the SafeWork record follows the class in force");
   assert.doesNotMatch(inc, /incidentClassEvent\.(update|upsert|delete)/);
   const route = readFileSync(path.join(__dirname, "..", "..", "app", "api", "directors", "incidents", "[id]", "class", "route.ts"), "utf8");
@@ -323,4 +323,34 @@ test("IL-002: an old-form report not reclassified - Notifiable: To be confirmed,
   const ui = readFileSync(path.join(__dirname, "..", "..", "components", "incidents", "Incidents.tsx"), "utf8");
   assert.match(ui, /Old form - not classed under the law; reclassify to confirm\./);
   assert.doesNotMatch(ui, /SAFEWORK_PROMPT_OLD_FORM|May be notifiable/);
+});
+
+// ---------- IL-003: "Possibly notifiable - check" ----------
+
+test("IL-003: the office marker - not notifiable, and a doctor / lost time, or beyond first aid to the head, face, eyes, neck or back", () => {
+  const m = (treatment: string, bodyPart: string, x: Partial<{ cls: "NOTIFIABLE" | "NOT_NOTIFIABLE" | null; hasClassEvents: boolean }> = {}) =>
+    possiblyNotifiable({ cls: "NOT_NOTIFIABLE", treatment, bodyPart, hasClassEvents: false, ...x });
+  assert.equal(m("MEDICAL", "Hand"), true);
+  assert.equal(m("LOST_TIME", "Knee"), true);
+  assert.equal(m("FIRST_AID", "Hand"), false);
+  assert.equal(m("NONE", "Not applicable"), false);
+  assert.equal(m("FIRST_AID", "Eye(s)"), false, "first aid to the eye isn't beyond first aid");
+  for (const p of ["Head", "Face", "Eye(s)", "Neck", "Upper back", "Lower back"]) assert.equal(m("ADMITTED", p), true, p);
+  assert.equal(m("MEDICAL", "Hand", { cls: "NOTIFIABLE" }), false, "a notifiable report doesn't need it");
+  assert.equal(m("MEDICAL", "Hand", { cls: null }), false, "nor an old-form one (it says reclassify)");
+  assert.equal(m("MEDICAL", "Hand", { hasClassEvents: true }), false, "cleared once reclassified or checked");
+  // "checked - not notifiable": why only.
+  assert.deepEqual(parseReclass({ kind: "CHECKED", reason: "Back at work Monday, no admission" }, "INJURY"), { kind: "CHECKED", treatment: null, s36: [], s37: [], reason: "Back at work Monday, no admission" });
+  assert.equal(err(parseReclass({ kind: "CHECKED", reason: "ok" }, "INJURY")), "Say why (a few words).");
+  // Office list and page only - never the print, the email, a push or the site link.
+  const ui = readFileSync(path.join(__dirname, "..", "..", "components", "incidents", "Incidents.tsx"), "utf8");
+  assert.match(ui, /\{d\.possiblyNotifiable && <CheckMarker d=\{d\} onChanged=\{load\} \/>\}\n\s*<div className="flex flex-col gap-4 lg:flex-row lg:items-start">\n\s*<article id="print-sheet"/, "outside the printed sheet");
+  const law = readFileSync(path.join(__dirname, "incidentLaw.ts"), "utf8");
+  const emailFn = law.slice(law.indexOf("export function incidentEmail"), law.indexOf("export function incidentMailto"));
+  assert.doesNotMatch(emailFn, /possibly/i);
+  for (const f of ["rules.ts", "incidents.ts"]) {
+    const s = readFileSync(path.join(__dirname, f), "utf8");
+    assert.doesNotMatch(s.slice(s.indexOf("export function notifiableAlert"), s.indexOf("export function notifiableAlert") + 1500), /possibly/i, `${f}: never in a push`);
+  }
+  assert.doesNotMatch(readFileSync(path.join(__dirname, "..", "..", "components", "site", "IncidentForm.tsx"), "utf8"), /possibly notifiable/i, "never on the site link");
 });

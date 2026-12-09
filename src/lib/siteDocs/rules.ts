@@ -543,7 +543,8 @@ export function parseRegulator(b: Record<string, unknown>, now: Date, fromLocal:
 // IL-001 (Ilies approved 9 Dec 2026): changing a report's class after Send. The two legal questions again (a tick list,
 // or "None of these"), the treatment (optional - unchanged when left out) and why (3-300 characters, no amounts, no
 // hidden characters). A "Dangerous incident" still says which one.
-export const RECLASS_KINDS = ["RECLASS"] as const;
+// IL-003: kind CHECKED = "checked - not notifiable" (why only; the class is unchanged).
+export const RECLASS_KINDS = ["RECLASS", "CHECKED"] as const;
 export type ReclassInput = { kind: (typeof RECLASS_KINDS)[number]; treatment: string | null; s36: string[]; s37: string[]; reason: string };
 export const reclassOn = (env: Record<string, string | undefined> = process.env) => (env.INCIDENT_RECLASS ?? "").trim().toLowerCase() !== "off";
 export function parseReclass(b: Record<string, unknown>, type: string): ReclassInput | Err {
@@ -554,6 +555,7 @@ export function parseReclass(b: Record<string, unknown>, type: string): ReclassI
   if (reason.length < 3) return { error: "Say why (a few words)." };
   if (reason.length > 300) return { error: "Why - at most 300 characters." };
   if (hasMoney(reason)) return { error: MONEY_REFUSED };
+  if (kind === "CHECKED") return { kind: "CHECKED", treatment: null, s36: [], s37: [], reason };
   let treatment: string | null = null;
   if (b.treatment !== undefined && b.treatment !== null && b.treatment !== "") {
     if (!TREATMENTS.some((t) => t.key === b.treatment)) return { error: "Pick the treatment." };

@@ -121,6 +121,19 @@ export const s37Label = (k: string) => S37_ITEMS.find((i) => i.key === k)?.label
 // report gets today's owner-only push.
 export const notifiableAlertsOn = (env: Record<string, string | undefined> = process.env) => (env.INCIDENT_NOTIFIABLE_ALERTS ?? "").trim().toLowerCase() !== "off";
 
+// ---------- IL-003: "Possibly notifiable - check" (office list and page only) ----------
+// Ilies approved 9 Dec 2026. A marker for the office on a report the law classes NOT_NOTIFIABLE but that could have
+// turned serious since: a doctor / clinic visit or lost time, or any treatment beyond first aid to the head, face,
+// eyes, neck or back. Never on the report body, the print, the email, a push or the site link. It clears once the
+// class is changed (reclassified) or someone records "checked - not notifiable" (both IncidentClassEvent, with why).
+export const CHECK_BODY_PARTS = ["Head", "Face", "Eye(s)", "Neck", "Upper back", "Lower back"] as const;
+export function possiblyNotifiable(x: { cls: LawClass | null; treatment: string; bodyPart: string; hasClassEvents: boolean }): boolean {
+  if (x.cls !== "NOT_NOTIFIABLE" || x.hasClassEvents) return false;
+  if (x.treatment === "MEDICAL" || x.treatment === "LOST_TIME") return true;
+  const beyondFirstAid = x.treatment !== "NONE" && x.treatment !== "FIRST_AID";
+  return beyondFirstAid && (CHECK_BODY_PARTS as readonly string[]).includes(x.bodyPart);
+}
+
 // ---------- the regulator-notification record (notifiable reports only; office side) ----------
 // Append-only rows (IncidentRegulatorEvent), each with who and when; the newest of each kind is the current answer.
 export const REGULATOR_KINDS = [

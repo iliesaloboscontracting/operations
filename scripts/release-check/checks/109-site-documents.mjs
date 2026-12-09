@@ -579,6 +579,20 @@ export default {
         t.ok(minor?.email?.subject?.startsWith(`Incident report ${minor?.number} - `) && /^Hi,\n\nPlease see attached incident report\.\n\nSite: .+\nPerson\(s\) injured: RC Hurt Person \(RC Co\)\nNotifiable: No$/.test(minor?.email?.body ?? ""),
           "...its email summary: the five lines, Notifiable: No", JSON.stringify(minor?.email ?? null));
         t.ok(!/safework|regulator/i.test(JSON.stringify(minor?.email ?? {})), "...no SafeWork wording in the email");
+        // IL-003: "Possibly notifiable - check" on the office list and page only; cleared by "checked - not notifiable".
+        const mRow = ((await c.json("/api/directors/incidents", "COORDINATOR")).body?.rows ?? []).find((x) => x.id === iid3);
+        t.ok(minor?.possiblyNotifiable === true && mRow?.possiblyNotifiable === true && !/possibly/i.test(minor?.email?.body ?? ""), "IL-003: a lost-time minor report is marked Possibly notifiable - check (list and page), not in the email");
+        const i4 = await inc(L.handover, { type: "INJURY", treatment: "FIRST_AID", bodyPart: "Eye(s)" });
+        const id4 = (await db.incidentReport.findFirst({ where: { number: Number((i4.body?.incident?.number ?? "INC-0").slice(4)) } }))?.id ?? "-";
+        t.ok((await c.json(`/api/directors/incidents/${id4}`, "OWNER")).body?.incident?.possiblyNotifiable === false, "...not on first aid to the eye");
+        t.status(await c.post(`/api/directors/incidents/${id4}/class`, "OWNER", { kind: "CHECKED", reason: "RC nothing to check", basedOn: null }), 409, "...\"checked\" only where it shows");
+        const i5 = await inc(L.handover, { type: "INJURY", treatment: "MEDICAL", bodyPart: "Hand" });
+        const id5 = (await db.incidentReport.findFirst({ where: { number: Number((i5.body?.incident?.number ?? "INC-0").slice(4)) } }))?.id ?? "-";
+        t.ok((await c.json(`/api/directors/incidents/${id5}`, "OWNER")).body?.incident?.possiblyNotifiable === true, "...on a doctor's visit");
+        t.status(await c.post(`/api/directors/incidents/${id5}/class`, "MANAGER", { kind: "CHECKED", reason: "RC spoke to him", basedOn: null }), 403, "...a Manager can't record it checked");
+        t.status(await c.post(`/api/directors/incidents/${id5}/class`, "COORDINATOR", { kind: "CHECKED", reason: "RC spoke to him, back at work", basedOn: null }), 201, "...the COORDINATOR records \"checked - not notifiable\" with why");
+        const d5 = (await c.json(`/api/directors/incidents/${id5}`, "OWNER")).body?.incident;
+        t.ok(d5?.possiblyNotifiable === false && d5.kind === "MINOR" && d5.reclassified === false && d5.classHistory?.[0]?.kind === "CHECKED", "...the marker clears, the class stays", JSON.stringify({ p: d5?.possiblyNotifiable, k: d5?.kind }));
         const nf = (await c.json(`/api/directors/incidents/${iid2}`, "COORDINATOR")).body?.incident;
         t.ok(nf?.kind === "NOTIFIABLE" && nf.classWords === "dangerous incident (electric shock)" && nf.lawSections === "s37(e)" && nf.regulator && /\nPerson\(s\) injured: None\nNotifiable: Yes$/.test(nf.email?.body ?? ""),
           "the notifiable report: its class, s37(e), the regulator record, email Notifiable: Yes with nobody injured", JSON.stringify({ k: nf?.kind, c: nf?.classWords, s: nf?.lawSections }));
@@ -612,6 +626,7 @@ export default {
         t.status(k1, 201, "IL-001: the COORDINATOR changes a minor report to notifiable");
         t.status(await c.post(cApi, "DIRECTOR", cBody), 409, "...a page that didn't see that change is told it just changed");
         const re = (await c.json(`/api/directors/incidents/${iid3}`, "OWNER")).body?.incident;
+        t.ok(re?.possiblyNotifiable === false, "IL-003: the marker clears once reclassified");
         t.ok(re?.kind === "NOTIFIABLE" && re.reclassified === true && re.classWords === "serious injury or illness" && !!re.regulator && /\nNotifiable: Yes$/.test(re.email?.body ?? ""),
           "...the new class is in force: the page, the SafeWork record, the email", JSON.stringify({ k: re?.kind, w: re?.classWords }));
         t.ok(re?.sentAs?.classLabel?.startsWith("Handled in-house") && re.sentAs.treatmentLabel === "Lost time" && re.classHistory?.length === 1 && re.classHistory[0].reason === cBody.reason && !!re.classHistory[0].by,

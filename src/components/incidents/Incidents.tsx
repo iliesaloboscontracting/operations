@@ -71,6 +71,7 @@ export function IncidentList({ base }: { base: string }) {
                   <span className="block text-xs text-gray-400">{when(r.occurredAt)} · {r.treatmentLabel} · {r.supervisor}{r.kind === "NOTIFIABLE" ? ` · ${r.classWords}` : ""}{r.notifiable ? ` · SafeWork: ${r.safework}` : ""}</span>
                 </span>
                 <KindBadge r={r} />
+                {r.possiblyNotifiable && <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-300">Possibly notifiable - check</span>}
 
                 <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${TONE[r.status] ?? ""}`}>{r.statusLabel}</span>
               </Link>
@@ -120,6 +121,7 @@ export function IncidentDetail({ id, back }: { id: string; back: string }) {
         <Link href={back} className="text-xs text-brand-400 hover:underline">← Incident reports</Link>
         <button onClick={() => window.print()} className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white"><Printer size={14} /> Print / Save as PDF</button>
       </div>
+      {d.possiblyNotifiable && <CheckMarker d={d} onChanged={load} />}
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
         <article id="print-sheet" className="w-full max-w-[210mm] flex-1 rounded-md border border-gray-300 bg-white p-6 text-gray-900 shadow-soft">
           <header className={`keep mb-4 flex items-start justify-between gap-4 border-b-2 pb-3 ${notifiable ? "border-red-700" : "border-gray-800"}`}>
@@ -302,6 +304,33 @@ function RegulatorForm({ d, onChanged }: { d: IncidentDetailDTO; onChanged: () =
   );
 }
 
+// IL-003 (Ilies approved 9 Dec 2026): "Possibly notifiable - check" - on this page and the list only, outside the
+// printed sheet (never the print, the email, a push or the site link). It clears when the class is changed, or when
+// someone records "checked - not notifiable" with why.
+function CheckMarker({ d, onChanged }: { d: IncidentDetailDTO; onChanged: () => void }) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function checked() {
+    setBusy(true); setError(null);
+    const r = await apiFetch(`/api/directors/incidents/${d.id}/class`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "CHECKED", reason, basedOn: d.classEventId }) });
+    setBusy(false);
+    if (!r.ok) { const m = await serverErrorMessage(r, "Couldn't save it."); if (r.status === 409) onChanged(); return setError(m); }
+    setReason(""); onChanged();
+  }
+  return (
+    <div className="mb-3 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-100">
+      <div className="flex items-center gap-2 font-semibold"><AlertTriangle size={16} /> Possibly notifiable - check</div>
+      <p className="mt-1 text-xs text-amber-200/80">It went beyond first aid (a doctor or clinic, lost time, or the head, face, eyes, neck or back). Check how the person is - if it became serious (e.g. admitted to hospital), change the class; if not, record that it was checked.</p>
+      <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+        <input className="flex-1 rounded-lg border border-edge bg-panel2 px-2.5 py-1.5 text-sm text-gray-200" maxLength={300} placeholder="Checked how? (e.g. spoke to him, back at work, no admission)" value={reason} onChange={(e) => setReason(e.target.value)} />
+        <button className="rounded-lg border border-amber-400/60 px-3 py-1.5 text-sm font-semibold disabled:opacity-50" disabled={busy || reason.trim().length < 3} onClick={checked}>{busy ? "Saving…" : "Checked - not notifiable"}</button>
+      </div>
+      {error && <p className="mt-1 text-xs text-red-300">{error}</p>}
+    </div>
+  );
+}
+
 // IL-001 (Ilies approved 9 Dec 2026: "all three reclassify"): change the class after Send - the two legal questions, the
 // treatment and why. Kept with who and when; the values sent stay on the report. Turning it notifiable sends the
 // notifiable alert the first time. Nobody outside is contacted.
@@ -355,6 +384,7 @@ function ClassForm({ d, onChanged }: { d: IncidentDetailDTO; onChanged: () => vo
           <p className="mt-2 text-xs text-gray-500">Kept with your name, the time and why. What was sent stays on the report.</p>
         </div>
       )}
+      {d.classHistory.filter((h) => h.kind === "CHECKED").map((h, i) => <p key={i} className="mt-2 text-xs text-gray-400">Checked - not notifiable: {h.by}, {when(h.at)} - {h.reason}</p>)}
     </div>
   );
 }

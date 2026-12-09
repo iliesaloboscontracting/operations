@@ -17,7 +17,7 @@ import { linkLabel } from "../dailyLog/money";
 import { readSignature } from "./checks";
 import { crewOf, docJob, jsonList, overCap, serial } from "./store";
 import {
-  LAW_FORM, classWords, classifyIncident, incidentEmail, lawSections, otherLines, notifiableAlertsOn, regulatorLabel, s36Label, s37Label,
+  LAW_FORM, classWords, classifyIncident, incidentEmail, lawSections, otherLines, possiblyNotifiable, notifiableAlertsOn, regulatorLabel, s36Label, s37Label,
   type LawClass, type RegulatorKind,
 } from "./incidentLaw";
 import {
@@ -138,6 +138,8 @@ export type IncidentRowDTO = {
   // IL-001: the newest class event's id (the page sends it back - another change since -> 409) and whether the class was
   // changed after Send. kind / lawClass / classWords / treatment above are the class in force (the newest change).
   classEventId: string | null; reclassified: boolean;
+  // IL-003: "Possibly notifiable - check" - the office's list and page only (never the print, email, push or link).
+  possiblyNotifiable: boolean;
 };
 export type ClassEntryDTO = { kind: string; classLabel: string; treatmentLabel: string; s36: string[]; s37: string[]; reason: string; by: string; at: string };
 export type RegulatorEntryDTO = { id: string; kind: RegulatorKind; label: string; at: string | null; text: string | null; yes: boolean | null; by: string; recordedAt: string };
@@ -161,12 +163,12 @@ export type IncidentDetailDTO = IncidentRowDTO & {
 };
 const ROW = {
   id: true, number: true, day: true, occurredAt: true, projectName: true, jobNo: true, type: true, treatment: true, notifiable: true, safeworkCalled: true,
-  supervisorName: true, createdAt: true, form: true, lawClass: true, lawReasons: true, s36Items: true, s37Items: true,
+  supervisorName: true, createdAt: true, form: true, lawClass: true, lawReasons: true, s36Items: true, s37Items: true, bodyPart: true,
 } as const;
 type Row = {
   id: string; number: number; day: string; occurredAt: Date; projectName: string; jobNo: string | null; type: string; treatment: string; notifiable: boolean;
   safeworkCalled: string | null; supervisorName: string; createdAt: Date; form: string | null; lawClass: string | null; lawReasons: string | null;
-  s36Items: string | null; s37Items: string | null;
+  s36Items: string | null; s37Items: string | null; bodyPart: string;
 };
 type ClassEv = {
   id: string; kind: string; treatment: string; s36Items: string; s37Items: string; lawClass: string; lawReasons: string; reason: string; byName: string; createdAt: Date;
@@ -209,6 +211,7 @@ const row = (r: Row, status: IncidentStatus, evs: ClassEv[]): IncidentRowDTO => 
     supervisor: r.supervisorName, sentAt: r.createdAt.toISOString(), status, statusLabel: STATUS_LABEL[status],
     kind: e.kind, lawClass: e.cls, classWords: e.kind === "NOTIFIABLE" ? classWords({ reasons: e.reasons, s37: e.s37 }) : "",
     classEventId: e.lastEventId, reclassified: !!e.reclass,
+    possiblyNotifiable: possiblyNotifiable({ cls: e.cls, treatment: e.treatment, bodyPart: r.bodyPart, hasClassEvents: evs.length > 0 }),
   };
 };
 async function statusesOf(ids: string[]) {
@@ -289,8 +292,12 @@ export async function reclassify(id: string, who: { id: string; name: string }, 
     if ((before.lastEventId ?? null) !== body.basedOn) return { error: JUST_CHANGED, status: 409 };
     const p = parseReclass(body, d.type);
     if ("error" in p) return { error: p.error, status: 400 };
-    const treatment = p.treatment ?? before.treatment;
-    const law = classifyIncident({ treatment, s36: p.s36, s37: p.s37 });
+    // IL-003: "checked - not notifiable" only while the marker shows; the class stays as it is.
+    if (p.kind === "CHECKED" && !possiblyNotifiable({ cls: before.cls, treatment: before.treatment, bodyPart: d.bodyPart, hasClassEvents: evs.length > 0 })) {
+      return { error: "There's nothing to check on this report.", status: 409 };
+    }
+    const treatment = p.kind === "CHECKED" ? before.treatment : p.treatment ?? before.treatment;
+    const law = classifyIncident(p.kind === "CHECKED" ? { treatment, s36: before.s36, s37: before.s37 } : { treatment, s36: p.s36, s37: p.s37 });
     let made: { id: string };
     try {
       made = await prisma.incidentClassEvent.create({
@@ -305,7 +312,7 @@ export async function reclassify(id: string, who: { id: string; name: string }, 
     }
     // "Once": only the first time the report becomes notifiable (never if it was sent notifiable or changed to it before).
     const wasEver = (d.form && d.lawClass === "NOTIFIABLE") || evs.some((e) => e.kind === "RECLASS" && e.lawClass === "NOTIFIABLE");
-    return { classEventId: made.id, kind: law.cls === "NOTIFIABLE" ? "NOTIFIABLE" : "MINOR", alert: law.cls === "NOTIFIABLE" && !wasEver };
+    return { classEventId: made.id, kind: law.cls === "NOTIFIABLE" ? "NOTIFIABLE" : "MINOR", alert: p.kind === "RECLASS" && law.cls === "NOTIFIABLE" && !wasEver };
   });
   if ("error" in out) return out;
   if (out.alert) void alertReclassified(id).catch((e) => console.error("incident reclass alert", e instanceof Error ? e.message : "failed"));
