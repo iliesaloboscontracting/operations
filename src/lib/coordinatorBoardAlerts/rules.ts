@@ -7,6 +7,11 @@
 //  - on his own board, for the day he is looking at, a strip when the coordinator changed it in the last 2 hours.
 // Never the owner's own changes or any other login's. Amount-free: site names come from job titles (typed by the office -
 // untrusted data), so every amount is taken out and the text is checked with assertNoMoney before it goes anywhere.
+// AB-002 (Ilies approved 10 Dec 2026, option A): his project changes (RecordChange on model Project by his login id) and
+// his off-hires / back-on-hires (HireOffHireEvent by his name - that table keeps a name, not an id) count too, turned into
+// the same kind of lines (projectEdits / offHireEdits) and batched per board day: an off-hire under its day, a project
+// change (no board day) under the Sydney day it was made. AB-001: at most 3 alerts a tick (oldest days first), then one
+// summary "<First> also changed N other days: ..." - its days' markers are claimed too, so they aren't sent again.
 // The plain rules - no server imports, `npm test` (rules.test.ts). Kill switch COORDINATOR_BOARD_ALERTS=off (push and strip).
 import { assertNoMoney } from "../moneyGuard";
 import { nameWithoutAmounts } from "../dailyLog/money";
@@ -22,6 +27,8 @@ export const SETTLE_MS = 5_000; // a change still being written as the tick read
 export const STRIP_WINDOW_MS = 2 * 3_600_000; // the board strip: changes in the last 2 hours
 export const STRIP_LIST_MAX = 20; // the strip's "Show changes" list
 export const SITES_SHOWN = 3;
+export const TICK_CAP = 3; // AB-001: at most 3 day alerts a tick, then one summary
+export const SUMMARY_DAYS_SHOWN = 6;
 export const MARKER_KIND = "COORD_BOARD"; // ShiftReminder kind prefix - one row per alert sent (jobId = "<userId>|<date>", sentAt = up to when it counted)
 
 export type Edit = { at: Date; action: string; detail: string | null };
@@ -60,6 +67,9 @@ export function siteOf(action: string, detail: string | null | undefined): strin
     case "JOB_ADD": return d.replace(/ \(brought back - it had been cancelled\)$/, ""); // "Myers"
     case "JOB_EDIT": { const i = d.indexOf(": "); return i > 0 ? d.slice(0, i) : null; } // "Myers: times, day brief"
     case "JOB_CANCEL": m = d.match(/^(.+?) cancelled \(/); return m ? m[1] : null; // "Myers cancelled (2 allocations taken off): why"
+    case "PROJECT_ADD": return d; // "Myers" (AB-002)
+    case "PROJECT_EDIT": { const i = d.lastIndexOf(": "); return i > 0 ? d.slice(0, i) : null; } // "Myers: name, contract value"
+    case "OFF_HIRE": case "ON_HIRE": m = d.match(/ \((.+)\)$/); return m ? m[1] : null; // "Excavator 5t off-hired (Myers)"
     default: return null;
   }
 }
@@ -110,9 +120,85 @@ export function alertText(kind: "FIRST" | "MORE", name: string, date: string, ed
 // The strip on the owner's board: "Alex changed this day 5 times - last at 3:42pm".
 export const stripText = (name: string, n: number, last: Date) => `${firstName(name)} changed this day ${n === 1 ? "once" : `${n} times`} - last at ${timeLabel(last)}`;
 // One line of the strip's list: "3:40pm Joe -> Myers" - amounts taken out, hidden characters dropped.
+// AB-005: the same "$" backstop as the alert - a line that still shows one after the amounts are taken out says only what
+// kind of change it was.
 export function listLine(e: Edit): string {
   const d = nameWithoutAmounts((e.detail ?? e.action).replace(new RegExp(UNSAFE_NAME.source, "gu"), "")).slice(0, 200);
-  return `${timeLabel(e.at)} ${d}`;
+  const line = `${timeLabel(e.at)} ${d}`;
+  return /[$＄﹩]/.test(line) || !assertNoMoney(line) ? `${timeLabel(e.at)} ${KIND_WORDS[e.action] ?? "a change"}` : line;
+}
+const KIND_WORDS: Record<string, string> = {
+  ASSIGN: "someone put on", MOVE: "someone moved", ROLE: "a role changed", REMOVE: "someone taken off", JOB_ADD: "a job added",
+  JOB_EDIT: "a job changed", JOB_CANCEL: "a job cancelled", COPY: "a day copied", CLEAR: "a day cleared",
+  PROJECT_ADD: "a project added", PROJECT_EDIT: "a project changed", OFF_HIRE: "hire gear off-hired", ON_HIRE: "hire gear back on hire",
+};
+
+// ---- AB-002: his project changes and off-hires as lines ----
+export const sydneyDayOf = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+// Field names only - never a value (a contract value, an address, a note): "name, contract value".
+const FIELD_WORDS: Record<string, string> = {
+  name: "name", client: "client", address: "address", status: "status", jobNo: "job number", quoteNo: "quote number",
+  startDate: "start date", dayStart: "day hours", dayEnd: "day hours", nightStart: "night hours", nightEnd: "night hours",
+  regional: "regional", notes: "notes", contractValue: "contract value", contractValueNotes: "contract value notes",
+  scopeOfWorks: "scope of works", archived: "archived", unpaidBreakMinutes: "meal break",
+};
+export type ProjectChangeRow = { recordId: string; field: string; changedAt: Date; source: string | null };
+export type DatedEdit = Edit & { date: string };
+// One line per save (the rows one PATCH writes share a second): "PROJECT_ADD Myers" / "PROJECT_EDIT Myers: name, contract value",
+// under the Sydney day it was made (a project change has no board day).
+export function projectEdits(rows: ProjectChangeRow[], names: Map<string, string>): DatedEdit[] {
+  const saves = new Map<string, { at: Date; recordId: string; fields: string[]; added: boolean }>();
+  for (const r of rows) {
+    const k = `${r.recordId}|${Math.floor(r.changedAt.getTime() / 1000)}`;
+    const s = saves.get(k) ?? { at: r.changedAt, recordId: r.recordId, fields: [], added: false };
+    const w = FIELD_WORDS[r.field] ?? "details";
+    if (!s.fields.includes(w)) s.fields.push(w);
+    if (/added/i.test(r.source ?? "")) s.added = true;
+    saves.set(k, s);
+  }
+  return [...saves.values()].map((s) => {
+    const site = names.get(s.recordId) ?? "a project";
+    return s.added
+      ? { at: s.at, date: sydneyDayOf(s.at), action: "PROJECT_ADD", detail: site }
+      : { at: s.at, date: sydneyDayOf(s.at), action: "PROJECT_EDIT", detail: `${site}: ${s.fields.join(", ")}` };
+  });
+}
+export type OffHireRow = { resourceId: string; action: string; day: string | null; at: Date };
+// "Excavator 5t off-hired (Myers)" under its off-hire day (else the Sydney day it was done). No number, no amount.
+export function offHireEdits(rows: OffHireRow[], items: Map<string, { name: string; site: string | null }>): DatedEdit[] {
+  return rows.map((r) => {
+    const it = items.get(r.resourceId);
+    const what = `${it?.name ?? "Hire gear"} ${r.action === "BACK_ON_HIRE" ? "back on hire" : "off-hired"}${it?.site ? ` (${it.site})` : ""}`;
+    const date = r.day && /^\d{4}-\d{2}-\d{2}$/.test(r.day) ? r.day : sydneyDayOf(r.at);
+    return { at: r.at, date, action: r.action === "BACK_ON_HIRE" ? "ON_HIRE" : "OFF_HIRE", detail: what };
+  });
+}
+
+// ---- AB-001: what one tick sends ----
+export type Group = { userId: string; date: string; edits: Edit[] };
+export type Marked = { count: number; lastSentAt: Date | null };
+export type Planned = { key: string; userId: string; date: string; kind: "FIRST" | "MORE"; pending: Edit[]; n: number };
+// Every due alert (planAlert), oldest board day first; the first TICK_CAP are sent one by one, the rest go in one summary.
+export function planTick(groups: Group[], marked: Map<string, Marked>, now: Date, cap = TICK_CAP): { singles: Planned[]; summarised: Planned[] } {
+  const due: Planned[] = [];
+  for (const g of groups) {
+    const key = markerKey(g.userId, g.date);
+    const m = marked.get(key) ?? { count: 0, lastSentAt: null };
+    const since = sinceFor(m.lastSentAt, now);
+    const pending = g.edits.filter((e) => e.at > since);
+    const kind = planAlert(pending.length, m.lastSentAt, now);
+    if (kind) due.push({ key, userId: g.userId, date: g.date, kind, pending, n: m.count + 1 });
+  }
+  due.sort((a, b) => a.date.localeCompare(b.date) || a.userId.localeCompare(b.userId));
+  return { singles: due.slice(0, cap), summarised: due.slice(cap) };
+}
+// "Alex also changed 2 other days: Thu 10 Dec, Fri 11 Dec" - first names and days only.
+export function summaryText(names: string[], dates: string[]): { title: string; body: string } {
+  const who = [...new Set(names.map(firstName))].join(" and ") || "The coordinator";
+  const days = [...new Set(dates)].sort();
+  const shown = days.slice(0, SUMMARY_DAYS_SHOWN).map(dayLabel).join(", ") + (days.length > SUMMARY_DAYS_SHOWN ? ", ..." : "");
+  const out = { title: `${who} also changed ${plural(days.length, "other day")}: ${shown}`, body: "Tap to open the board." };
+  return assertNoMoney(out.title + "\n" + out.body) ? out : { title: `${who} also changed ${plural(days.length, "other day")}`, body: "Tap to open the board." };
 }
 
 // ShiftReminder marker: jobId "<userId>|<date>", kind "COORD_BOARD:<n>" - the n-th alert for that coordinator + day.

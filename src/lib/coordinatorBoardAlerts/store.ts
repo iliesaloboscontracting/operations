@@ -4,12 +4,16 @@
 // sent leaves one ShiftReminder row (jobId "<userId>|<date>", kind "COORD_BOARD:<n>") - claimed BEFORE the push, so
 // a restart never repeats an alert and never loses the changes since (the next alert counts from that row's time).
 // Owner only, amount-free, never the owner's own changes or any other login's. COORDINATOR_BOARD_ALERTS=off stops it.
+// AB-002 (10 Dec 2026): his project changes (RecordChange, model Project, by his id) and off-hires (HireOffHireEvent, by
+// his name) are read alongside - see ./rules.ts projectEdits / offHireEdits. AB-001: at most 3 alerts a tick, then one
+// summary. Note: the board's history writer (lib/boardGuard/store.ts logBoardEdit) swallows its own failure - a board
+// change whose history line failed to save is not seen here, so no alert is sent for it (boardOps.ts left as it is).
 import { prisma } from "../prisma";
 import { pushToUsers } from "../push";
 import { OWNER_EMAIL, isOwner } from "../owner";
 import {
   MARKER_KIND, SESSION_GAP_MS, SETTLE_MS, STRIP_LIST_MAX, STRIP_WINDOW_MS, alertText, alertsOffIn, firstName, listLine,
-  markerKey, markerKind, planAlert, sinceFor, stripText, type Edit,
+  markerKey, markerKind, offHireEdits, planTick, projectEdits, stripText, summaryText, type DatedEdit, type Edit, type Group, type Marked,
 } from "./rules";
 
 export const alertsOff = () => alertsOffIn(process.env);
@@ -21,10 +25,38 @@ async function coordinators(ownerId: string) {
 }
 const activeOwner = () => prisma.user.findFirst({ where: { email: OWNER_EMAIL, active: true }, select: { id: true } });
 
-let running = false;
-export type TickSent = { userId: string; date: string; kind: "FIRST" | "MORE"; changes: number; title: string; body: string };
+// His changes between two times, as dated lines: the board's history, his project saves and his off-hires (AB-002).
+async function changesOf(coords: { id: string; name: string }[], from: Date, to: Date, date?: string): Promise<(DatedEdit & { userId: string })[]> {
+  const ids = coords.map((u) => u.id);
+  const board = await prisma.boardEdit.findMany({
+    where: { userId: { in: ids }, at: { gt: from, lte: to }, ...(date ? { date } : {}) },
+    select: { userId: true, date: true, at: true, action: true, detail: true }, orderBy: { at: "asc" }, take: 5000,
+  });
+  const out: (DatedEdit & { userId: string })[] = board.map((r) => ({ userId: r.userId ?? "", date: r.date, at: r.at, action: r.action, detail: r.detail }));
+  const proj = await prisma.recordChange.findMany({
+    where: { model: "Project", changedById: { in: ids }, changedAt: { gt: from, lte: to } },
+    select: { recordId: true, field: true, changedAt: true, source: true, changedById: true }, orderBy: { changedAt: "asc" }, take: 2000,
+  });
+  if (proj.length) {
+    const names = new Map((await prisma.project.findMany({ where: { id: { in: [...new Set(proj.map((r) => r.recordId))] } }, select: { id: true, name: true } })).map((p) => [p.id, p.name]));
+    for (const u of coords) for (const e of projectEdits(proj.filter((r) => r.changedById === u.id), names)) out.push({ ...e, userId: u.id });
+  }
+  const hire = await prisma.hireOffHireEvent.findMany({
+    where: { by: { in: coords.map((u) => u.name) }, at: { gt: from, lte: to } }, select: { resourceId: true, action: true, day: true, at: true, by: true }, orderBy: { at: "asc" }, take: 1000,
+  });
+  if (hire.length) {
+    const items = new Map((await prisma.resource.findMany({ where: { id: { in: [...new Set(hire.map((r) => r.resourceId))] } }, select: { id: true, name: true, hireProject: { select: { name: true } } } }))
+      .map((r) => [r.id, { name: r.name, site: r.hireProject?.name ?? null }]));
+    for (const u of coords) for (const e of offHireEdits(hire.filter((h) => h.by === u.name), items)) out.push({ ...e, userId: u.id });
+  }
+  return (date ? out.filter((e) => e.date === date) : out).sort((x, y) => x.at.getTime() - y.at.getTime());
+}
 
-// From the instrumentation tick (every minute). Returns what it sent (for the release check).
+let running = false;
+export type TickSent = { userId: string; date: string; kind: "FIRST" | "MORE" | "SUMMARY"; changes: number; title: string; body: string };
+
+// From the instrumentation tick (every minute). Returns what it sent (for the release check) - a summarised day as
+// kind SUMMARY with the summary's words.
 export async function coordinatorBoardTick(now = new Date()): Promise<TickSent[]> {
   if (alertsOff() || running) return [];
   running = true;
@@ -35,32 +67,38 @@ export async function coordinatorBoardTick(now = new Date()): Promise<TickSent[]
     if (!coords.length) return [];
     const names = new Map(coords.map((u) => [u.id, u.name]));
     const cutoff = new Date(now.getTime() - SETTLE_MS);
-    const rows = await prisma.boardEdit.findMany({
-      where: { userId: { in: coords.map((u) => u.id) }, at: { gt: new Date(now.getTime() - SESSION_GAP_MS), lte: cutoff } },
-      select: { userId: true, date: true, at: true, action: true, detail: true }, orderBy: { at: "asc" }, take: 5000,
-    });
-    const groups = new Map<string, { userId: string; date: string; edits: Edit[] }>();
+    const rows = await changesOf(coords, new Date(now.getTime() - SESSION_GAP_MS), cutoff);
+    const groups = new Map<string, Group>();
     for (const r of rows) {
       const k = markerKey(r.userId, r.date);
       const g = groups.get(k) ?? { userId: r.userId, date: r.date, edits: [] };
       g.edits.push({ at: r.at, action: r.action, detail: r.detail });
       groups.set(k, g);
     }
-    const sent: TickSent[] = [];
-    for (const [key, g] of groups) {
+    const marked = new Map<string, Marked>();
+    for (const key of groups.keys()) {
       const markers = await prisma.shiftReminder.findMany({ where: { jobId: key, kind: { startsWith: `${MARKER_KIND}:` } }, select: { sentAt: true } });
-      const lastSentAt = markers.reduce<Date | null>((m, r) => (!m || r.sentAt > m ? r.sentAt : m), null);
-      const since = sinceFor(lastSentAt, now);
-      const pending = g.edits.filter((e) => e.at > since);
-      const kind = planAlert(pending.length, lastSentAt, now);
-      if (!kind) continue;
-      // Claim first - the (markers + 1)-th alert for this key; (jobId, kind) is unique, so a second tick or a second
-      // server deciding the same thing loses the race and sends nothing. A restart never repeats an alert.
-      const claimed = await prisma.shiftReminder.create({ data: { jobId: key, kind: markerKind(markers.length + 1), sentAt: cutoff, people: pending.length } }).catch(() => null);
-      if (!claimed) continue;
-      const text = alertText(kind, names.get(g.userId) ?? "", g.date, pending);
-      await pushToUsers([owner.id], { ...text, url: `/command?date=${g.date}`, tag: `coord-board-${g.date}` }).catch(() => 0);
-      sent.push({ userId: g.userId, date: g.date, kind, changes: pending.length, ...text });
+      marked.set(key, { count: markers.length, lastSentAt: markers.reduce<Date | null>((m, r) => (!m || r.sentAt > m ? r.sentAt : m), null) });
+    }
+    const { singles, summarised } = planTick([...groups.values()], marked, now);
+    // Claim first - the n-th alert for this key; (jobId, kind) is unique, so a second tick or a second server deciding
+    // the same thing loses the race and sends nothing. A restart never repeats an alert.
+    const claim = (p: { key: string; n: number; pending: Edit[] }) =>
+      prisma.shiftReminder.create({ data: { jobId: p.key, kind: markerKind(p.n), sentAt: cutoff, people: p.pending.length } }).then(() => true).catch(() => false);
+    const sent: TickSent[] = [];
+    for (const p of singles) {
+      if (!(await claim(p))) continue;
+      const text = alertText(p.kind, names.get(p.userId) ?? "", p.date, p.pending);
+      await pushToUsers([owner.id], { ...text, url: `/command?date=${p.date}`, tag: `coord-board-${p.date}` }).catch(() => 0);
+      sent.push({ userId: p.userId, date: p.date, kind: p.kind, changes: p.pending.length, ...text });
+    }
+    // AB-001: the rest in ONE summary - each day's marker claimed first, so it isn't sent again next tick.
+    const claimed = [];
+    for (const p of summarised) if (await claim(p)) claimed.push(p);
+    if (claimed.length) {
+      const text = summaryText(claimed.map((p) => names.get(p.userId) ?? ""), claimed.map((p) => p.date));
+      await pushToUsers([owner.id], { ...text, url: `/command?date=${claimed[0].date}`, tag: "coord-board-summary" }).catch(() => 0);
+      for (const p of claimed) sent.push({ userId: p.userId, date: p.date, kind: "SUMMARY", changes: p.pending.length, ...text });
     }
     return sent;
   } finally {
@@ -76,10 +114,8 @@ export async function stripFor(date: string, now = new Date()): Promise<StripRow
   const owner = await prisma.user.findFirst({ where: { email: OWNER_EMAIL }, select: { id: true } });
   const coords = await coordinators(owner?.id ?? "");
   if (!coords.length) return [];
-  const rows = await prisma.boardEdit.findMany({
-    where: { date, userId: { in: coords.map((u) => u.id) }, at: { gte: new Date(now.getTime() - STRIP_WINDOW_MS) } },
-    select: { userId: true, at: true, action: true, detail: true }, orderBy: { at: "desc" }, take: 500,
-  });
+  // AB-002: his project saves (under the day he made them) and off-hires (under their day) too.
+  const rows = (await changesOf(coords, new Date(now.getTime() - STRIP_WINDOW_MS - 1), now, date)).reverse().slice(0, 500);
   const out: StripRow[] = [];
   for (const u of coords) {
     const mine = rows.filter((r) => r.userId === u.id);

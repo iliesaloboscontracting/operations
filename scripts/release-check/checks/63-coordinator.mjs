@@ -409,8 +409,28 @@ export default {
         const soon = tick(1);
         t.ok(Array.isArray(soon) && mineOnly(soon).length === 0 && (await markers(U.COORDINATOR.id)).length === 1, "batching: a minute later - nothing more (at most one alert a day every 10 minutes)", JSON.stringify(soon));
         t.ok(mineOnly(tick(11, { COORDINATOR_BOARD_ALERTS: "off" })).length === 0, "kill switch COORDINATOR_BOARD_ALERTS=off: nothing");
-        const later = mineOnly(tick(11));
-        t.ok(later.length === 1 && later[0].kind === "MORE" && later[0].changes === 1 && /made 1 more change to [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} \(RC alert coord /.test(later[0].title) && /^Release made/.test(later[0].title), "batching: 10 minutes on - one 'made 1 more change to <day> (<site>)' alert, the coordinator's first name", JSON.stringify(later));
+        // AB-002: a project change by him counts too (today, Sydney - a project change has no board day).
+        const renameAt = new Date();
+        const ap = await act("POST", "/api/projects", { name: `RC alert project ${tag}`, status: "ACTIVE" });
+        t.status(ap, 201, "AB-002: the coordinator adds a project");
+        const todayKey = `${U.COORDINATOR.id}|${c.today}`;
+        const laterAll = tick(11);
+        const later = mineOnly(laterAll);
+        // AB-001: at most 3 day alerts a tick, oldest days first - the rest in one summary. The earlier sections changed
+        // other days too, so this day's alert is either its own "made 1 more change" or a SUMMARY line naming it.
+        t.ok(later.length === 1 && later[0].changes === 1 && /^Release /.test(later[0].title) && (
+          (later[0].kind === "MORE" && /made 1 more change to [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} \(RC alert coord /.test(later[0].title))
+          || (later[0].kind === "SUMMARY" && /also changed \d+ other days?: /.test(later[0].title))),
+          "batching: 10 minutes on - one 'made 1 more change to <day> (<site>)' alert (or that day in the tick's summary), the coordinator's first name", JSON.stringify(later));
+        const singles = (laterAll ?? []).filter((x) => x.kind !== "SUMMARY");
+        const summaries = new Set((laterAll ?? []).filter((x) => x.kind === "SUMMARY").map((x) => x.title));
+        t.ok(singles.length <= 3 && summaries.size <= 1, "AB-001: at most 3 day alerts and one summary in a tick", JSON.stringify((laterAll ?? []).map((x) => [x.date, x.kind])));
+        const todayMarks = await c.db.shiftReminder.findMany({ where: { jobId: todayKey, kind: { startsWith: "COORD_BOARD:" }, sentAt: { gt: renameAt } }, select: { kind: true, people: true } });
+        t.ok(todayMarks.length >= 1, "AB-002: his project change is alerted under today (a marker after it)", JSON.stringify(todayMarks));
+        const ps = await c.json(`/api/board/coordinator-changes?date=${c.today}`, "OWNER");
+        t.ok(ps.status === 200 && (ps.body?.changes ?? []).some((r) => r.lines.some((l) => l.includes(`RC alert project ${tag}`))) && noMoney(JSON.stringify(ps.body ?? {})), "AB-002: today's strip lists his project change, money-free", JSON.stringify(ps.body)?.slice(0, 300));
+        t.ok(/no-store/.test((await c.get(`/api/board/coordinator-changes?date=${c.today}`, "OWNER")).headers.get("cache-control") ?? ""), "AB-005: the strip is never cached (no-store)");
+        if (ap.body?.id) t.status(await c.patch(`/api/projects/${ap.body.id}`, "MANAGER", { archived: true }), 200, "a Manager archives the test project (clean-up)");
         t.ok(later.every((x) => noMoney(x.title + x.body)), "batching: the alert's words carry no dollar figure");
         const after = await markers(U.COORDINATOR.id);
         t.ok(after.length === 2 && after.some((r) => r.kind === "COORD_BOARD:2" && r.people === 1), "batching: the second alert record (COORD_BOARD:2, 1 change)", JSON.stringify(after));

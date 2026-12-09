@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assertNoMoney } from "../moneyGuard";
 import {
-  BATCH_MS, LOOKBACK_MS, SESSION_GAP_MS, alertText, alertsOffIn, dayLabel, firstName, listLine, markerKey, markerKind,
-  planAlert, siteOf, sinceFor, sitesText, stripText, timeLabel, type Edit,
+  BATCH_MS, LOOKBACK_MS, SESSION_GAP_MS, TICK_CAP, alertText, alertsOffIn, dayLabel, firstName, listLine, markerKey, markerKind,
+  offHireEdits, planAlert, planTick, projectEdits, siteOf, sinceFor, sitesText, stripText, summaryText, timeLabel, type Edit, type Marked,
 } from "./rules";
 
 const T0 = new Date("2026-12-09T04:00:00.000Z"); // 3:00pm Sydney (AEDT, UTC+11)
@@ -92,4 +92,62 @@ test("the marker row: one per alert, keyed by coordinator + day", () => {
   assert.equal(markerKey("u1", "2026-12-10"), "u1|2026-12-10");
   assert.equal(markerKind(1), "COORD_BOARD:1");
   assert.equal(markerKind(12), "COORD_BOARD:12");
+});
+
+// AB-001 (Ilies approved 10 Dec 2026): at most 3 day alerts a tick, oldest days first, then ONE summary; the summarised
+// days' markers are claimed too, so a rerun sends nothing.
+test("AB-001: a tick with 5 changed days -> 3 day alerts + 1 summary; a rerun -> nothing", () => {
+  const days = ["2026-12-14", "2026-12-10", "2026-12-12", "2026-12-11", "2026-12-15"];
+  const groups = days.map((date) => ({ userId: "u1", date, edits: [e(min(-2), "JOB_EDIT", `Myers ${date}: times`)] }));
+  const marked = new Map<string, Marked>();
+  const now = T0;
+  const first = planTick(groups, marked, now);
+  assert.equal(TICK_CAP, 3);
+  assert.deepEqual(first.singles.map((p) => p.date), ["2026-12-10", "2026-12-11", "2026-12-12"], "the 3 oldest days, one alert each");
+  assert.deepEqual(first.summarised.map((p) => p.date), ["2026-12-14", "2026-12-15"], "the other 2 in the summary");
+  assert.ok([...first.singles, ...first.summarised].every((p) => p.kind === "FIRST" && p.n === 1 && p.key === markerKey("u1", p.date)));
+  const sum = summaryText(["Alex Smith", "Alex Smith"], first.summarised.map((p) => p.date));
+  assert.equal(sum.title, "Alex also changed 2 other days: Mon 14 Dec, Tue 15 Dec");
+  assert.ok(assertNoMoney(sum.title + sum.body));
+  // Every one of the 5 is claimed (a marker each, sentAt = the tick's cutoff) -> a rerun a minute later sends nothing.
+  for (const p of [...first.singles, ...first.summarised]) marked.set(p.key, { count: 1, lastSentAt: new Date(now.getTime() - 5_000) });
+  const again = planTick(groups, marked, min(1));
+  assert.equal(again.singles.length + again.summarised.length, 0);
+  // A summary lists at most 6 days, then "...".
+  assert.match(summaryText(["Alex"], ["2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14", "2026-12-15", "2026-12-16"]).title, /^Alex also changed 7 other days: Thu 10 Dec, .*Tue 15 Dec, ...$/);
+});
+
+// AB-002 (option A): his project saves and off-hires become lines - field names only, never a value.
+test("AB-002: project changes and off-hires as amount-free lines on the right day", () => {
+  const at = new Date("2026-12-09T23:30:00.250Z"); // 10:30am Thu 10 Dec Sydney
+  const rows = [
+    { recordId: "p1", field: "name", changedAt: at, source: "Project edit (coordinator)" },
+    { recordId: "p1", field: "contractValue", changedAt: new Date(at.getTime() + 300), source: "Project edit (coordinator)" },
+    { recordId: "p2", field: "name", changedAt: at, source: "Project added (coordinator)" },
+    { recordId: "p2", field: "client", changedAt: at, source: "Project added (coordinator)" },
+  ];
+  const lines = projectEdits(rows, new Map([["p1", "Myers $4,500"], ["p2", "Bravo"]]));
+  assert.equal(lines.length, 2, "one line a save");
+  const edit = lines.find((l) => l.action === "PROJECT_EDIT")!;
+  assert.equal(edit.date, "2026-12-10", "under the Sydney day it was made");
+  assert.equal(edit.detail, "Myers $4,500: name, contract value");
+  assert.equal(siteOf(edit.action, edit.detail), "Myers $4,500");
+  assert.equal(sitesText([edit]), "Myers", "the amount is taken out of the site");
+  const add = lines.find((l) => l.action === "PROJECT_ADD")!;
+  assert.equal(add.detail, "Bravo");
+  assert.ok(!JSON.stringify(lines).includes("4500") && !/client: /.test(JSON.stringify(lines)), "never a value");
+  const hire = offHireEdits([
+    { resourceId: "r1", action: "OFF_HIRED", day: "2026-12-11", at },
+    { resourceId: "r2", action: "BACK_ON_HIRE", day: null, at },
+  ], new Map([["r1", { name: "Excavator 5t", site: "Myers" }]]));
+  assert.deepEqual(hire.map((h) => [h.date, h.action, h.detail]), [["2026-12-11", "OFF_HIRE", "Excavator 5t off-hired (Myers)"], ["2026-12-10", "ON_HIRE", "Hire gear back on hire"]]);
+  assert.equal(siteOf("OFF_HIRE", hire[0].detail), "Myers");
+  const t = alertText("FIRST", "Alex Smith", "2026-12-10", [edit, add]);
+  assert.ok(t.title.startsWith("Alex is changing the board for Thu 10 Dec - Myers, Bravo") && assertNoMoney(t.title + t.body), t.title);
+});
+
+test("AB-005: a strip line that still shows a $ says only what kind of change it was", () => {
+  const at = new Date("2026-12-09T04:40:00.000Z");
+  assert.equal(listLine(e(at, "PROJECT_EDIT", "Site ＄ 4k: contract value")).startsWith("3:40pm"), true);
+  for (const l of [listLine(e(at, "JOB_EDIT", "Myers: brief ＄450")), listLine(e(at, "PROJECT_EDIT", "﹩ site: name"))]) assert.ok(!/[$＄﹩]/.test(l) && assertNoMoney(l), l);
 });
