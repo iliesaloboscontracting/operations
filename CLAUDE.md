@@ -536,6 +536,35 @@ business, without becoming unnecessarily complicated.
   match (the one `XeroJobMatch` store, so Directors see the same decisions).
   Connect / Disconnect stay owner-only.
   Never add a write scope or a non-Xero host without Ilies's approval.
+- **Fleetlog (truck GPS), READ ONLY - the constitution** (9 Dec 2026, Ilies: "connect Fleet Log to the system ...
+  Fleet Log will allow us to confirm truck time, so the drivers timesheets" -> approved "Yes"; "Use the current login,
+  but let's create a constitution within the MD file that strictly limits it to read only."). Outbound connection #9,
+  Fleetlog API v2 (`https://api.fleetlog.com.au/v2/`, docs fleetlog1.docs.apiary.io). The token is a personal token
+  from Ilies's own Fleetlog login, which is an ADMIN login - Fleetlog itself would let it change vehicles, trips,
+  drivers, users, places and webhooks. So these rules are the only thing keeping it read-only, and they are absolute:
+  1. **GET only.** The Fleetlog client sends HTTP GET and nothing else - no POST, PUT, PATCH, DELETE or OPTIONS, ever,
+     to any path. It is a code-level refusal before any network call (not a convention), covered by a unit test and a
+     release check.
+  2. **Fixed host and paths.** Host `api.fleetlog.com.au` only, https, redirects refused, 20 s timeout, errors scrubbed
+     (status + error type only - never a body, header or token). Paths allow-listed: `vehicles`, `vehicles/positions`,
+     `vehicles/{id}`, `vehicles/{id}/position`, `trips`, `trips/{id}`, `trips/{id}/coordinates`, `usage`. Anything
+     else - users, places, sensors, hooks / subscriptions, `token` - is refused in code.
+  3. **Never change anything in Fleetlog.** No updating a vehicle, odometer, driver, trip type or trip, no creating or
+     disabling places, users or webhook subscriptions, no "Register a New App" or token calls from the server. No
+     webhooks (they would need a public route) - the server pulls.
+  4. **The token** lives only in the server's `.env` (`FLEETLOG_TOKEN`), put there by Ilies with a helper script that
+     prints nothing secret. Claude never sees, types, prints, logs or stores it; it is never sent to a browser, a link,
+     an AI or any host but api.fleetlog.com.au. No token = OFF (no outbound call). Kill switch `FLEETLOG=off`.
+  5. **What it is for:** confirming drivers' truck time. Trips are read in and matched to our trucks by rego, then to
+     the driver's truck-QR sign-in that day, and shown beside the hours ("Confirmed by Fleetlog" / flagged for the
+     office). Fleetlog never changes a sign-in, timesheet, JobActual, hours or cost - the sign-in stays the record and
+     corrections stay the office's, with a reason. Positions / trips are seen by Managers, Admins and accounts only -
+     never a site link, the coordinator, the yard, viewers or any AI.
+  6. **Changing any of this** - another method, path, host, a webhook, a write of any kind, or a wider audience - needs
+     Ilies's explicit approval first, then a security review. A builder, agent or Claude session never loosens it.
+  Accepted risk (Ilies, 9 Dec 2026): the token belongs to an Admin login, so if it ever leaked it could change Fleetlog
+  data; a read-only Fleetlog login would remove that risk if Fleetlog offers one. Before Fleetlog times are used for
+  pay, drivers' workplace-surveillance notice (NSW) must cover using tracking to confirm hours.
 - **Daily site log** (LCI phase 1, 25 Oct 2026; Ilies: "yes to all, build";
   `src/lib/dailyLog/`): since 29 Oct 2026 (Ilies "go") **every supervisor**
   (`DAILY_LOG_PILOT_LINKS=all` - every active SUPERVISOR link, plus HANDOVER
