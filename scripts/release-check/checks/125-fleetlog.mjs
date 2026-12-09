@@ -51,6 +51,7 @@ export default {
     const tsxCli = path.join(c.p.appDir, "node_modules", "tsx", "dist", "cli.mjs");
     if (!existsSync(tsxCli)) return t.block("no tsx in the candidate's node_modules");
     const day = c.today;
+    const yday = new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10); // FL-001: a day whose rows can't be read
     const tag = Date.now().toString(36).slice(-6).toUpperCase();
     const token = `rc-fake-fleetlog-${tag}-${Math.random().toString(36).slice(2)}`; // made up here; never a real token
     const idBase = 900_000 + Math.floor(Math.random() * 90_000) * 10;
@@ -89,6 +90,10 @@ export default {
       ] });
       if (u.pathname === "/v2/trips") {
         if (trips429) { trips429 = false; return send(429, { status: "Error", message: "slow down" }); }
+        // FL-001: yesterday's only row has a time with no offset - not read, counted, the day stays incomplete.
+        if ((u.searchParams.get("from_datetime") ?? "").startsWith(yday)) return send(200, { status: "Success", data: offset ? [] : [
+          { id: idBase * 10 + 9, vehicle: { id: fl.C }, start_datetime: `${yday}T07:00:00`, end_datetime: `${yday}T09:00:00`, finished: true },
+        ] });
         return send(200, { status: "Success", data: offset ? [] : [
           trip(idBase * 10 + 1, fl.A, "06:40", "09:00"), trip(idBase * 10 + 2, fl.A, "10:00", "13:50"),
           trip(idBase * 10 + 3, fl.B, "07:00", "15:00"),
@@ -106,6 +111,8 @@ export default {
     for (const k of ["A", "B", "C", "D"]) people[k] = await db.resource.create({ data: { type: "PERSONNEL", category: "Truck Driver", name: `Rcfleet${k.toLowerCase()} Tester ${tag}` } });
     const sign = (k, on, off) => db.siteAttendance.create({ data: { place: "VEHICLE", vehicleId: trucks[k].id, placeLabel: trucks[k].name, date: day, resourceId: people[k].id, workerName: people[k].name, signInAt: at(day, on), signInMethod: "POSTER", signOutAt: at(day, off), signOutMethod: "POSTER", status: "CONFIRMED" } });
     const att = { A: await sign("A", "06:30", "14:00"), B: await sign("B", "06:00", "16:00"), C: await sign("C", "06:00", "12:00"), D: await sign("D", "06:15", "13:00") };
+    // FL-001: truck C yesterday, the day Fleetlog's rows couldn't be read.
+    att.E = await db.siteAttendance.create({ data: { place: "VEHICLE", vehicleId: trucks.C.id, placeLabel: trucks.C.name, date: yday, resourceId: people.C.id, workerName: people.C.name, signInAt: at(yday, "06:00"), signInMethod: "POSTER", signOutAt: at(yday, "12:00"), signOutMethod: "POSTER", status: "CONFIRMED" } });
     const attIds = new Set(Object.values(att).map((a) => a.id));
     const rowsNow = async () => JSON.stringify(await db.siteAttendance.findMany({ where: { id: { in: [...attIds] } }, orderBy: { id: "asc" } }));
     const counts = async () => JSON.stringify(await Promise.all([db.attendanceEdit.count(), db.jobActual.count(), db.timesheetWeek.count()]));
@@ -140,8 +147,8 @@ export default {
         `  catch (e) { out.refused.push(e instanceof FleetlogRefused ? "refused" : m + " " + p + ": " + (e?.name ?? "error")); }`,
         `}`,
         `out.callsAfterRefused = calls;`,
-        `out.pull = await pullFleetlog({ kind: "NIGHTLY" }, [${JSON.stringify(day)}], deps);`,
-        `out.again = await pullFleetlog({ kind: "NIGHTLY" }, [${JSON.stringify(day)}], deps);`,
+        `out.pull = await pullFleetlog({ kind: "NIGHTLY" }, [${JSON.stringify(day)}, ${JSON.stringify(yday)}], deps);`,
+        `out.again = await pullFleetlog({ kind: "NIGHTLY" }, [${JSON.stringify(day)}, ${JSON.stringify(yday)}], deps);`,
         `out.blocked = blocked;`,
         `console.log("RESULT " + JSON.stringify(out));`,
         `process.exit(0);`,
@@ -160,8 +167,8 @@ export default {
 
       t.ok(out.off1?.ok === false && out.off1.type === "NOT_SET_UP" && out.off2?.ok === false && out.off2.type === "OFF" && out.callsAfterOff === 0, "no token -> NOT_SET_UP, FLEETLOG=off -> OFF, and no request at all", JSON.stringify([out.off1, out.off2, out.callsAfterOff]));
       t.ok(out.refused.every((x) => x === "refused") && out.callsAfterRefused === 0, "POST / PUT / PATCH / DELETE and users / places / hooks / token / sensors / applications/usage refused in code - nothing reached the fake", out.refused.filter((x) => x !== "refused").join("; "));
-      t.ok(out.pull?.ok === true && out.pull.trips === 3 && out.pull.requests === 3, "the pull reads the vehicles and the day's 3 trips, waiting out one 429 (3 requests)", JSON.stringify(out.pull));
-      t.ok(out.again?.ok === true && out.again.requests === 2, "a second pull of the same day works (2 requests)", JSON.stringify(out.again));
+      t.ok(out.pull?.ok === true && out.pull.trips === 3 && out.pull.requests === 4, "the pull reads the vehicles, today's 3 trips (waiting out one 429) and yesterday (4 requests)", JSON.stringify(out.pull));
+      t.ok(out.again?.ok === true && out.again.requests === 3, "a second pull of the same days works (3 requests)", JSON.stringify(out.again));
       t.ok(out.blocked === 0, "the child never tried any address but the fake");
       t.ok(seen.length > 0 && seen.every((s) => s.method === "GET"), "every request the fake got was a GET", [...new Set(seen.map((s) => s.method))].join(","));
       t.ok(seen.every((s) => s.path === "/v2/vehicles" || s.path === "/v2/trips"), "...only to /v2/vehicles and /v2/trips", [...new Set(seen.map((s) => s.path))].join(","));
@@ -178,7 +185,12 @@ export default {
       const savedTrip = await db.fleetlogTrip.findFirst({ where: { fleetlogVehicleId: fl.A } });
       t.ok(savedTrip && !("latitude" in savedTrip) && !("longitude" in savedTrip), "no coordinates are kept");
       const runs = await db.fleetlogRun.findMany({ where: { kind: "NIGHTLY" }, orderBy: { startedAt: "desc" }, take: 2 });
-      t.ok(runs.length === 2 && runs.every((r) => r.outcome === "OK" && r.days === day), "each pull is a FleetlogRun (OK, the day, its request count)", runs.map((r) => `${r.outcome}/${r.requests}`).join(","));
+      t.ok(runs.length === 2 && runs.every((r) => r.outcome === "OK" && r.days === `${day},${yday}`), "each pull is a FleetlogRun (OK, the days, its request count)", runs.map((r) => `${r.outcome}/${r.requests}`).join(","));
+      // FL-001: yesterday's row had no offset - not read, counted, the day not complete, the run says so.
+      const yRow = await db.fleetlogDay.findUnique({ where: { day: yday } });
+      t.ok(yRow?.unreadable >= 1 && yRow?.complete === false, "FL-001: a row whose time has no offset isn't read - counted on the day, which stays incomplete", JSON.stringify(yRow && { unreadable: yRow.unreadable, complete: yRow.complete }));
+      t.ok(runs.every((r) => r.errorType === "UNREADABLE_ROWS"), "FL-001: ...and the run's error type is UNREADABLE_ROWS", runs.map((r) => r.errorType).join(","));
+      t.ok(!(await db.fleetlogTrip.findUnique({ where: { fleetlogId: idBase * 10 + 9 } })), "FL-001: ...the unreadable row isn't kept as a trip");
 
       // ---- the marks ----
       const marks = await keep(await c.get(`/api/fleetlog/signins?date=${day}`, "MANAGER"));
@@ -188,6 +200,8 @@ export default {
       t.ok(b[att.B.id]?.status === "CHECK" && /^Check: Fleetlog truck on 7:00\s?am - off 3:00\s?pm$/.test(b[att.B.id]?.text ?? ""), "truck B (signed 6:00-4:00, trip 7:00-3:00) -> Check: Fleetlog truck on 7:00 am - off 3:00 pm", b[att.B.id]?.text);
       t.ok(b[att.C.id]?.status === "NO_TRIPS" && b[att.C.id]?.text === "No Fleetlog trips", "truck C (linked, day read, no trips) -> No Fleetlog trips", JSON.stringify(b[att.C.id]));
       t.ok(!b[att.D.id], "truck D (no Fleetlog vehicle) -> no mark");
+      const yMarks = (await keep(await c.get(`/api/fleetlog/signins?date=${yday}`, "MANAGER"))).body?.badges ?? {};
+      t.ok(yMarks[att.E.id]?.status === "UNCLEAR" && yMarks[att.E.id]?.text === "Fleetlog data unclear", "FL-001: truck C yesterday (rows unreadable, none read) -> Fleetlog data unclear, never No Fleetlog trips", JSON.stringify(yMarks[att.E.id]));
       const week = await keep(await c.get(`/api/fleetlog/week?week=${c.thisWeek}`, "MANAGER"));
       t.ok(week.status === 200 && week.body?.badges?.[att.A.id]?.status === "CONFIRMED" && week.body?.badges?.[att.B.id]?.status === "CHECK", "Timesheets' week marks (Manager) - the same", week.status);
       const acc = await keep(await c.get(`/api/accounts/timesheets/fleetlog?week=${c.thisWeek}`, "ACCOUNTS"));
@@ -200,7 +214,8 @@ export default {
       const status = await keep(await c.get("/api/fleetlog", "MANAGER"));
       t.ok(status.status === 200 && status.body?.connection === "NOT_SET_UP", "the panel status (Manager): Not set up on a server with no token", status.body?.connection);
       t.ok((status.body?.vehicles ?? []).some((v) => v.fleetlogId === fl.X && v.how === "NONE") && (status.body?.trucksNotLinked ?? []).some((x) => x.id === trucks.D.id), "...lists the Fleetlog vehicle not linked and our truck with no Fleetlog vehicle");
-      t.ok(typeof status.body?.monthRequests === "number" && status.body.monthRequests >= 5, "...and this month's requests (counted from the runs)", String(status.body?.monthRequests));
+      t.ok(typeof status.body?.monthRequests === "number" && status.body.monthRequests >= 7, "...and this month's requests (counted from the runs)", String(status.body?.monthRequests));
+      t.ok(status.body?.unreadable?.rows >= 1 && (status.body?.unreadable?.days ?? []).includes(yday), "FL-001: ...and the unreadable rows (count and day)", JSON.stringify(status.body?.unreadable));
 
       // ---- Refresh: no token on the server -> 503, nothing sent; Operations AI refused ----
       const seenBefore = seen.length;
@@ -249,7 +264,7 @@ export default {
       t.ok(coordAtt.status === 200 && !/Confirmed by Fleetlog|No Fleetlog trips|Check: Fleetlog|"badges"/.test(coordAtt.text), "the coordinator's Sign-ins data carries no Fleetlog marks", coordAtt.status);
 
       // ---- nothing changed ----
-      t.ok((await rowsNow()) === before.rows, "the four sign-ins are exactly as they were (times, status, method, updatedAt)");
+      t.ok((await rowsNow()) === before.rows, "the test sign-ins are exactly as they were (times, status, method, updatedAt)");
       t.ok((await counts()) === before.counts, "no AttendanceEdit, JobActual or TimesheetWeek row added");
       t.ok((await tsBody()) === before.ts, "the Timesheets week's lines for those sign-ins (hours included) are unchanged");
       const withMoney = replies.filter((x) => !noMoney(x));

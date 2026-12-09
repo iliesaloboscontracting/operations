@@ -5,7 +5,7 @@ import { prisma } from "../prisma";
 import { budgetLeft, fleetlogGet, fleetlogSetup, realFleetlogFetch, type FleetlogBudget, type FleetlogErrorType, type FleetlogFetch, type FleetlogResult } from "./client";
 import {
   addDays, autoMatch, badgesFor, daysToPull, effectiveResource, listOf, MAX_429_RETRIES, MAX_PAGES, MATCH_TOLERANCE_MIN, MONTHLY_CAP, NIGHTLY_HOUR,
-  NOT_OURS, PAGE_LIMIT, readTrip, readVehicle, REFRESH_GAP_MS, REQUESTS_PER_RUN, RETRY_WAIT_MS, sydneyClock, sydneyDay, sydneyDayBounds, sydneyHour,
+  NOT_OURS, PAGE_LIMIT, readTrips, readVehicle, REFRESH_GAP_MS, REQUESTS_PER_RUN, RETRY_WAIT_MS, sydneyClock, sydneyDay, sydneyDayBounds, sydneyHour,
   sydneyMoment, type FleetlogBadge, type FlTrip, type FlVehicle,
 } from "./rules";
 
@@ -82,7 +82,7 @@ export async function pullFleetlog(
     const run = await prisma.fleetlogRun.create({ data: { kind: who.kind, byId: who.byId ?? null, byName: who.byName ?? null, outcome: "RUNNING" } });
     runId = run.id;
     const done: string[] = [];
-    let trips = 0;
+    let trips = 0, unreadable = 0;
     const finish = async (outcome: "OK" | "FAILED", errorType: string | null) =>
       prisma.fleetlogRun.update({ where: { id: run.id }, data: { outcome, errorType, requests: budget.used, trips, days: done.join(","), finishedAt: deps.now() } });
 
@@ -94,17 +94,19 @@ export async function pullFleetlog(
       const b = sydneyDayBounds(day);
       const ts = await readAll("trips", { from_datetime: b.from, to_datetime: b.to, order: "asc", order_by: "start_datetime" }, budget, deps);
       if (!ts.ok) { await finish("FAILED", ts.type); return { ok: false, type: ts.type, runId, requests: budget.used }; }
-      const read = ts.items.map(readTrip).filter((t): t is FlTrip => !!t);
+      const { trips: read, unreadable: bad } = readTrips(ts.items);
       await saveTrips(read);
       trips += read.length;
+      unreadable += bad;
       const at = deps.now();
-      const complete = at.getTime() > b.endMs;
-      // A complete day is never marked incomplete again by a later read.
+      // FL-001: a day with rows that couldn't be read is never complete (and never shows "No Fleetlog trips").
+      const complete = bad === 0 && at.getTime() > b.endMs;
       const prev = await prisma.fleetlogDay.findUnique({ where: { day } });
-      await prisma.fleetlogDay.upsert({ where: { day }, create: { day, pulledAt: at, trips: read.length, complete }, update: { pulledAt: at, trips: read.length, complete: complete || !!prev?.complete } });
+      const keepComplete = bad === 0 && !!prev?.complete;
+      await prisma.fleetlogDay.upsert({ where: { day }, create: { day, pulledAt: at, trips: read.length, complete, unreadable: bad }, update: { pulledAt: at, trips: read.length, complete: complete || keepComplete, unreadable: bad } });
       done.push(day);
     }
-    await finish("OK", null);
+    await finish("OK", unreadable > 0 ? "UNREADABLE_ROWS" : null);
     return { ok: true, runId, days: done, trips, requests: budget.used };
   } catch (e) {
     // Only the error's NAME - a message could hold anything.
@@ -161,7 +163,9 @@ export async function badgesForRange(from: string, to: string): Promise<Record<s
     select: { id: true, vehicleId: true, date: true, signInAt: true, signOutAt: true },
   });
   if (!signIns.length) return out;
-  const pulled = new Set((await prisma.fleetlogDay.findMany({ where: { day: { gte: from, lte: to } }, select: { day: true } })).map((d) => d.day));
+  const dayRows = await prisma.fleetlogDay.findMany({ where: { day: { gte: from, lte: to } }, select: { day: true, unreadable: true } });
+  const pulled = new Set(dayRows.map((d) => d.day));
+  const unclearDays = new Set(dayRows.filter((d) => d.unreadable > 0).map((d) => d.day));
   const vehicles = await prisma.fleetlogVehicle.findMany({ select: { fleetlogId: true, autoResourceId: true, overrideResourceId: true } });
   const flFor = new Map<string, number[]>();
   for (const v of vehicles) {
@@ -187,7 +191,7 @@ export async function badgesForRange(from: string, to: string): Promise<Record<s
     const lastOut = Math.max(b.endMs, ...group.map((s) => (s.signOutAt ?? new Date(0)).getTime()));
     const winStart = Math.min(b.startMs, ...group.map((s) => s.signInAt.getTime())) - tol, winEnd = lastOut + tol;
     const theirs = trips.filter((t) => fl.includes(t.fleetlogVehicleId) && (t.endAt ?? t.startAt).getTime() >= winStart && t.startAt.getTime() <= winEnd);
-    for (const [id, badge] of badgesFor(group, theirs, new Date(b.endMs))) out[id] = badge;
+    for (const [id, badge] of badgesFor(group, theirs, new Date(b.endMs), MATCH_TOLERANCE_MIN, unclearDays.has(day))) out[id] = badge;
   }
   return out;
 }
@@ -195,12 +199,13 @@ export async function badgesForRange(from: string, to: string): Promise<Record<s
 // ---------- the panel (Managers / Admins) ----------
 export async function fleetlogStatus(now = new Date()) {
   const s = fleetlogSetup();
-  const [lastRun, lastOk, used, vehicles, trucks] = await Promise.all([
+  const [lastRun, lastOk, used, vehicles, trucks, unclear] = await Promise.all([
     prisma.fleetlogRun.findFirst({ orderBy: { startedAt: "desc" } }),
     prisma.fleetlogRun.findFirst({ where: { outcome: "OK" }, orderBy: { startedAt: "desc" }, select: { startedAt: true, kind: true } }),
     monthRequests(now),
     prisma.fleetlogVehicle.findMany({ orderBy: { name: "asc" } }),
     prisma.resource.findMany({ where: { type: "VEHICLE", active: true }, select: { id: true, name: true, identifier: true, ownership: true }, orderBy: { name: "asc" } }),
+    prisma.fleetlogDay.findMany({ where: { unreadable: { gt: 0 }, day: { gte: addDays(sydneyDay(now), -14) } }, orderBy: { day: "desc" }, select: { day: true, unreadable: true } }),
   ]);
   const truckName = new Map(trucks.map((t) => [t.id, t.name]));
   const linked = new Set(vehicles.map(effectiveResource).filter((x): x is string => !!x));
@@ -209,6 +214,8 @@ export async function fleetlogStatus(now = new Date()) {
     lastRun: lastRun ? { kind: lastRun.kind, by: lastRun.byName, at: lastRun.startedAt.toISOString(), outcome: lastRun.outcome, errorType: lastRun.errorType, requests: lastRun.requests, days: lastRun.days ? lastRun.days.split(",") : [] } : null,
     lastOkAt: lastOk?.startedAt.toISOString() ?? null,
     monthRequests: used, monthCap: MONTHLY_CAP, fleetlogMonthlyLimit: 5000,
+    // FL-001: days in the last 2 weeks where Fleetlog sent rows that couldn't be read.
+    unreadable: { rows: unclear.reduce((n, d) => n + d.unreadable, 0), days: unclear.map((d) => d.day) },
     vehicles: vehicles.map((v) => {
       const r = effectiveResource(v);
       return {
@@ -237,7 +244,7 @@ export async function tripsForDay(day: string) {
   const byVehicle = new Map<number, typeof trips>();
   for (const t of trips) byVehicle.set(t.fleetlogVehicleId, [...(byVehicle.get(t.fleetlogVehicleId) ?? []), t]);
   return {
-    day, read: !!pulled, complete: !!pulled?.complete, readAt: pulled?.pulledAt.toISOString() ?? null,
+    day, read: !!pulled, complete: !!pulled?.complete, readAt: pulled?.pulledAt.toISOString() ?? null, unreadable: pulled?.unreadable ?? 0,
     vehicles: [...byVehicle.entries()].map(([fid, ts]) => {
       const v = vehicles.find((x) => x.fleetlogId === fid);
       const r = v ? effectiveResource(v) : null;

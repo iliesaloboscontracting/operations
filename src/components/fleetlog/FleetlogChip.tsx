@@ -7,6 +7,7 @@ const TONE: Record<FleetlogBadge["status"], string> = {
   CHECK: "border-amber-500/50 bg-amber-500/10 text-amber-300",
   NO_TRIPS: "border-amber-500/50 bg-amber-500/10 text-amber-300",
   OPEN: "border-sky-500/40 bg-sky-500/10 text-sky-300",
+  UNCLEAR: "border-gray-500/50 bg-gray-500/10 text-gray-300",
 };
 
 export default function FleetlogChip({ badge, small = false }: { badge?: FleetlogBadge; small?: boolean }) {

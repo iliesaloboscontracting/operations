@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import {
   ALLOWED_PATHS, FleetlogRefused, fleetlogGet, fleetlogRequest, fleetlogSetup, fleetlogUrl, pathAllowed, type FleetlogBudget, type FleetlogFetch,
 } from "./client";
-import { autoMatch, badgesFor, daysToPull, effectiveResource, listOf, readTrip, readVehicle, sydneyDayBounds, truckRego } from "./rules";
+import { autoMatch, badgesFor, daysToPull, effectiveResource, listOf, readTrip, readTrips, readVehicle, sydneyDayBounds, truckRego } from "./rules";
 import { isOperationsAi, mayReadAccountsMarks, mayUseFleetlog } from "./access";
 import { BUILDING_AGENT_EMAIL } from "../session";
 
@@ -208,4 +208,22 @@ test("rule 5: who sees Fleetlog - Managers / Admins, accounts' marks; never Oper
   assert.equal(mayUseFleetlog(u("MANAGER", BUILDING_AGENT_EMAIL)), false, "the Building Agent login is a MANAGER - still refused");
   assert.ok(mayReadAccountsMarks(u("ACCOUNTS")) && mayReadAccountsMarks(u("ADMIN")));
   for (const r of ["MANAGER", "VIEWER", "COORDINATOR", "YARD", "TIMESHEETS", "DIRECTOR"]) assert.equal(mayReadAccountsMarks(u(r)), false, r);
+});
+
+test("FL-001: a date-time with no offset, or a space for the T, isn't read - the row is counted, and the day can't say 'no trips'", () => {
+  const row = (start: string) => ({ id: 7, vehicle: { id: 2 }, start_datetime: start, end_datetime: null, finished: false });
+  assert.equal(readTrip(row("2026-12-08T07:00:00")), null, "no offset (would be the server's local time)");
+  assert.equal(readTrip(row("2026-12-08 07:00:00Z")), null, "space instead of T");
+  assert.equal(readTrip(row("2026-12-08 07:00:00+11:00")), null);
+  assert.equal(readTrip(row("2026-12-08T07:00")), null);
+  assert.ok(readTrip(row("2026-12-08T07:00:00Z")));
+  assert.ok(readTrip(row("2026-12-08T07:00:00.123+11:00")));
+  assert.ok(readTrip(row("2026-12-08T07:00-05:30")));
+  const r = readTrips([row("2026-12-08T07:00:00Z"), row("2026-12-08T07:00:00"), row("2026-12-08 07:00:00Z"), "junk", null]);
+  assert.equal(r.trips.length, 1);
+  assert.equal(r.unreadable, 4);
+  const b = badgesFor([{ id: "a", signInAt: at("06:30"), signOutAt: at("15:20") }], [], dayEnd, 15, true);
+  assert.deepEqual(b.get("a"), { status: "UNCLEAR", text: "Fleetlog data unclear", on: null, off: null }, "a day with unreadable rows never says No Fleetlog trips");
+  const c = badgesFor([{ id: "a", signInAt: at("06:30"), signOutAt: at("15:20") }], [{ startAt: at("06:40"), endAt: at("15:10") }], dayEnd, 15, true);
+  assert.equal(c.get("a")!.status, "CONFIRMED", "trips that were read still match");
 });

@@ -15,12 +15,13 @@ type Status = {
   monthRequests: number;
   monthCap: number;
   fleetlogMonthlyLimit: number;
+  unreadable: { rows: number; days: string[] };
   vehicles: { fleetlogId: number; name: string; licence: string | null; truckId: string | null; truckName: string | null; how: "NOT_OURS" | "OFFICE" | "REGO" | "NONE" }[];
   trucksNotLinked: { id: string; name: string }[];
   trucks: { id: string; name: string }[];
 };
 type Trips = {
-  day: string; read: boolean; complete: boolean; readAt: string | null;
+  day: string; read: boolean; complete: boolean; readAt: string | null; unreadable: number;
   vehicles: { fleetlogId: number; name: string; truck: string | null; trips: { on: string; off: string | null; from: string | null; to: string | null; km: number | null; driveMin: number | null; idleMin: number | null; finished: boolean }[] }[];
 };
 
@@ -88,6 +89,11 @@ export default function FleetlogPanel({ date }: { date: string }) {
         {status.lastRun && <div><dt className="inline text-gray-500">Last read: </dt><dd className="inline text-gray-300">{when(status.lastRun.at)} - {status.lastRun.kind === "REFRESH" ? `Refresh by ${status.lastRun.by ?? "someone"}` : "nightly"}, {status.lastRun.outcome.toLowerCase()}</dd></div>}
         <div><dt className="inline text-gray-500">Requests this month: </dt><dd className="inline text-gray-300">{status.monthRequests} of {status.monthCap} (Fleetlog allows {status.fleetlogMonthlyLimit})</dd></div>
       </dl>
+      {status.unreadable.rows > 0 && (
+        <p className="mt-2 text-xs text-amber-300" data-testid="fleetlog-unreadable">
+          {status.unreadable.rows} row{status.unreadable.rows === 1 ? "" : "s"} from Fleetlog couldn&apos;t be read ({status.unreadable.days.join(", ")}) - those days show &quot;Fleetlog data unclear&quot;, not &quot;No Fleetlog trips&quot;.
+        </p>
+      )}
       {note && <div className="mt-2 rounded-md bg-panel2 px-2 py-1 text-xs text-gray-300">{note}</div>}
       {status.vehicles.length > 0 && (
         <div className="mt-3">
@@ -122,6 +128,7 @@ export default function FleetlogPanel({ date }: { date: string }) {
             <div className="mt-1 space-y-2 text-xs" data-testid="fleetlog-trips">
               {!trips.read && <p className="text-gray-500">This day hasn&apos;t been read from Fleetlog yet.</p>}
               {trips.read && !trips.complete && <p className="text-gray-500">Read during the day ({trips.readAt ? when(trips.readAt) : ""}) - the night&apos;s read completes it.</p>}
+              {trips.read && trips.unreadable > 0 && <p className="text-amber-300">{trips.unreadable} row{trips.unreadable === 1 ? "" : "s"} from Fleetlog couldn&apos;t be read for this day.</p>}
               {trips.read && trips.vehicles.length === 0 && <p className="text-gray-500">No trips.</p>}
               {trips.vehicles.map((v) => (
                 <div key={v.fleetlogId}>

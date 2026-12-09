@@ -3823,6 +3823,7 @@ model FleetlogDay {
   pulledAt DateTime
   trips    Int
   complete Boolean  @default(false)
+  unreadable Int    @default(0) // FL-001: rows Fleetlog sent for the day that couldn't be read - such a day is never complete
 }
 
 // Every pull: when, who (a Refresh) or the nightly read, the outcome, how many requests it used (the month's count

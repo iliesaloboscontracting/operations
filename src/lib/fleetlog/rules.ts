@@ -69,8 +69,10 @@ const text = (v: unknown, max: number): string | null => {
   const t = v.replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁩﻿]/g, " ").replace(/\s+/g, " ").trim();
   return t ? t.slice(0, max) : null;
 };
+// FL-001: a date-time must say which moment it is - an explicit Z or +hh:mm / -hh:mm offset. One without (read as the
+// SERVER's local time) or with a space instead of the T is not read: the row is counted as unreadable instead.
 const when = (v: unknown): Date | null => {
-  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v)) return null;
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/.test(v)) return null;
   const d = new Date(v);
   return Number.isNaN(d.getTime()) ? null : d;
 };
@@ -106,6 +108,13 @@ export function readTrip(t: unknown): FlTrip | null {
   };
 }
 
+// A page of trips: the rows read, and how many rows couldn't be read (FL-001 - a day with any is never "complete" and
+// never shows "No Fleetlog trips").
+export function readTrips(items: unknown[]): { trips: FlTrip[]; unreadable: number } {
+  const trips = items.map(readTrip).filter((t): t is FlTrip => !!t);
+  return { trips, unreadable: items.length - trips.length };
+}
+
 // ---------- our trucks ----------
 export const normRego = (s: string | null | undefined) => (s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 // A truck's rego: its register identifier, or the rego at the end of its name ("Tipper - DD50LV") - as receipts do.
@@ -122,7 +131,8 @@ export const effectiveResource = (v: { autoResourceId: string | null; overrideRe
   v.overrideResourceId === NOT_OURS ? null : v.overrideResourceId ?? v.autoResourceId;
 
 // ---------- matching trips to sign-ins ----------
-export type FleetlogBadge = { status: "CONFIRMED" | "CHECK" | "NO_TRIPS" | "OPEN"; text: string; on: string | null; off: string | null };
+export type FleetlogBadge = { status: "CONFIRMED" | "CHECK" | "NO_TRIPS" | "OPEN" | "UNCLEAR"; text: string; on: string | null; off: string | null };
+export const UNCLEAR_BADGE: FleetlogBadge = { status: "UNCLEAR", text: "Fleetlog data unclear", on: null, off: null };
 export type SignInSpan = { id: string; signInAt: Date; signOutAt: Date | null };
 export type TripSpan = { startAt: Date; endAt: Date | null };
 
@@ -132,8 +142,9 @@ export type TripSpan = { startAt: Date; endAt: Date | null };
 //   both within 15 min -> CONFIRMED "Confirmed by Fleetlog"; else CHECK "Check: Fleetlog truck on 6:42am - off 3:10pm";
 //   no sign-out yet -> OPEN "Fleetlog: truck on 6:42am" (or CHECK if the start is already out by more than 15 min);
 //   no trips -> NO_TRIPS "No Fleetlog trips".
-// `dayEnd` closes an open sign-in's window for sharing trips out.
-export function badgesFor(signIns: SignInSpan[], trips: TripSpan[], dayEnd: Date, tolMin = MATCH_TOLERANCE_MIN): Map<string, FleetlogBadge> {
+// `dayEnd` closes an open sign-in's window for sharing trips out. `unclear` (FL-001): Fleetlog sent rows for that day
+// that couldn't be read, so "no trips" can't be said - "Fleetlog data unclear" instead.
+export function badgesFor(signIns: SignInSpan[], trips: TripSpan[], dayEnd: Date, tolMin = MATCH_TOLERANCE_MIN, unclear = false): Map<string, FleetlogBadge> {
   const out = new Map<string, FleetlogBadge>();
   const tol = tolMin * 60_000;
   const mine = new Map<string, TripSpan[]>(signIns.map((s) => [s.id, []]));
@@ -150,7 +161,7 @@ export function badgesFor(signIns: SignInSpan[], trips: TripSpan[], dayEnd: Date
   }
   for (const s of signIns) {
     const ts = mine.get(s.id)!;
-    if (!ts.length) { out.set(s.id, { status: "NO_TRIPS", text: "No Fleetlog trips", on: null, off: null }); continue; }
+    if (!ts.length) { out.set(s.id, unclear ? UNCLEAR_BADGE : { status: "NO_TRIPS", text: "No Fleetlog trips", on: null, off: null }); continue; }
     const first = new Date(Math.min(...ts.map((t) => t.startAt.getTime())));
     const ends = ts.map((t) => (t.endAt ?? t.startAt).getTime());
     const last = new Date(Math.max(...ends));
