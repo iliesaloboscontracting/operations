@@ -42,7 +42,8 @@ export default {
     t.status(sent, 201, "the supervisor sends a log made from the recording");
 
     // Managers and Admins: the summary says voice, and "What was said" has the words - with the amount taken out.
-    for (const who of ["MANAGER", "ADMIN"]) {
+    // The coordinator sees what the office sees (Ilies, 9 Dec 2026: "He should see what I see").
+    for (const who of ["MANAGER", "ADMIN", "COORDINATOR"]) {
       const r = await c.json(`/api/day-review/site-logs?date=${day}`, who);
       t.status({ status: r.status }, 200, `${who}: Day Review's site logs open`);
       const s = (r.body?.summary ?? []).find((x) => x.jobId === job.id);

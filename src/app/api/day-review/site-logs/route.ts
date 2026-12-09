@@ -13,13 +13,15 @@ import { siteLogsForDate } from "@/lib/dailyLog/store";
 // (budget hours from Estimating) and the raw transcripts of the supervisor's
 // recordings ("What was said", 30 Oct 2026) are for Managers and up only -
 // a Viewer's reply has neither. The all-logs summary is for everyone who
-// sees Day Review. No dollars.
+// sees Day Review. No dollars. The coordinator sees what the office sees (Ilies, 9 Dec 2026: "full access to the
+// day review, including photos for Alex. He should see what I see") - before / after photos (removed ones greyed),
+// transcripts and the hours-vs-budget tables; his reply still goes through viewJson (amounts taken out).
 export const GET = withErrorHandling(async (req: NextRequest) => {
   const denied = await guardOrCoordinator("VIEWER");
   if (denied) return denied;
   const date = req.nextUrl.searchParams.get("date") ?? "";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return NextResponse.json({ error: "date is required" }, { status: 400 });
   const user = await getCurrentUser();
-  const office = !!user && (user.role === "MANAGER" || user.role === "ADMIN");
+  const office = !!user && (user.role === "MANAGER" || user.role === "ADMIN" || user.role === "COORDINATOR");
   return viewJson(await siteLogsForDate(date, new Date(), office));
 });

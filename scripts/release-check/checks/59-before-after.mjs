@@ -118,6 +118,14 @@ export default {
     const gone = (mj?.beforeAfter?.removed ?? []).find((r) => r.id === b1?.id);
     t.ok(gone && gone.phase === "BEFORE" && gone.removedBy && gone.removedAtLabel, "Manager: Day Review lists the removed photo with who removed it and when", JSON.stringify(gone ?? null));
     t.ok(rep.body?.report?.beforeAfter?.removed?.some((r) => r.id === b1?.id), "...and so does the office's daily site report");
+    // The coordinator sees what the office sees (Ilies, 9 Dec 2026): photos, removed ones too.
+    const co = await c.json(`/api/day-review/site-logs?date=${day}`, "COORDINATOR");
+    const cj = (co.body?.jobs ?? []).find((x) => x.jobId === job.id);
+    t.ok(co.status === 200 && (cj?.beforeAfter?.before?.length ?? 0) > 0 && (cj?.beforeAfter?.removed ?? []).some((r) => r.id === b1?.id) && noMoney(co.body), "COORDINATOR: Day Review shows the before / after photos, the removed one too, no dollar figure", co.status);
+    t.status(await c.get(office(a1?.id), "COORDINATOR"), 200, "COORDINATOR: the photo route serves a photo");
+    t.status(await c.get(office(b1?.id), "COORDINATOR"), 200, "COORDINATOR: ...and a removed one (greyed out)");
+    const crep = await c.json(`/api/daily-report/${job.id}`, "COORDINATOR");
+    t.ok(crep.status === 200 && crep.body?.report?.beforeAfter?.removed?.some((r) => r.id === b1?.id), "COORDINATOR: the daily site report has the removed photo too", crep.status);
     t.ok(!drep.body?.report?.beforeAfter?.removed && !JSON.stringify(drep.body ?? {}).includes(b1?.id ?? "-"), "the directors' copy has no removed photos");
     t.status(await c.get(dir(b1?.id), "DIRECTOR"), 404, "...and its photo route won't serve one");
     const vAgain = await c.json(`/api/day-review/site-logs?date=${day}`, "VIEWER");

@@ -48,16 +48,13 @@ test("SEC-BA-004: removed photos only on Manager+ responses - Day Review (office
   assert.match(linkView, /beforeAfterFor\(jobs\.map\(\(j\) => j\.id\), \{ linkId: link\.id \}\)/, "the link's log: shown photos only");
   assert.doesNotMatch(read("./media.ts"), /withRemoved|allowRemoved/, "the link's large-upload replies: shown photos only");
   assert.match(read("./beforeAfterLink.ts"), /beforeAfterFor\(\[jobId\]\)\)/, "the link's add / remove replies: shown photos only");
-  // The coordinator (2 Nov 2026) reads the office's report and photo route too, but like the directors' copy gets
-  // shown photos only - `office` is false for him.
-  const coordinatorNot = /const office = \(await getCurrentUser\(\)\)\?\.role !== "COORDINATOR";/;
+  // The coordinator (2 Nov 2026) reads the office's report and photo route too; since 9 Dec 2026 (Ilies: "He should
+  // see what I see") he gets removed photos as the office does. Still only through those Manager+ / coordinator routes.
   const report = read("../../app/api/daily-report/[jobId]/route.ts");
-  assert.match(report, /guardOrCoordinator\("MANAGER"\)[\s\S]*reportResponse\(\(await paramsP\)\.jobId, \{ removed: office \}\)/, "the office's report (Manager+) asks for them");
-  assert.match(report, coordinatorNot, "...but not for the coordinator");
+  assert.match(report, /guardOrCoordinator\("MANAGER"\)[\s\S]*reportResponse\(\(await paramsP\)\.jobId, \{ removed: true \}\)/, "the office's report (Manager+ and the coordinator) asks for them");
   assert.match(read("../../app/api/directors/daily-report/[jobId]/route.ts"), /reportResponse\(\(await paramsP\)\.jobId\);/, "the directors' copy doesn't");
   const photoRoute = read("../../app/api/day-review/site-logs/before-after/route.ts");
-  assert.match(photoRoute, /guardOrCoordinator\("MANAGER"\)[\s\S]*allowRemoved: office/, "the office's photo route serves a removed photo, Manager+");
-  assert.match(photoRoute, coordinatorNot, "...but not to the coordinator");
+  assert.match(photoRoute, /guardOrCoordinator\("MANAGER"\)[\s\S]*allowRemoved: true/, "the office's photo route serves a removed photo, Manager+ and the coordinator");
   assert.doesNotMatch(read("../../app/api/directors/daily-report/before-after/route.ts"), /allowRemoved/, "the directors' photo route never does");
   assert.doesNotMatch(read("../../app/api/site/[token]/log/photos/route.ts"), /withRemoved|allowRemoved/, "nor the link's");
 });
