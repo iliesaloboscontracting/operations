@@ -4,7 +4,7 @@
 import { prisma } from "../prisma";
 import { budgetLeft, fleetlogGet, fleetlogSetup, realFleetlogFetch, type FleetlogBudget, type FleetlogErrorType, type FleetlogFetch, type FleetlogResult } from "./client";
 import {
-  addDays, autoMatch, badgesFor, daysToPull, effectiveResource, listOf, MAX_429_RETRIES, MAX_PAGES, MATCH_TOLERANCE_MIN, MONTHLY_CAP, NIGHTLY_HOUR,
+  addDays, autoMatch, FINAL_AFTER_MS, badgesFor, daysToPull, effectiveResource, listOf, MAX_429_RETRIES, MAX_PAGES, MATCH_TOLERANCE_MIN, MONTHLY_CAP, NIGHTLY_HOUR,
   NOT_OURS, PAGE_LIMIT, readTrips, readVehicle, REFRESH_GAP_MS, REQUESTS_PER_RUN, RETRY_WAIT_MS, sydneyClock, sydneyDay, sydneyDayBounds, sydneyHour,
   sydneyMoment, type FleetlogBadge, type FlTrip, type FlVehicle,
 } from "./rules";
@@ -100,7 +100,7 @@ export async function pullFleetlog(
       unreadable += bad;
       const at = deps.now();
       // FL-001: a day with rows that couldn't be read is never complete (and never shows "No Fleetlog trips").
-      const complete = bad === 0 && at.getTime() > b.endMs;
+      const complete = bad === 0 && at.getTime() > b.endMs + FINAL_AFTER_MS; // FL-002: final only when read 24 h after it ended
       const prev = await prisma.fleetlogDay.findUnique({ where: { day } });
       const keepComplete = bad === 0 && !!prev?.complete;
       await prisma.fleetlogDay.upsert({ where: { day }, create: { day, pulledAt: at, trips: read.length, complete, unreadable: bad }, update: { pulledAt: at, trips: read.length, complete: complete || keepComplete, unreadable: bad } });
@@ -122,8 +122,8 @@ async function completeDays(today: string) {
   return new Set(rows.map((r) => r.day));
 }
 
-// The nightly read (instrumentation tick): from 3am Sydney, once a day - yesterday plus any of the 7 days before not
-// yet read in full. A failed attempt waits 30 minutes. OFF (no token / FLEETLOG=off): nothing.
+// The nightly read (instrumentation tick): from 3am Sydney, once a day - yesterday and the day before always (FL-002),
+// plus any of the days before that not yet final. A failed attempt waits 30 minutes. OFF (no token / FLEETLOG=off): nothing.
 export async function nightlyFleetlogPull(deps: PullDeps = realDeps()) {
   if (!fleetlogSetup(deps.env).ok) return null;
   const now = deps.now();

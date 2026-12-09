@@ -10,6 +10,10 @@ export const MAX_PAGES = 20; // per list read - 2000 trips a day is far beyond o
 export const REQUESTS_PER_RUN = 80;
 export const MONTHLY_CAP = 3000; // well under Fleetlog's 5000 a month
 export const CATCH_UP_DAYS = 7;
+// FL-002: Fleetlog can still add trips to a day after it ends (late uploads from a truck out of coverage), so a day is
+// final only when it was read at least 24 h after it ended - and yesterday and the day before are always read again.
+export const FINAL_AFTER_MS = 24 * 3_600_000;
+export const ALWAYS_REREAD_DAYS = 2;
 export const NIGHTLY_HOUR = 3; // 3am Sydney: after the 1:30 backup, Xero (2am) and the document index (2:30am)
 export const REFRESH_GAP_MS = 15 * 60_000; // "Refresh now" at most every 15 minutes
 export const RETRY_WAIT_MS = 5_000; // Fleetlog: on 429 pause 5 s, then resend
@@ -183,14 +187,15 @@ export function badgesFor(signIns: SignInSpan[], trips: TripSpan[], dayEnd: Date
   return out;
 }
 
-// Which days a pull reads: the days asked for that aren't complete yet (a day is complete once it was read after it
-// ended), newest first, at most CATCH_UP_DAYS back from `today` (today itself only on a Refresh).
+// Which days a pull reads, newest first, at most CATCH_UP_DAYS back from `today` (today itself only on a Refresh):
+// yesterday and the day before ALWAYS (FL-002), and any older day not yet final (read >= 24 h after it ended, with no
+// unreadable rows).
 export function daysToPull(today: string, complete: Set<string>, opts: { includeToday: boolean }): string[] {
   const out: string[] = [];
   if (opts.includeToday) out.push(today);
   for (let i = 1; i <= CATCH_UP_DAYS; i++) {
     const d = addDays(today, -i);
-    if (!complete.has(d)) out.push(d);
+    if (i <= ALWAYS_REREAD_DAYS || !complete.has(d)) out.push(d);
   }
   return out;
 }

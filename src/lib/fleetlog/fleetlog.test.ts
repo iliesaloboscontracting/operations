@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import {
   ALLOWED_PATHS, FleetlogRefused, fleetlogGet, fleetlogRequest, fleetlogSetup, fleetlogUrl, pathAllowed, type FleetlogBudget, type FleetlogFetch,
 } from "./client";
-import { autoMatch, badgesFor, daysToPull, effectiveResource, listOf, MAX_ID, readTrip, readTrips, readVehicle, sydneyDayBounds, truckRego } from "./rules";
+import { autoMatch, badgesFor, daysToPull, effectiveResource, FINAL_AFTER_MS, listOf, MAX_ID, readTrip, readTrips, readVehicle, sydneyDayBounds, truckRego } from "./rules";
 import { isOperationsAi, mayReadAccountsMarks, mayUseFleetlog } from "./access";
 import { BUILDING_AGENT_EMAIL } from "../session";
 
@@ -196,7 +196,7 @@ test("matching: two drivers on one truck in a day share its trips by time", () =
 });
 
 test("which days a pull reads", () => {
-  assert.deepEqual(daysToPull("2026-12-09", new Set(["2026-12-07", "2026-12-06", "2026-12-05", "2026-12-04", "2026-12-03", "2026-12-02"]), { includeToday: false }), ["2026-12-08"]);
+  assert.deepEqual(daysToPull("2026-12-09", new Set(["2026-12-06", "2026-12-05", "2026-12-04", "2026-12-03", "2026-12-02"]), { includeToday: false }), ["2026-12-08", "2026-12-07"]);
   assert.deepEqual(daysToPull("2026-12-09", new Set(), { includeToday: true }).length, 8);
 });
 
@@ -237,4 +237,12 @@ test("FL-005: ids over 2147483647 (the database's Int) aren't read - the row is 
   assert.equal(readTrip(row(5, 2147483648)), null, "a vehicle id too");
   assert.equal(readVehicle({ id: 2147483648, name: "x" }), null);
   assert.equal(readTrips([row(2147483648, 2), row(9, 2)]).unreadable, 1);
+});
+
+test("FL-002: yesterday and the day before are always read again, even when marked complete", () => {
+  const all = new Set(["2026-12-08", "2026-12-07", "2026-12-06", "2026-12-05", "2026-12-04", "2026-12-03", "2026-12-02"]);
+  assert.deepEqual(daysToPull("2026-12-09", all, { includeToday: false }), ["2026-12-08", "2026-12-07"]);
+  assert.deepEqual(daysToPull("2026-12-09", all, { includeToday: true }), ["2026-12-09", "2026-12-08", "2026-12-07"]);
+  assert.deepEqual(daysToPull("2026-12-09", new Set(["2026-12-05"]), { includeToday: false }), ["2026-12-08", "2026-12-07", "2026-12-06", "2026-12-04", "2026-12-03", "2026-12-02"]);
+  assert.equal(FINAL_AFTER_MS, 24 * 3_600_000);
 });
