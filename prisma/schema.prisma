@@ -3761,3 +3761,84 @@ model PersonPageView {
   @@index([resourceId, createdAt])
   @@index([userId, createdAt])
 }
+
+// Fleetlog (truck GPS), READ ONLY (Ilies, 9 Dec 2026 - CLAUDE.md "the constitution"; src/lib/fleetlog/). Trips are
+// read in from Fleetlog and matched to our trucks by rego, then shown beside the drivers' truck-QR sign-ins as
+// information only - never a change to a sign-in, timesheet, JobActual, hours or cost. Plain ids, nothing deleted.
+// Kept only what the confirm feature needs: no coordinates / positions, no Fleetlog driver.
+
+// One Fleetlog vehicle. autoResourceId = our VEHICLE resource with the same rego (worked out each pull);
+// overrideResourceId = the office's choice ("NONE" = not one of our trucks), its history in FleetlogVehicleEvent.
+model FleetlogVehicle {
+  id                 String    @id @default(cuid())
+  fleetlogId         Int       @unique
+  name               String
+  licence            String?
+  autoResourceId     String?
+  overrideResourceId String?
+  overrideBy         String?
+  overrideAt         DateTime?
+  firstSeenAt        DateTime  @default(now())
+  lastSeenAt         DateTime
+  updatedAt          DateTime  @updatedAt
+}
+
+// The office's mapping changes, append-only: before / after resource id ("NONE" = not ours, null = automatic).
+model FleetlogVehicleEvent {
+  id              String   @id @default(cuid())
+  fleetlogVehicle Int // FleetlogVehicle.fleetlogId
+  before          String?
+  after           String?
+  by              String
+  byId            String?
+  at              DateTime @default(now())
+
+  @@index([fleetlogVehicle, at])
+}
+
+// One Fleetlog trip, by Fleetlog's own id (upserted - an unfinished trip gets its end on a later read).
+model FleetlogTrip {
+  id                String    @id @default(cuid())
+  fleetlogId        Int       @unique
+  fleetlogVehicleId Int // FleetlogVehicle.fleetlogId
+  startAt           DateTime
+  endAt             DateTime?
+  finished          Boolean   @default(false)
+  startAddress      String?
+  endAddress        String?
+  distanceKm        Float?
+  driveSeconds      Int?
+  idleSeconds       Int?
+  firstSeenAt       DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([fleetlogVehicleId, startAt])
+  @@index([startAt])
+}
+
+// Which Sydney days have been read in, so "No Fleetlog trips" is only ever said about a day that was actually read.
+// complete = read after the day had ended (a Refresh's read of today isn't).
+model FleetlogDay {
+  day      String   @id // YYYY-MM-DD, Sydney
+  pulledAt DateTime
+  trips    Int
+  complete Boolean  @default(false)
+}
+
+// Every pull: when, who (a Refresh) or the nightly read, the outcome, how many requests it used (the month's count
+// against Fleetlog's 5000 comes from here), the error TYPE only - never a body, header or token.
+model FleetlogRun {
+  id         String    @id @default(cuid())
+  kind       String // NIGHTLY | REFRESH
+  byId       String?
+  byName     String?
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  outcome    String // RUNNING | OK | FAILED
+  requests   Int       @default(0)
+  trips      Int       @default(0)
+  days       String    @default("") // "2026-12-08,2026-12-07"
+  errorType  String?
+
+  @@index([startedAt])
+}

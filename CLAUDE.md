@@ -565,6 +565,24 @@ business, without becoming unnecessarily complicated.
   Accepted risk (Ilies, 9 Dec 2026): the token belongs to an Admin login, so if it ever leaked it could change Fleetlog
   data; a read-only Fleetlog login would remove that risk if Fleetlog offers one. Before Fleetlog times are used for
   pay, drivers' workplace-surveillance notice (NSW) must cover using tracking to confirm hours.
+  **Built** (9 Dec 2026, branch `fleetlog-readonly`; runbook `docs/fleetlog/FLEETLOG.md`; `src/lib/fleetlog/`):
+  `client.ts` (the only file that names the host - GET only, allow-list, `FLEETLOG_TOKEN`, status + type errors, a
+  per-run 80 / month 3000 request budget), `rules.ts` (Sydney day bounds, readers, rego match, the marks), `store.ts`
+  (the pull, nightly, Refresh, marks, panel), `access.ts` / `guard.ts` (`guardFleetlog` = MANAGER / ADMIN, never the
+  Operations AI login; `guardAccountsFleetlog` = ACCOUNTS / ADMIN). It calls only `vehicles` and `trips`; usage is
+  counted from its own runs (Fleetlog's docs put usage at `applications/usage`, not on the path list - not called).
+  Nightly from 3am Sydney (instrumentation tick): yesterday + any of the 7 days before not read in full; "Refresh now"
+  (Sign-ins page -> Fleetlog panel) at most every 15 min. Additive tables, nothing deleted: `FleetlogVehicle` (by
+  Fleetlog id; `autoResourceId` by rego, `overrideResourceId` the office's choice or `NONE`), `FleetlogVehicleEvent`
+  (append-only), `FleetlogTrip` (upsert by Fleetlog id; times, addresses, km, drive / idle - no coordinates, no
+  driver), `FleetlogDay` (which days were read), `FleetlogRun` (each pull, its requests, outcome, error type). Marks:
+  both ends within 15 min "Confirmed by Fleetlog", else "Check: Fleetlog truck on <on> - off <off>", a read day with
+  no trips "No Fleetlog trips" - on Sign-ins (`/api/fleetlog/signins`), Timesheets (`/api/fleetlog/week`) and
+  accounts' Timesheets (`/api/accounts/timesheets/fleetlog`, marks only); panel `/api/fleetlog`,
+  `/api/fleetlog/trips`, `/api/fleetlog/refresh`, `PUT /api/fleetlog/vehicles/:id`. Token: Ilies runs
+  `scripts/server/set-fleetlog-token.sh` (token on stdin; prints "set" + an 8-character sha256 fingerprint). Unit
+  tests `src/lib/fleetlog/fleetlog.test.ts`; release check `125-fleetlog` (a local fake Fleetlog - never the real
+  API; `FLEETLOG_*` never in the test env).
 - **Daily site log** (LCI phase 1, 25 Oct 2026; Ilies: "yes to all, build";
   `src/lib/dailyLog/`): since 29 Oct 2026 (Ilies "go") **every supervisor**
   (`DAILY_LOG_PILOT_LINKS=all` - every active SUPERVISOR link, plus HANDOVER

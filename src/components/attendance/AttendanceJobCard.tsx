@@ -11,6 +11,8 @@ import { LOCATION_LABEL, locationKind, type LocationKind } from "@/lib/signinHow
 import { breakRuleFor } from "@/lib/dayHours";
 import { unexplained } from "@/lib/absence/rules";
 import { NoShowList } from "./NotInToday";
+import FleetlogChip from "@/components/fleetlog/FleetlogChip";
+import type { FleetlogBadge } from "@/lib/fleetlog/rules";
 
 // The break rule for the page's date, in a few words (lib/dayHours.ts; Ilies 12 Nov 2026: over 4 h from 2 Nov, none for
 // salaried staff; 26 Oct - 1 Nov over 5 h; earlier, a break off each sign-in).
@@ -84,7 +86,9 @@ export default function AttendanceJobCard({
   onChanged,
   filtered = false,
   supervisor,
+  fleetlog,
 }: {
+  fleetlog?: Record<string, FleetlogBadge>; // Fleetlog marks on truck sign-ins (9 Dec 2026, Managers / Admins) - information only
   supervisor?: AttendanceData["supervisor"]; // Managers / Admins: the supervisor's "Approve hours" (18 Nov 2026)
   job: AttendanceJob;
   date: string;
@@ -299,6 +303,7 @@ export default function AttendanceJobCard({
               <div className={canEdit && stillIn.length > 0 ? "pl-6" : ""}>
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-gray-500">
                   <HowChips r={r} />
+                  <FleetlogChip badge={fleetlog?.[r.id]} />
                   {(r.runBy || (r.confirmedBy && r.signInMethod === "POSTER")) && (
                     <span>
                       {r.runBy && r.runBy}

@@ -30,6 +30,7 @@ export async function register() {
     const { watchBucketUsage } = await import("./lib/media/usage");
     const { backupWatchTick } = await import("./lib/backupWatchTick");
     const { handoverTick } = await import("./lib/handover/store");
+    const { nightlyFleetlogPull } = await import("./lib/fleetlog/store");
     setInterval(() => {
       // Xero (read-only, G3): once a day from 2am Sydney, after the backup. Does nothing until set up and connected.
       nightlyXeroSync().catch((e) => console.error("xero nightly", e instanceof Error ? e.message : "failed"));
@@ -86,6 +87,10 @@ export async function register() {
       // New jobs to set up (1 Dec 2026): the laptop task drops the hand-over folder scan in the inbox; read it again only
       // when the file changed (a stat a minute). Read-only on the inbox. HANDOVER_SYNC=off stops it.
       handoverTick().catch((e) => console.error("handover sync", e instanceof Error ? e.message : "failed"));
+      // Fleetlog (truck GPS), READ ONLY (9 Dec 2026): from 3am Sydney once a day (after the 1:30 backup, Xero at 2am and
+      // the document index at 2:30am), yesterday's trips plus any of the 7 days before not read in full - GET only,
+      // through lib/fleetlog/client.ts. Nothing without FLEETLOG_TOKEN; FLEETLOG=off stops it. The error's NAME only.
+      nightlyFleetlogPull().catch((e) => console.error("fleetlog nightly", e instanceof Error ? e.name : "failed"));
     }, 60_000);
   }
 }

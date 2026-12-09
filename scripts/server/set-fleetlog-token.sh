@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Fleetlog (truck GPS), READ ONLY (9 Dec 2026, Ilies - CLAUDE.md "the constitution", rule 4) - the SERVER step that
+# puts Ilies's Fleetlog personal token into the app's .env as FLEETLOG_TOKEN. Runbook: docs/fleetlog/FLEETLOG.md.
+#
+# Never run from the app folder on the server (/srv/operations/app belongs to the `operations` user - IR-001). From the
+# Operations folder on the laptop, in Windows PowerShell:
+#
+#   1. put the git-tracked copy where only root can change it (cmd's `<` sends the file byte for byte):
+#      cmd /c "ssh -i %USERPROFILE%\.ssh\lobos_ops_lightsail ubuntu@52.64.25.179 sudo install -o root -g root -m 700 /dev/stdin /root/set-fleetlog-token.sh < scripts\server\set-fleetlog-token.sh"
+#   2. copy the token in Fleetlog (Account Settings -> Personal tokens), then send it from the clipboard:
+#      Get-Clipboard | ssh -i $env:USERPROFILE\.ssh\lobos_ops_lightsail ubuntu@52.64.25.179 sudo bash /root/set-fleetlog-token.sh
+#
+# The token comes in on stdin only (never an argument - arguments show in `ps` and shell history). It:
+#   1. tidies it (a byte-order mark, CR / LF and spaces PowerShell adds are dropped) and checks it looks like a token;
+#   2. keeps a root-only copy of the .env as it was (/root/env-history/, never pruned);
+#   3. writes FLEETLOG_TOKEN into /srv/operations/app/.env (same owner, mode 600, every other line checked still there);
+#   4. restarts operations (down a few seconds - outside site hours).
+# It prints "set" and a fingerprint (the first 8 characters of the token's sha256) - never the token. Claude never sees,
+# types, prints, logs or stores the token. Rotate = run step 2 again with the new token. Off = FLEETLOG=off in the .env.
+set -euo pipefail
+set +x
+umask 077
+
+OPS_ENV=/srv/operations/app/.env
+HISTORY=/root/env-history
+STAMP="$(date +%Y%m%d-%H%M%S)"
+
+if [ "$(id -u)" -ne 0 ]; then echo "Run it with sudo." >&2; exit 1; fi
+[ -f "$OPS_ENV" ] || { echo "$OPS_ENV not found." >&2; exit 1; }
+command -v sha256sum >/dev/null || { echo "sha256sum is missing." >&2; exit 1; }
+if [ -t 0 ]; then echo "Send the token on stdin (Get-Clipboard | ssh ... sudo bash /root/set-fleetlog-token.sh) - nothing changed." >&2; exit 1; fi
+
+# At most 8 KB from stdin; drop a UTF-8 / UTF-16 byte-order mark, NULs, CR, LF, tabs and spaces.
+TOKEN="$(head -c 8192 | LC_ALL=C sed -e '1s/^\xEF\xBB\xBF//' -e '1s/^\xFF\xFE//' | LC_ALL=C tr -d '\000\r\n\t ')"
+if ! printf '%s' "$TOKEN" | LC_ALL=C grep -Eq '^[A-Za-z0-9._~+/=-]{20,4096}$'; then
+  unset TOKEN
+  echo "That doesn't look like a Fleetlog token (20-4096 letters, digits and . _ ~ + / = -) - nothing changed." >&2
+  exit 1
+fi
+
+# ---- file handling (the same as scripts/server/set-intake-relay.sh) ----
+TMPS=()
+cleanup() { if [ "${#TMPS[@]}" -gt 0 ]; then rm -f "${TMPS[@]}"; fi; }
+trap cleanup EXIT
+
+fail() { echo "$1 - stopped." >&2; exit 1; }
+
+count_lines() {
+  local n rc=0
+  n="$(grep -c '' "$1")" || rc=$?
+  [ "$rc" -le 1 ] || fail "Couldn't read $1"
+  printf '%s' "$n"
+}
+
+names_in() {
+  local rc=0 out
+  out="$(grep -oE '^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=' "$1")" || rc=$?
+  [ "$rc" -le 1 ] || fail "Couldn't read $1"
+  [ -n "$out" ] || return 0
+  printf '%s\n' "$out" | sed -E 's/^[[:space:]]*(export[[:space:]]+)?//; s/=$//' | sort -u
+}
+
+keep_copy() {
+  local file="$1" label="$2"
+  [ -f "$file" ] || return 0
+  mkdir -p "$HISTORY"
+  chmod 700 "$HISTORY"
+  cp -p "$file" "$HISTORY/$label-$STAMP"
+  chown root:root "$HISTORY/$label-$STAMP"
+  chmod 600 "$HISTORY/$label-$STAMP"
+}
+
+set_var() {
+  local file="$1" name="$2" value="$3" dir tmp rc before removed after want n missing
+  local pattern="^[[:space:]]*(export[[:space:]]+)?${name}="
+  dir="$(dirname "$file")"
+  tmp="$(mktemp "$dir/.env.fleetlog.XXXXXX")"
+  TMPS+=("$tmp")
+  before="$(count_lines "$file")"
+  rc=0; removed="$(grep -c -E "$pattern" "$file")" || rc=$?
+  [ "$rc" -le 1 ] || fail "Couldn't read $file"
+  rc=0; grep -v -E "$pattern" "$file" > "$tmp" || rc=$?
+  [ "$rc" -le 1 ] || fail "Couldn't read $file"
+  if [ -s "$tmp" ] && [ -n "$(tail -c 1 "$tmp")" ]; then printf '\n' >> "$tmp"; fi
+  chown --reference="$file" "$tmp"
+  printf '%s=%s\n' "$name" "$value" >> "$tmp"
+  chmod 600 "$tmp"
+  after="$(count_lines "$tmp")"
+  want=$((before - removed + 1))
+  [ "$after" -eq "$want" ] || fail "$file: expected $want lines, got $after - not changed"
+  missing=""
+  while IFS= read -r n; do
+    if [ -z "$n" ] || [ "$n" = "$name" ]; then continue; fi
+    grep -Eq "^[[:space:]]*(export[[:space:]]+)?${n}=" "$tmp" || missing="$missing $n"
+  done < <(names_in "$file")
+  [ -z "$missing" ] || fail "$file: these would be lost:$missing - not changed"
+  mv -f "$tmp" "$file"
+}
+# ---- end of file handling ----
+
+FP="$(printf '%s' "$TOKEN" | sha256sum | cut -c1-8)"
+keep_copy "$OPS_ENV" operations-env
+set_var "$OPS_ENV" FLEETLOG_TOKEN "$TOKEN"
+unset TOKEN
+
+if grep -Eq '^[[:space:]]*FLEETLOG=["]?off' "$OPS_ENV"; then
+  echo "Note: FLEETLOG=off is set in $OPS_ENV - Fleetlog stays OFF until that line is removed."
+fi
+
+systemctl restart operations
+sleep 3
+echo "operations: $(systemctl is-active operations || true)"
+stat -c '%n  %U:%G  %a' "$OPS_ENV"
+echo "set - Fleetlog token fingerprint $FP (sha256, first 8). Copy of the old .env: $HISTORY/operations-env-$STAMP"
+exit 0

@@ -42,6 +42,9 @@ export default function AccountsTimesheetsPage() {
     const d = await res.json();
     setData(d);
     shown(d.weekStart);
+    // Fleetlog marks on truck sign-ins (9 Dec 2026, read only) - information only, never part of the export.
+    const fl = await apiFetch(`/api/accounts/timesheets/fleetlog?week=${d.weekStart}`).catch(() => null);
+    if (fl?.ok) { const b = await fl.json(); setData((x) => (x && x.weekStart === b.weekStart ? { ...x, fleetlog: b.badges ?? {} } : x)); }
   }, [week, shown]);
   useEffect(() => {
     if (ready) load();
