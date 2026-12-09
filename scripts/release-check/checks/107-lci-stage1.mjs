@@ -190,8 +190,10 @@ export default {
       const until = plus(7);
       t.status(await post(S.hire.id, "COORDINATOR", { action: "DISMISS", kind: "FALSE_ALARM", reason: "rc" }), 403, "COORDINATOR: false alarm refused");
       t.status(await post(S.hire.id, "COORDINATOR", { action: "ACKNOWLEDGE" }), 403, "COORDINATOR: acknowledge refused");
-      t.status(await post(S.gap.id, "COORDINATOR", { action: "RESOLVE", note: "rc" }), 404, "COORDINATOR: another kind - not found");
-      t.status(await post(S.idle.id, "COORDINATOR", { action: "RESOLVE", note: "rc" }), 404, "COORDINATOR: a commercial one - not found");
+      // Since 10 Dec 2026 (Ilies: Alex works the board as a Manager) his board card lets him mark Done / Snooze any
+      // Operations-screen item (coordinatorBoardMayAct) - never a Directors-screen one, and never "false alarm".
+      t.status(await post(S.dir.id, "COORDINATOR", { action: "RESOLVE", note: "rc" }), 404, "COORDINATOR: a Directors-screen one - not found");
+      t.status(await post(S.idle.id, "COORDINATOR", { action: "DISMISS", kind: "FALSE_ALARM", reason: "rc" }), 403, "COORDINATOR: false alarm on a board-card item refused");
       t.status(await c.get(`/api/findings/${S.hire.id}`, "COORDINATOR"), 404, "COORDINATOR: no detail view");
       // LS-001: his snooze is at most 14 days; nobody's goes past 90 or to a date that doesn't exist.
       const tooFar = await post(S.hire.id, "COORDINATOR", { action: "DISMISS", kind: "ACCEPTED_RISK", until: plus(15), reason: "rc" });
@@ -229,7 +231,7 @@ export default {
     // (7) Where it sits (source).
     const read = (rel) => { try { return readFileSync(path.join(c.p.appDir, rel), "utf8"); } catch { return ""; } };
     const board = read("src/components/Board.tsx"), coord = read("src/app/coordinator/page.tsx");
-    t.ok(/<PrestartToday enabled=\{canEdit\} \/>[\s\S]{0,400}\{canEdit && \([\s\S]{0,120}<NeedsAttentionCard variant="board" \/>/.test(board), "the board: under Pre-starts today, Managers / Admins only (source)");
+    t.ok(/<PrestartToday enabled=\{canEdit(?:Board)?\} \/>[\s\S]{0,600}\{canEdit(?:Board)? && \([\s\S]{0,160}<NeedsAttentionCard variant="board" \/>/.test(board), "the board: under Pre-starts today, Managers / Admins (+ the coordinator's board since 10 Dec) only (source)");
     t.ok(/coordinatorOnly && <div[^>]*><NeedsAttentionCard variant="coordinator" \/>/.test(coord), "the coordinator page: his For you card (source)");
     // (8)
     t.ok(netLines(c) === net0, "no outbound call during the check");
