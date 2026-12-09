@@ -675,6 +675,28 @@ export default {
         t.status(await c.post(dApi, "OWNER", down(nf4?.classEventId ?? null, "owner")), 201, "...and the owner can class it not notifiable");
         const nf5 = (await c.json(`/api/directors/incidents/${iid2}`, "OWNER")).body?.incident;
         t.status(await c.post(dApi, "COORDINATOR", { s36: ["NONE"], s37: ["ELECTRIC_SHOCK"], shockSource: "MAINS", reason: `RC back to notifiable ${tag}`, basedOn: nf5?.classEventId ?? null }), 201, "...(left notifiable for the checks below)");
+        // IL-015: "SafeWork involved" = NOTIFIED, a REFERENCE or an INSPECTOR who attended - made-up notifiable reports.
+        const mkNf = async (n) => (await db.incidentReport.create({ data: {
+          number: ((await db.incidentReport.aggregate({ _max: { number: true } }))._max.number ?? 0) + 1, jobId: J.id, projectId: P.id, day: c.today, projectName: P.name, jobNo: null,
+          type: "INJURY", treatment: "MEDICAL", bodyPart: "Head", occurredAt: new Date(Date.now() - 3_600_000), location: `RC IL-015 ${n}`, people: JSON.stringify([]), others: null,
+          whatHappened: `RC made-up IL-015 report ${n}`, immediateAction: "First aid", witnesses: null, serious: true, notifiable: true, promptShown: true, safeworkCalled: "TOLD",
+          supervisorName: S.name, resourceId: S.id, siteLinkId: L.handover.id, linkKind: "HANDOVER",
+          form: "LAW_2026_12", lawClass: "NOTIFIABLE", lawReasons: JSON.stringify(["SERIOUS_INJURY"]), s36Items: JSON.stringify(["HEAD"]), s37Items: "[]", injuredKeys: "[]",
+        } })).id;
+        const minorBody = (who) => ({ s36: ["NONE"], s37: ["NONE"], treatment: "FIRST_AID", reason: `RC not serious after all (${who}) ${tag}`, basedOn: null });
+        const refId = await mkNf("reference");
+        t.status(await c.post(`/api/directors/incidents/${refId}/regulator`, "OWNER", { kind: "REFERENCE", text: `RC-REF-${tag}` }), 201, "IL-015: a notifiable report with only a reference number recorded");
+        const coRef = await c.post(`/api/directors/incidents/${refId}/class`, "COORDINATOR", minorBody("coordinator"));
+        const coRefBody = await coRef.json().catch(() => null);
+        t.ok(coRef.status === 403 && coRefBody?.error === "Only Ilies or a director can change this - SafeWork has been told.", "IL-015: ...the COORDINATOR can't class it not notifiable (403, same words)", `${coRef.status} ${JSON.stringify(coRefBody)}`);
+        t.status(await c.post(`/api/directors/incidents/${refId}/class`, "DIRECTOR", minorBody("director")), 201, "...a DIRECTOR can");
+        const refD = (await c.json(`/api/directors/incidents/${refId}`, "OWNER")).body?.incident;
+        t.ok(refD?.kind === "MINOR" && /\nNotifiable: To be confirmed$/.test(refD.email?.body ?? ""), "...and its email says To be confirmed", JSON.stringify({ k: refD?.kind, e: refD?.email?.body }));
+        const insId = await mkNf("inspector");
+        t.status(await c.post(`/api/directors/incidents/${insId}/regulator`, "OWNER", { kind: "INSPECTOR", yes: false }), 201, "IL-015: a notifiable report with only \"no inspector attended\"");
+        t.status(await c.post(`/api/directors/incidents/${insId}/class`, "COORDINATOR", minorBody("coordinator")), 201, "...the COORDINATOR can class it not notifiable (SafeWork not involved)");
+        const insD = (await c.json(`/api/directors/incidents/${insId}`, "OWNER")).body?.incident;
+        t.ok(insD?.kind === "MINOR" && /\nNotifiable: No$/.test(insD.email?.body ?? ""), "...its email says No", JSON.stringify(insD?.email?.body ?? ""));
         // The coordinator updates the follow-up and attaches the PDF too (Ilies, 9 Dec 2026: "yes, he can update them too").
         t.status(await c.post(`/api/directors/incidents/${iid3}/events`, "COORDINATOR", { kind: "INVESTIGATION", note: "RC coordinator spoke to the builder", from: "OPEN" }), 201, "the COORDINATOR adds a follow-up note");
         const ev = await db.incidentEvent.findFirst({ where: { incidentId: iid3 }, orderBy: { createdAt: "desc" } });

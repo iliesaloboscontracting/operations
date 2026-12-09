@@ -1265,13 +1265,14 @@ business, without becoming unnecessarily complicated.
   conditional on the newest class change the page saw (`basedOn`, 409), 16 KB, kill switch `INCIDENT_RECLASS=off`
   (503). Append-only `IncidentClassEvent` (who, when, why); the **newest RECLASS decides the class everywhere** (list,
   page, print, email, the SafeWork record); the report row is never changed and the page shows "Sent as ..." and each
-  change. Old-form reports can be classed. **IL-010 (Ilies approved 9 Dec 2026, option A):** once a NOTIFIED
-  regulator entry exists, a RECLASS to not notifiable is the owner's (isOwner) or a DIRECTOR's only - the COORDINATOR
+  change. Old-form reports can be classed. **IL-010 (Ilies approved 9 Dec 2026, option A) + IL-015:** once SafeWork
+  is involved (`safeworkInvolved` - any regulator entry that is NOTIFIED, a REFERENCE, or an INSPECTOR with yes), a
+  RECLASS to not notifiable is the owner's (isOwner) or a DIRECTOR's only - the COORDINATOR
   gets 403 "Only Ilies or a director can change this - SafeWork has been told."; other changes are unchanged. A
   recorded SafeWork notification never disappears: the regulator history (read-only, no new entries - 409) and the
   phone's stored answer (old YES / NOT_YET / NOT_NEEDED as stored, or TOLD / NOT_TOLD) show whatever the class, with
-  "Classed not notifiable on <date> by <name> - record kept"; such a report's email says "Notifiable: To be confirmed",
-  never "No". Changed to NOTIFIABLE -> the notifiable push (same people, same words) the
+  "Classed not notifiable on <date> by <name> - record kept"; a report with SafeWork involved but classed not
+  notifiable now emails "Notifiable: To be confirmed", never "No" (the same `safeworkInvolved` test). Changed to NOTIFIABLE -> the notifiable push (same people, same words) the
   first time only (never if it was sent notifiable or changed to it before; nothing when the alert switches are off).
   **"Possibly notifiable - check" (IL-003):** on the office list and page ONLY (never the report body, print, email,
   push or site link) when the class is NOT_NOTIFIABLE and the treatment is a doctor / clinic or lost time, or beyond

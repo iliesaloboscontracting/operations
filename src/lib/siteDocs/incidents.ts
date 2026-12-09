@@ -271,7 +271,7 @@ export async function incidentDetail(id: string): Promise<IncidentDetailDTO | nu
     for (const e of history) current[e.kind] = e; // the newest of each kind wins
     regulator = { current, history };
   }
-  const hasNotified = regRows.some((e) => e.kind === "NOTIFIED");
+  const hasNotified = regRows.some(safeworkInvolved);
   let recordKept: string | null = null;
   if (!base.notifiable && (regRows.length || d.safeworkCalled)) {
     const down = [...evs].reverse().find((e) => e.kind === "RECLASS" && e.lawClass !== "NOTIFIABLE");
@@ -291,7 +291,7 @@ export async function incidentDetail(id: string): Promise<IncidentDetailDTO | nu
     s36: s36.map((k) => ({ key: k, label: s36Label(k) })), s37: s37.map((k) => ({ key: k, label: s37Label(k) })),
     lawSections: base.kind === "OLD_FORM" ? "" : lawSections({ treatment: eff.treatment, s36, s37: eff.counted }),
     regulator, regulatorOpen: base.notifiable, recordKept,
-    // IL-010(c): SafeWork told (a NOTIFIED entry) but classed not notifiable now -> "To be confirmed", never "No".
+    // IL-010(c) / IL-015: SafeWork involved (safeworkInvolved) but classed not notifiable now -> "To be confirmed", never "No".
     email: incidentEmail({ number: base.number, site, occurredAt: base.occurredAt, injured, notifiable: base.kind === "OLD_FORM" ? null : base.notifiable ? true : hasNotified ? null : false }),
     sentAs: {
       classLabel: classLabelOf(reportKind(d), jsonList(d.lawReasons ?? "[]"), countedS37(jsonList(d.s37Items ?? "[]"), d.shockSource)), treatmentLabel: treatmentLabel(d.treatment, !d.form),
@@ -308,6 +308,10 @@ export async function incidentDetail(id: string): Promise<IncidentDetailDTO | nu
 // IL-010(b) (Ilies chose option A, 9 Dec 2026): once SafeWork has been told (a NOTIFIED entry), changing the report to
 // not notifiable is for the owner or a DIRECTOR only - the coordinator gets 403. Other changes are unchanged.
 export const DOWNGRADE_DENIED = "Only Ilies or a director can change this - SafeWork has been told.";
+// IL-015 (Ilies approved 9 Dec 2026): "SafeWork involved" - any regulator entry that shows SafeWork knows: NOTIFIED, a
+// REFERENCE number, or an INSPECTOR who attended (yes). One test, used by both the downgrade block above and the
+// email's "To be confirmed" (incidentDetail).
+export const safeworkInvolved = (e: { kind: string; yes: boolean | null }) => e.kind === "NOTIFIED" || e.kind === "REFERENCE" || (e.kind === "INSPECTOR" && e.yes === true);
 export async function reclassify(id: string, who: { id: string; name: string; email?: string | null; role?: string | null }, body: Record<string, unknown>): Promise<{ classEventId: string; kind: ReportKind } | Fail> {
   if (!reclassOn()) return { error: "Changing the class is switched off for now.", status: 503 };
   if (typeof id !== "string" || !ID.test(id)) return { error: "not found", status: 404 };
@@ -330,7 +334,8 @@ export async function reclassify(id: string, who: { id: string; name: string; em
     const shockSource = p.kind === "CHECKED" ? before.shockSource : p.shockSource;
     const law = classifyIncident(p.kind === "CHECKED" ? { treatment, s36: before.s36, s37: before.s37, shockSource } : { treatment, s36: p.s36, s37: p.s37, shockSource });
     if (p.kind === "RECLASS" && law.cls !== "NOTIFIABLE" && !(isOwner(who.email) || who.role === "DIRECTOR")) {
-      if (await prisma.incidentRegulatorEvent.count({ where: { incidentId: id, kind: "NOTIFIED" } })) return { error: DOWNGRADE_DENIED, status: 403 };
+      const reg = await prisma.incidentRegulatorEvent.findMany({ where: { incidentId: id }, select: { kind: true, yes: true } });
+      if (reg.some(safeworkInvolved)) return { error: DOWNGRADE_DENIED, status: 403 };
     }
     let made: { id: string };
     try {
