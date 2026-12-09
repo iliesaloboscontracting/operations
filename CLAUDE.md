@@ -1156,8 +1156,14 @@ business, without becoming unnecessarily complicated.
   "Management told?" Yes / Not yet (keys TOLD / NOT_TOLD in `safeworkCalled`; the old YES / NOT_YET / NOT_NEEDED are
   refused on new reports, and an old report shows its stored SafeWork answer as stored); **no SafeWork phone number
   anywhere on the link**; the office's regulator record is unchanged. NOT_NOTIFIABLE (first aid, a doctor visit, lost time on their own)
-  carries no SafeWork wording anywhere - "Handled in-house". Every electric shock is notifiable until Ilies decides
-  otherwise (ELV / static). Stored: `form` = LAW_2026_12, `lawClass`, `lawReasons`, `s36Items`, `s37Items` (nullable).
+  carries no SafeWork wording anywhere - "Handled in-house". **Electric shock (Ilies, 9 Dec 2026: "add mains battery
+  etc"):** when "Electric shock" is ticked the phone asks "What was the power source?" (required, checked on the
+  server): Mains power (240 V / 415 V, a lead, plug or corded tool) / Battery or low voltage (cordless tool, 12-50 V) /
+  Static / Don't know (`shockSource`, nullable, on the report and on each class change). Mains or Don't know: the shock
+  counts (NOTIFIABLE). Battery / low voltage or Static: kept as ticked but doesn't count on its own - the class comes
+  from the other answers - and the office list shows "Possibly notifiable - check" (SafeWork NSW guidance: static and
+  extra-low-voltage shocks are generally not notifiable; the WHS Regulation 2025 text couldn't be fetched - see
+  `incidentLaw.ts`). A report from before the question (no answer) still counts its shock. Stored: `form` = LAW_2026_12, `lawClass`, `lawReasons`, `s36Items`, `s37Items` (nullable).
   **IL-002 (Ilies approved 9 Dec 2026):** a report from the old form (those fields null) shows its old labels and is
   NOT classed under the law until reclassified: the page says "Old form - not classed under the law; reclassify to
   confirm", the email "Notifiable: To be confirmed", no SafeWork box / answer / regulator record (409) - its stored

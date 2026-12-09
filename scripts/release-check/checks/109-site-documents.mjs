@@ -488,7 +488,10 @@ export default {
       t.status((await inc(L.sup, { s36: undefined })).status, 400, "the s36 question not answered");
       t.status((await inc(L.sup, { s37: ["NONE", "ELECTRIC_SHOCK"] })).status, 400, "\"None of these\" with another tick");
       t.status((await inc(L.sup, { type: "DANGEROUS" })).status, 400, "a dangerous incident that doesn't say which");
-      t.status((await inc(L.sup, { type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"] })).status, 400, "an electric shock without the SafeWork box shown");
+      t.status((await inc(L.sup, { type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], shockSource: "UNKNOWN" })).status, 400, "an electric shock without the SafeWork box shown");
+      const noSrc = await inc(L.sup, { type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], promptShown: true, safeworkCalled: "TOLD" });
+      t.ok(noSrc.status === 400 && /power source/.test(noSrc.body?.error ?? ""), "an electric shock without its power source", JSON.stringify(noSrc.body ?? null));
+      t.status((await inc(L.sup, { type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], shockSource: "BATTERY", promptShown: true, safeworkCalled: "TOLD" })).status, 400, "...or with one that isn't on the list");
       t.status((await inc(L.sup, { type: "INJURY", treatment: "ADMITTED", bodyPart: "Hand", promptShown: true })).status, 400, "admitted to hospital without the SafeWork answer");
       t.status((await inc(L.sup, { people: [aOther.id] })).status, 400, "a person not signed in on this job");
       t.status((await inc(L.sup, { whatHappened: "Broke the client's door, about $2,000" })).status, 400, "a $ amount");
@@ -523,13 +526,25 @@ export default {
         t.ok(po.status === 302 && /no-store/.test(po.headers.get("cache-control") ?? ""), "the owner opens the photo (a no-store redirect)", `${po.status}`);
         t.status(await c.get(`/api/directors/incidents/${iid}/photo/${photoId}`, "MANAGER"), 403, "a Manager can't");
       }
-      const i2 = await inc(L.handover, { type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], promptShown: true, safeworkCalled: "NOT_TOLD", whatHappened: `RC shock words ${tag}: tingle from a lead` });
+      const i2 = await inc(L.handover, { type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], shockSource: "MAINS", promptShown: true, safeworkCalled: "NOT_TOLD", whatHappened: `RC shock words ${tag}: tingle from a lead` });
       t.status(i2.status, 201, "an electric shock with the SafeWork box shown and answered (hand-over link)");
       const row2 = await db.incidentReport.findFirst({ where: { number: Number((i2.body?.incident?.number ?? "INC-0").slice(4)) } });
       t.ok(row2?.notifiable === true && row2.promptShown === true && row2.safeworkCalled === "NOT_TOLD" && row2.linkKind === "HANDOVER", "the prompt and the answer (Management told? Not yet) are recorded");
-      t.status((await inc(L.handover, { type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], promptShown: true, safeworkCalled: "NOT_NEEDED" })).status, 400, "...the old SafeWork answers aren't taken on a new report");
+      t.status((await inc(L.handover, { type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], shockSource: "MAINS", promptShown: true, safeworkCalled: "NOT_NEEDED" })).status, 400, "...the old SafeWork answers aren't taken on a new report");
       t.ok(row2?.lawClass === "NOTIFIABLE" && row2.lawReasons === JSON.stringify(["DANGEROUS_INCIDENT"]) && row2.s37Items === JSON.stringify(["ELECTRIC_SHOCK"]) && row2.s36Items === "[]", "NOTIFIABLE - dangerous incident (electric shock), stored with its answers");
+      t.ok(row2?.shockSource === "MAINS", "...with its power source (mains)");
       const iid2 = row2?.id ?? "-";
+      // A battery (low voltage) shock doesn't count on its own: not notifiable, no red box - and the office marker shows.
+      const i6 = await inc(L.handover, { type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], shockSource: "LOW_VOLTAGE", promptShown: true, safeworkCalled: "TOLD" });
+      const row6 = await db.incidentReport.findFirst({ where: { number: Number((i6.body?.incident?.number ?? "INC-0").slice(4)) } });
+      t.ok(i6.status === 201 && row6?.lawClass === "NOT_NOTIFIABLE" && row6.promptShown === false && row6.safeworkCalled === null && row6.shockSource === "LOW_VOLTAGE" && row6.s37Items === JSON.stringify(["ELECTRIC_SHOCK"]),
+        "a battery / low-voltage shock: kept as ticked, NOT_NOTIFIABLE, no box", JSON.stringify({ s: i6.status, c: row6?.lawClass }));
+      const d6 = (await c.json(`/api/directors/incidents/${row6?.id}`, "OWNER")).body?.incident;
+      t.ok(d6?.kind === "MINOR" && d6.possiblyNotifiable === true && d6.shockSourceLabel === "Battery or low voltage (cordless tool, 12-50 V)" && d6.classWords === "", "...the office sees its power source and Possibly notifiable - check", JSON.stringify({ k: d6?.kind, p: d6?.possiblyNotifiable }));
+      t.status(await c.post(`/api/directors/incidents/${row6?.id}/class`, "OWNER", { s36: ["NONE"], s37: ["ELECTRIC_SHOCK"], reason: "RC it was the lead after all", basedOn: null }), 400, "...a reclassification asks the power source too");
+      t.status(await c.post(`/api/directors/incidents/${row6?.id}/class`, "OWNER", { s36: ["NONE"], s37: ["ELECTRIC_SHOCK"], shockSource: "MAINS", reason: "RC it was the lead after all", basedOn: null }), 201, "...reclassified as a mains shock");
+      const d6b = (await c.json(`/api/directors/incidents/${row6?.id}`, "OWNER")).body?.incident;
+      t.ok(d6b?.kind === "NOTIFIABLE" && d6b.classWords === "dangerous incident (electric shock)" && d6b.shockSource === "MAINS", "...then it's notifiable (electric shock)", JSON.stringify({ k: d6b?.kind }));
       // A lost-time injury is NOT notifiable by the law: no box, no answer kept even when the phone sends one.
       const i3 = await inc(L.handover, { type: "INJURY", treatment: "LOST_TIME", bodyPart: "Knee", promptShown: true, safeworkCalled: "YES", people: [], others: "RC Hurt Person (RC Co)\nRC Fine Person (RC Co)", injured: ["O:0"] });
       t.status(i3.status, 201, "a lost-time injury is sent");

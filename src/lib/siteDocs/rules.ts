@@ -18,7 +18,7 @@ import { assertNoMoney } from "../moneyGuard";
 import { UNSAFE_TEXT } from "../unsafeText";
 import { linkLabel, stripMoney } from "../dailyLog/money";
 import { LIMITS as VARIATION_LIMITS, allocateNumber, isUniqueClash, line, lines } from "../variations/rules";
-import { REGULATOR_KINDS, classWords, classifyIncident, otherLines, readLawList, type LawClass, type RegulatorInput, type RegulatorKind } from "./incidentLaw";
+import { REGULATOR_KINDS, classWords, classifyIncident, otherLines, readLawList, readShockSource, type LawClass, type RegulatorInput, type RegulatorKind } from "./incidentLaw";
 
 export { allocateNumber, isUniqueClash, line, lines };
 
@@ -435,6 +435,8 @@ export type IncidentInput = {
   s36: string[]; s37: string[]; lawClass: LawClass; lawReasons: string[];
   // IL-005: who was injured - "P:<crew id>" (one of people) or "O:<n>" (the n-th line of others).
   injured: string[];
+  // The electric shock's power source (null when no shock was ticked).
+  shockSource: string | null;
 };
 // "2026-11-25T14:30" (Sydney) -> a Date, via the caller's converter (lib/shiftTimes.ts fromSydneyLocal on the server).
 export const FORM_UPDATED = "This form was updated - reload the page and fill it in again.";
@@ -474,7 +476,10 @@ export function parseIncident(b: Record<string, unknown>, now: Date, fromLocal: 
   const s37 = readLawList(b.s37, "s37");
   if ("error" in s37) return s37;
   if (b.type === "DANGEROUS" && s37.length === 0) return { error: "Which dangerous incident was it? Tick it in the list." };
-  const law = classifyIncident({ treatment: b.treatment as string, s36, s37 });
+  // Electric shock: the power source (required when ticked; incidentLaw.ts SHOCK_SOURCES).
+  const shockSource = readShockSource(s37, b.shockSource);
+  if (shockSource && typeof shockSource === "object") return shockSource;
+  const law = classifyIncident({ treatment: b.treatment as string, s36, s37, shockSource });
   const serious = law.s36.length > 0; // the old column: something in the s36 list (or a death) was ticked
   const notifiable = law.cls === "NOTIFIABLE";
   const promptShown = notifiable && b.promptShown === true;
@@ -503,7 +508,7 @@ export function parseIncident(b: Record<string, unknown>, now: Date, fromLocal: 
   return {
     jobId: b.jobId, type: b.type as string, treatment: b.treatment as string, bodyPart: b.bodyPart as string, occurredAt: when, location,
     people, others: others || null, whatHappened, immediateAction, witnesses: witnesses || null, serious, notifiable, promptShown, safeworkCalled, photoIds, signature: b.signature,
-    s36: law.s36, s37: law.s37, lawClass: law.cls, lawReasons: law.reasons, injured,
+    s36: law.s36, s37: law.s37, lawClass: law.cls, lawReasons: law.reasons, injured, shockSource,
   };
 }
 
@@ -557,7 +562,7 @@ export function parseRegulator(b: Record<string, unknown>, now: Date, fromLocal:
 // hidden characters). A "Dangerous incident" still says which one.
 // IL-003: kind CHECKED = "checked - not notifiable" (why only; the class is unchanged).
 export const RECLASS_KINDS = ["RECLASS", "CHECKED"] as const;
-export type ReclassInput = { kind: (typeof RECLASS_KINDS)[number]; treatment: string | null; s36: string[]; s37: string[]; reason: string };
+export type ReclassInput = { kind: (typeof RECLASS_KINDS)[number]; treatment: string | null; s36: string[]; s37: string[]; shockSource: string | null; reason: string };
 export const reclassOn = (env: Record<string, string | undefined> = process.env) => (env.INCIDENT_RECLASS ?? "").trim().toLowerCase() !== "off";
 export function parseReclass(b: Record<string, unknown>, type: string): ReclassInput | Err {
   const kind = b.kind === undefined ? "RECLASS" : b.kind;
@@ -567,7 +572,7 @@ export function parseReclass(b: Record<string, unknown>, type: string): ReclassI
   if (reason.length < 3) return { error: "Say why (a few words)." };
   if (reason.length > 300) return { error: "Why - at most 300 characters." };
   if (hasMoney(reason)) return { error: MONEY_REFUSED };
-  if (kind === "CHECKED") return { kind: "CHECKED", treatment: null, s36: [], s37: [], reason };
+  if (kind === "CHECKED") return { kind: "CHECKED", treatment: null, s36: [], s37: [], shockSource: null, reason };
   let treatment: string | null = null;
   if (b.treatment !== undefined && b.treatment !== null && b.treatment !== "") {
     if (!TREATMENTS.some((t) => t.key === b.treatment)) return { error: "Pick the treatment." };
@@ -578,7 +583,9 @@ export function parseReclass(b: Record<string, unknown>, type: string): ReclassI
   const s37 = readLawList(b.s37, "s37");
   if ("error" in s37) return s37;
   if (type === "DANGEROUS" && s37.length === 0) return { error: "Which dangerous incident was it? Tick it in the list." };
-  return { kind: kind as ReclassInput["kind"], treatment, s36, s37, reason };
+  const shockSource = readShockSource(s37, b.shockSource);
+  if (shockSource && typeof shockSource === "object") return shockSource;
+  return { kind: kind as ReclassInput["kind"], treatment, s36, s37, shockSource, reason };
 }
 
 // ---------- the owner's phone alert (decision 4) ----------

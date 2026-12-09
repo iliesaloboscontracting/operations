@@ -18,7 +18,7 @@ import { isOwner, OWNER_EMAIL } from "@/lib/owner";
 import { BUILDING_AGENT_EMAIL } from "@/lib/session";
 import { PRINT_CSS } from "@/lib/siteDocs/browser";
 import { EVENT_KINDS, EVENT_LABEL, TREATMENTS, mayOpenIncidents } from "@/lib/siteDocs/rules";
-import { NONE_OF_THESE, REGULATOR_KINDS, S36_ITEMS, S37_ITEMS, classifyIncident, incidentMailto, type RegulatorKind } from "@/lib/siteDocs/incidentLaw";
+import { NONE_OF_THESE, REGULATOR_KINDS, S36_ITEMS, S37_ITEMS, SHOCK_SOURCES, classifyIncident, incidentMailto, type RegulatorKind } from "@/lib/siteDocs/incidentLaw";
 import type { IncidentDetailDTO, IncidentRowDTO, RegulatorEntryDTO } from "@/lib/siteDocs/incidents";
 import type { IncidentFileDTO } from "@/lib/siteDocs/incidentFiles";
 import type { SignRequestDTO } from "@/lib/siteDocs/incidentSign";
@@ -172,6 +172,7 @@ export function IncidentDetail({ id, back }: { id: string; back: string }) {
               ["Treatment", d.treatmentLabel],
               ["Body part", d.bodyPart],
               ...(old ? [] : [["Involved any of these?", tickList(d.s36)], ["Did any of these happen?", tickList(d.s37)]] as [string, string][]),
+              ...(d.shockSourceLabel ? [["Electric shock - power source", d.shockSourceLabel]] as [string, string][] : []),
               ["Classification", notifiable ? `Notifiable incident - ${d.classWords}` : old ? "Sent on the old form (before 9 Dec 2026) - shown as stored" : "Handled in-house"],
               ...(d.reclassified ? [
                 ["Sent as", `${d.sentAs.classLabel}\nTreatment: ${d.sentAs.treatmentLabel}${d.sentAs.s36.length || d.sentAs.s37.length ? `\nTicked: ${[...d.sentAs.s36, ...d.sentAs.s37].join("; ")}` : ""}`],
@@ -340,17 +341,19 @@ function ClassForm({ d, onChanged }: { d: IncidentDetailDTO; onChanged: () => vo
   const [s36, setS36] = useState<string[]>(keys(d.s36));
   const [s37, setS37] = useState<string[]>(keys(d.s37));
   const [treatment, setTreatment] = useState<string>(d.treatment);
+  const [shock, setShock] = useState<string>(d.shockSource ?? "");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { setS36(keys(d.s36)); setS37(keys(d.s37)); setTreatment(d.treatment); }, [d.classEventId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setS36(keys(d.s36)); setS37(keys(d.s37)); setTreatment(d.treatment); setShock(d.shockSource ?? ""); }, [d.classEventId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shockTicked = s37.includes("ELECTRIC_SHOCK");
   const real = (xs: string[]) => xs.filter((x) => x !== NONE_OF_THESE);
   const toggle = (set: (f: (xs: string[]) => string[]) => void, key: string) => set((xs) => key === NONE_OF_THESE ? (xs.includes(key) ? [] : [key])
     : xs.includes(key) ? xs.filter((x) => x !== key) : [...xs.filter((x) => x !== NONE_OF_THESE), key]);
-  const willBe = treatment && TREATMENTS.some((t) => t.key === treatment) ? classifyIncident({ treatment, s36: real(s36), s37: real(s37) }).cls : null;
+  const willBe = treatment && TREATMENTS.some((t) => t.key === treatment) && (!shockTicked || shock) ? classifyIncident({ treatment, s36: real(s36), s37: real(s37), shockSource: shockTicked ? shock : null }).cls : null;
   async function save() {
     setBusy(true); setError(null);
-    const r = await apiFetch(`/api/directors/incidents/${d.id}/class`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ s36, s37, treatment, reason, basedOn: d.classEventId }) });
+    const r = await apiFetch(`/api/directors/incidents/${d.id}/class`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ s36, s37, shockSource: shockTicked ? shock : null, treatment, reason, basedOn: d.classEventId }) });
     setBusy(false);
     if (!r.ok) { const m = await serverErrorMessage(r, "Couldn't change it."); if (r.status === 409) onChanged(); return setError(m); }
     setReason(""); setOpen(false); onChanged();
@@ -377,6 +380,12 @@ function ClassForm({ d, onChanged }: { d: IncidentDetailDTO; onChanged: () => vo
           <List items={S36_ITEMS} on={s36} set={setS36} />
           <div className="mt-2 text-xs font-semibold text-gray-300">Did any of these happen?</div>
           <List items={S37_ITEMS} on={s37} set={setS37} />
+          {shockTicked && (
+            <select className="mt-2 w-full rounded-lg border border-edge bg-panel2 px-2.5 py-1.5 text-sm text-gray-200" value={shock} onChange={(e) => setShock(e.target.value)} aria-label="Electric shock - power source">
+              <option value="">What was the power source?</option>
+              {SHOCK_SOURCES.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
+            </select>
+          )}
           <textarea className="mt-2 min-h-[60px] w-full rounded-lg border border-edge bg-panel2 px-2.5 py-1.5 text-sm text-gray-200" maxLength={300} placeholder="Why (e.g. the doctor's visit turned into an admission)" value={reason} onChange={(e) => setReason(e.target.value)} />
           {willBe && <p className="mt-1 text-xs text-gray-400">It will be: <span className="font-semibold">{willBe === "NOTIFIABLE" ? "Notifiable" : "Handled in-house"}</span></p>}
           {error && <p className="mt-1 text-xs text-red-400">{error}</p>}

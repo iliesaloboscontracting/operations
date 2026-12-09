@@ -8,7 +8,7 @@ import MediaUpload from "./MediaUpload";
 import SignaturePad from "./SignaturePad";
 import { card, h2, input, primary } from "./CrewSignOn";
 import { BODY_PARTS, INCIDENT_TYPES, LIMITS, MANAGEMENT_ANSWERS, MANAGEMENT_PROMPT, TREATMENTS } from "@/lib/siteDocs/rules";
-import { NONE_OF_THESE, S36_ITEMS, S37_ITEMS, classifyIncident, otherLines } from "@/lib/siteDocs/incidentLaw";
+import { NONE_OF_THESE, S36_ITEMS, S37_ITEMS, SHOCK_SOURCES, classifyIncident, isShockSource, otherLines } from "@/lib/siteDocs/incidentLaw";
 import type { LinkJobDTO, LinkViewDTO } from "@/lib/siteDocs/store";
 
 // The incident report on the supervisor's phone (Ilies, 25 Nov 2026): drop-downs for the type, treatment and body part,
@@ -45,6 +45,7 @@ export default function IncidentForm({ api, view, job, onCancel, onSent }: { api
   const [s36, setS36] = useState<string[]>([]); // [] = not answered yet; ["NONE"] = none of these
   const [s37, setS37] = useState<string[]>([]);
   const [injured, setInjured] = useState<string[]>([]); // IL-005: "P:<crew id>" / "O:<line>" ticked "Injured?"
+  const [shock, setShock] = useState(""); // the electric shock's power source (SHOCK_SOURCES), asked when it's ticked
   const [safework, setSafework] = useState("");
   const [photos, setPhotos] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -62,12 +63,12 @@ export default function IncidentForm({ api, view, job, onCancel, onSent }: { api
         const crewIds = new Set(job.crew.map((c) => c.id));
         setType(str(d.type)); setTreatment(str(d.treatment)); setBodyPart(str(d.bodyPart)); if (str(d.when)) setWhen(str(d.when));
         setLocation(str(d.location)); setPeople(strs(d.people).filter((x) => crewIds.has(x))); setOthers(str(d.others)); setWhat(str(d.what));
-        setAction(str(d.action)); setWitnesses(str(d.witnesses)); setS36(strs(d.s36)); setS37(strs(d.s37)); setSafework(MANAGEMENT_ANSWERS.some((a) => a.key === d.safework) ? str(d.safework) : ""); setPhotos(strs(d.photos)); setInjured(strs(d.injured));
+        setAction(str(d.action)); setWitnesses(str(d.witnesses)); setS36(strs(d.s36)); setS37(strs(d.s37)); setSafework(MANAGEMENT_ANSWERS.some((a) => a.key === d.safework) ? str(d.safework) : ""); setPhotos(strs(d.photos)); setInjured(strs(d.injured)); setShock(isShockSource(d.shock) ? d.shock : "");
       }
     } catch { /* no draft, or this browser keeps none */ }
     setRestored(true);
   }, [draftKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const draftJson = JSON.stringify({ v: 1, type, treatment, bodyPart, when, location, people, others, what, action, witnesses, s36, s37, safework, photos, injured });
+  const draftJson = JSON.stringify({ v: 1, type, treatment, bodyPart, when, location, people, others, what, action, witnesses, s36, s37, safework, photos, injured, shock });
   useEffect(() => {
     if (!restored || sent.current) return;
     try { window.sessionStorage.setItem(draftKey, draftJson); } catch { /* full or off - typing still works */ }
@@ -77,7 +78,8 @@ export default function IncidentForm({ api, view, job, onCancel, onSent }: { api
   const othersList = otherLines(others);
   const injuredNow = injured.filter((k) => (k.startsWith("P:") ? people.includes(k.slice(2)) : /^O:\d+$/.test(k) && Number(k.slice(2)) < othersList.length));
   const tickInjured = (k: string) => setInjured((xs) => (xs.includes(k) ? xs.filter((x) => x !== k) : [...xs, k]));
-  const notifiable = classifyIncident({ treatment, s36: real(s36), s37: real(s37) }).cls === "NOTIFIABLE";
+  const shockTicked = s37.includes("ELECTRIC_SHOCK");
+  const notifiable = classifyIncident({ treatment, s36: real(s36), s37: real(s37), shockSource: shockTicked ? shock || "UNKNOWN" : null }).cls === "NOTIFIABLE";
   // Tick one: "None of these" stands alone; any other tick clears it.
   const toggle = (set: (f: (xs: string[]) => string[]) => void, key: string) => set((xs) => key === NONE_OF_THESE ? (xs.includes(key) ? [] : [key])
     : xs.includes(key) ? xs.filter((x) => x !== key) : [...xs.filter((x) => x !== NONE_OF_THESE), key]);
@@ -85,6 +87,7 @@ export default function IncidentForm({ api, view, job, onCancel, onSent }: { api
   const missing = !type ? "Pick the type." : !treatment ? "Pick the treatment (None if there was none)." : !bodyPart ? "Pick the body part (Not applicable if none)."
     : s36.length === 0 ? "Did it involve any of these? Tick them, or None of these." : s37.length === 0 ? "Did any of these happen? Tick them, or None of these."
     : type === "DANGEROUS" && real(s37).length === 0 ? "Which dangerous incident was it? Tick it in the list."
+    : shockTicked && !shock ? "What was the power source? Pick one (Don't know is fine)."
     : !when ? "When did it happen?" : location.trim().length < 2 ? "Where on site?" : what.trim().length < 10 ? "What happened? A few words at least."
     : action.trim().length < 2 ? "What was done straight away?" : notifiable && !safework ? "Management told? Yes or Not yet." : uploading ? "Wait for the photos to finish sending."
     : !sig ? "Sign it as the supervisor." : null;
@@ -94,7 +97,7 @@ export default function IncidentForm({ api, view, job, onCancel, onSent }: { api
     setBusy(true); setError(null);
     const body = {
       jobId: job.id, type, treatment, bodyPart, occurredAt: when, location, people, others, whatHappened: what, immediateAction: action, witnesses,
-      s36, s37, injured: injuredNow, promptShown: notifiable, safeworkCalled: notifiable ? safework : null, photoIds: photos.map((p) => mediaIdOf(p)).filter(Boolean), signature: sig,
+      s36, s37, shockSource: shockTicked ? shock : null, injured: injuredNow, promptShown: notifiable, safeworkCalled: notifiable ? safework : null, photoIds: photos.map((p) => mediaIdOf(p)).filter(Boolean), signature: sig,
     };
     const r = await fetch(`${api}/documents/incident`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
     setBusy(false);
@@ -130,6 +133,20 @@ export default function IncidentForm({ api, view, job, onCancel, onSent }: { api
         <h2 className={h2}>3. Did any of these happen?</h2>
         <p className="mb-2 text-xs text-gray-400">Even if nobody was hurt. Tick every one that fits - or None of these.</p>
         <TickList items={[...S37_ITEMS.map((i) => ({ key: i.key, label: i.label })), { key: NONE_OF_THESE, label: "None of these" }]} on={s37} toggle={(k) => toggle(setS37, k)} />
+        {shockTicked && (
+          <div className="mt-3">
+            <p className="mb-2 text-sm font-semibold text-gray-200">What was the power source?</p>
+            <div className="space-y-2" role="radiogroup" aria-label="What was the power source?">
+              {SHOCK_SOURCES.map((s) => (
+                <button key={s.key} type="button" role="radio" aria-checked={shock === s.key} onClick={() => setShock(s.key)}
+                  className={`flex min-h-[3.25rem] w-full items-center gap-3 rounded-xl border px-3 py-2 text-left text-sm font-semibold ${shock === s.key ? "border-brand-500 bg-brand-600/25 text-white" : "border-edge bg-panel2 text-gray-300"}`}>
+                  <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${shock === s.key ? "border-brand-400 bg-brand-500 text-white" : "border-gray-500"}`}>{shock === s.key && <Check size={16} />}</span>
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       <section className={card}>

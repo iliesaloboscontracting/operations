@@ -17,7 +17,7 @@ import { linkLabel } from "../dailyLog/money";
 import { readSignature } from "./checks";
 import { crewOf, docJob, jsonList, overCap, serial } from "./store";
 import {
-  LAW_FORM, classWords, classifyIncident, incidentEmail, lawSections, otherLines, possiblyNotifiable, notifiableAlertsOn, regulatorLabel, s36Label, s37Label,
+  LAW_FORM, classWords, classifyIncident, countedS37, incidentEmail, lawSections, otherLines, possiblyNotifiable, shockCounts, shockSourceLabel, notifiableAlertsOn, regulatorLabel, s36Label, s37Label,
   type LawClass, type RegulatorKind,
 } from "./incidentLaw";
 import {
@@ -67,7 +67,7 @@ export async function sendIncident(link: ResolvedLink, body: Record<string, unkn
           people: JSON.stringify(people.map(({ key: _k, ...x }) => x)), others: p.others, whatHappened: p.whatHappened, immediateAction: p.immediateAction,
           witnesses: p.witnesses, serious: p.serious, notifiable: p.notifiable, promptShown: p.promptShown, safeworkCalled: p.safeworkCalled,
           photoIds: JSON.stringify(p.photoIds), supervisorName: link.person.name.slice(0, 80), resourceId: link.person.id, siteLinkId: link.id, linkKind: link.kind,
-          form: LAW_FORM, lawClass: p.lawClass, lawReasons: JSON.stringify(p.lawReasons), s36Items: JSON.stringify(p.s36), s37Items: JSON.stringify(p.s37),
+          form: LAW_FORM, lawClass: p.lawClass, lawReasons: JSON.stringify(p.lawReasons), s36Items: JSON.stringify(p.s36), s37Items: JSON.stringify(p.s37), shockSource: p.shockSource,
           injuredKeys: JSON.stringify(p.injured.map((k) => (k.startsWith("P:") ? `P${p.people.indexOf(k.slice(2))}` : `O${k.slice(2)}`))),
           signature: { create: { png: sig.png, bytes: sig.bytes, sha256: sig.sha256 } },
         },
@@ -95,10 +95,10 @@ export async function sendIncident(link: ResolvedLink, body: Record<string, unkn
 // as "Notifiable incident INC-0004. Open the report." with no site; if even that is refused, the owner-only alert.
 export async function alertIncident(id: string): Promise<number> {
   if (!siteDocsOn()) return 0;
-  const d = await prisma.incidentReport.findUnique({ where: { id }, select: { id: true, number: true, projectName: true, supervisorName: true, form: true, lawClass: true, lawReasons: true, s37Items: true } });
+  const d = await prisma.incidentReport.findUnique({ where: { id }, select: { id: true, number: true, projectName: true, supervisorName: true, form: true, lawClass: true, lawReasons: true, s37Items: true, shockSource: true } });
   if (!d) return 0;
   if (d.form && d.lawClass === "NOTIFIABLE" && notifiableAlertsOn()) {
-    const sent = await pushNotifiable({ id: d.id, number: d.number, projectName: d.projectName, reasons: jsonList(d.lawReasons ?? "[]"), s37: jsonList(d.s37Items ?? "[]") });
+    const sent = await pushNotifiable({ id: d.id, number: d.number, projectName: d.projectName, reasons: jsonList(d.lawReasons ?? "[]"), s37: countedS37(jsonList(d.s37Items ?? "[]"), d.shockSource) });
     if (sent !== null) return sent;
   }
   return ownerAlert(d);
@@ -140,8 +140,10 @@ export type IncidentRowDTO = {
   classEventId: string | null; reclassified: boolean;
   // IL-003: "Possibly notifiable - check" - the office's list and page only (never the print, email, push or link).
   possiblyNotifiable: boolean;
+  // Electric shock - the power source in force (key + words), null when no shock is ticked.
+  shockSource: string | null; shockSourceLabel: string | null;
 };
-export type ClassEntryDTO = { kind: string; classLabel: string; treatmentLabel: string; s36: string[]; s37: string[]; reason: string; by: string; at: string };
+export type ClassEntryDTO = { kind: string; classLabel: string; treatmentLabel: string; s36: string[]; s37: string[]; shockSource: string | null; reason: string; by: string; at: string };
 export type RegulatorEntryDTO = { id: string; kind: RegulatorKind; label: string; at: string | null; text: string | null; yes: boolean | null; by: string; recordedAt: string };
 export type IncidentDetailDTO = IncidentRowDTO & {
   bodyPart: string; location: string; people: { name: string; company: string | null; staff: boolean }[]; others: string | null;
@@ -158,37 +160,46 @@ export type IncidentDetailDTO = IncidentRowDTO & {
   regulator: { current: Partial<Record<RegulatorKind, RegulatorEntryDTO>>; history: RegulatorEntryDTO[] } | null;
   email: { subject: string; body: string }; // the "Email summary" - plain code, no recipient
   // IL-001: what the phone sent (kept as sent) and every change since, oldest first.
-  sentAs: { classLabel: string; treatmentLabel: string; s36: string[]; s37: string[] };
+  sentAs: { classLabel: string; treatmentLabel: string; s36: string[]; s37: string[]; shockSource: string | null };
   classHistory: ClassEntryDTO[];
 };
 const ROW = {
   id: true, number: true, day: true, occurredAt: true, projectName: true, jobNo: true, type: true, treatment: true, notifiable: true, safeworkCalled: true,
-  supervisorName: true, createdAt: true, form: true, lawClass: true, lawReasons: true, s36Items: true, s37Items: true, bodyPart: true,
+  supervisorName: true, createdAt: true, form: true, lawClass: true, lawReasons: true, s36Items: true, s37Items: true, bodyPart: true, shockSource: true,
 } as const;
 type Row = {
   id: string; number: number; day: string; occurredAt: Date; projectName: string; jobNo: string | null; type: string; treatment: string; notifiable: boolean;
   safeworkCalled: string | null; supervisorName: string; createdAt: Date; form: string | null; lawClass: string | null; lawReasons: string | null;
-  s36Items: string | null; s37Items: string | null; bodyPart: string;
+  s36Items: string | null; s37Items: string | null; bodyPart: string; shockSource: string | null;
 };
 type ClassEv = {
-  id: string; kind: string; treatment: string; s36Items: string; s37Items: string; lawClass: string; lawReasons: string; reason: string; byName: string; createdAt: Date;
+  id: string; kind: string; treatment: string; s36Items: string; s37Items: string; lawClass: string; lawReasons: string; shockSource: string | null; reason: string; byName: string; createdAt: Date;
 };
 // The class in force: the newest RECLASS event, else what was sent (the law form's class; the old form has none).
-type Effective = { kind: ReportKind; cls: LawClass | null; reasons: string[]; s36: string[]; s37: string[]; treatment: string; lastEventId: string | null; reclass: ClassEv | null };
+// s37 = what's ticked; counted = the ticks that count (a battery / low voltage or static shock doesn't).
+type Effective = {
+  kind: ReportKind; cls: LawClass | null; reasons: string[]; s36: string[]; s37: string[]; counted: string[]; shockSource: string | null; treatment: string;
+  lastEventId: string | null; reclass: ClassEv | null;
+};
 const lawClassOf = (x: string | null): LawClass | null => (x === "NOTIFIABLE" || x === "NOT_NOTIFIABLE" ? x : null);
 export function effectiveClass(r: Row, evs: ClassEv[]): Effective {
   const last = evs.length ? evs[evs.length - 1] : null;
   const re = [...evs].reverse().find((e) => e.kind === "RECLASS") ?? null;
   if (re) {
     const cls = lawClassOf(re.lawClass);
-    return { kind: cls === "NOTIFIABLE" ? "NOTIFIABLE" : "MINOR", cls, reasons: jsonList(re.lawReasons), s36: jsonList(re.s36Items), s37: jsonList(re.s37Items), treatment: re.treatment, lastEventId: last?.id ?? null, reclass: re };
+    const s37 = jsonList(re.s37Items);
+    return {
+      kind: cls === "NOTIFIABLE" ? "NOTIFIABLE" : "MINOR", cls, reasons: jsonList(re.lawReasons), s36: jsonList(re.s36Items), s37, counted: countedS37(s37, re.shockSource),
+      shockSource: re.shockSource, treatment: re.treatment, lastEventId: last?.id ?? null, reclass: re,
+    };
   }
+  const s37 = jsonList(r.s37Items ?? "[]");
   return {
-    kind: reportKind(r), cls: r.form ? lawClassOf(r.lawClass) : null, reasons: jsonList(r.lawReasons ?? "[]"), s36: jsonList(r.s36Items ?? "[]"), s37: jsonList(r.s37Items ?? "[]"),
-    treatment: r.treatment, lastEventId: last?.id ?? null, reclass: null,
+    kind: reportKind(r), cls: r.form ? lawClassOf(r.lawClass) : null, reasons: jsonList(r.lawReasons ?? "[]"), s36: jsonList(r.s36Items ?? "[]"), s37,
+    counted: countedS37(s37, r.shockSource), shockSource: r.shockSource, treatment: r.treatment, lastEventId: last?.id ?? null, reclass: null,
   };
 }
-const CLASS_EV = { id: true, kind: true, treatment: true, s36Items: true, s37Items: true, lawClass: true, lawReasons: true, reason: true, byName: true, createdAt: true } as const;
+const CLASS_EV = { id: true, kind: true, treatment: true, s36Items: true, s37Items: true, lawClass: true, lawReasons: true, shockSource: true, reason: true, byName: true, createdAt: true } as const;
 async function classEventsOf(ids: string[]): Promise<Map<string, ClassEv[]>> {
   const ev = ids.length ? await prisma.incidentClassEvent.findMany({ where: { incidentId: { in: ids } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { ...CLASS_EV, incidentId: true } }) : [];
   const by = new Map<string, ClassEv[]>();
@@ -209,9 +220,10 @@ const row = (r: Row, status: IncidentStatus, evs: ClassEv[]): IncidentRowDTO => 
     id: r.id, number: incidentNo(r.number), day: r.day, occurredAt: r.occurredAt.toISOString(), project: r.projectName, jobNo: r.jobNo, type: r.type, typeLabel: typeLabel(r.type),
     treatment: e.treatment, treatmentLabel: treatmentLabel(e.treatment, e.kind === "OLD_FORM"), notifiable, safework: notifiable ? safeworkLabel(r.safeworkCalled) : "-",
     supervisor: r.supervisorName, sentAt: r.createdAt.toISOString(), status, statusLabel: STATUS_LABEL[status],
-    kind: e.kind, lawClass: e.cls, classWords: e.kind === "NOTIFIABLE" ? classWords({ reasons: e.reasons, s37: e.s37 }) : "",
+    kind: e.kind, lawClass: e.cls, classWords: e.kind === "NOTIFIABLE" ? classWords({ reasons: e.reasons, s37: e.counted }) : "",
     classEventId: e.lastEventId, reclassified: !!e.reclass,
-    possiblyNotifiable: possiblyNotifiable({ cls: e.cls, treatment: e.treatment, bodyPart: r.bodyPart, hasClassEvents: evs.length > 0 }),
+    possiblyNotifiable: possiblyNotifiable({ cls: e.cls, treatment: e.treatment, bodyPart: r.bodyPart, hasClassEvents: evs.length > 0, shockNotCounted: e.s37.includes("ELECTRIC_SHOCK") && !shockCounts(e.shockSource) }),
+    shockSource: e.s37.includes("ELECTRIC_SHOCK") ? e.shockSource : null, shockSourceLabel: e.s37.includes("ELECTRIC_SHOCK") ? shockSourceLabel(e.shockSource) : null,
   };
 };
 async function statusesOf(ids: string[]) {
@@ -265,16 +277,16 @@ export async function incidentDetail(id: string): Promise<IncidentDetailDTO | nu
     serious: d.serious, injured, phoneReportedPromptShown: d.promptShown, photoIds: jsonList(d.photoIds), linkKind: d.linkKind, hasSignature: !!d.signature,
     events: events.map((e) => ({ kind: e.kind, label: EVENT_LABEL[e.kind as EventKind] ?? e.kind, status: STATUS_LABEL[e.status as IncidentStatus] ?? e.status, note: e.note, by: e.byName, at: e.createdAt.toISOString() })),
     s36: s36.map((k) => ({ key: k, label: s36Label(k) })), s37: s37.map((k) => ({ key: k, label: s37Label(k) })),
-    lawSections: base.kind === "OLD_FORM" ? "" : lawSections({ treatment: eff.treatment, s36, s37 }),
+    lawSections: base.kind === "OLD_FORM" ? "" : lawSections({ treatment: eff.treatment, s36, s37: eff.counted }),
     regulator,
     email: incidentEmail({ number: base.number, site, occurredAt: base.occurredAt, injured, notifiable: base.kind === "OLD_FORM" ? null : base.notifiable }),
     sentAs: {
-      classLabel: classLabelOf(reportKind(d), jsonList(d.lawReasons ?? "[]"), jsonList(d.s37Items ?? "[]")), treatmentLabel: treatmentLabel(d.treatment, !d.form),
-      s36: jsonList(d.s36Items ?? "[]").map(s36Label), s37: jsonList(d.s37Items ?? "[]").map(s37Label),
+      classLabel: classLabelOf(reportKind(d), jsonList(d.lawReasons ?? "[]"), countedS37(jsonList(d.s37Items ?? "[]"), d.shockSource)), treatmentLabel: treatmentLabel(d.treatment, !d.form),
+      s36: jsonList(d.s36Items ?? "[]").map(s36Label), s37: jsonList(d.s37Items ?? "[]").map(s37Label), shockSource: shockSourceLabel(d.shockSource),
     },
     classHistory: evs.map((e) => ({
-      kind: e.kind, classLabel: classLabelOf(e.lawClass === "NOTIFIABLE" ? "NOTIFIABLE" : "MINOR", jsonList(e.lawReasons), jsonList(e.s37Items)), treatmentLabel: treatmentLabel(e.treatment),
-      s36: jsonList(e.s36Items).map(s36Label), s37: jsonList(e.s37Items).map(s37Label), reason: e.reason, by: e.byName, at: e.createdAt.toISOString(),
+      kind: e.kind, classLabel: classLabelOf(e.lawClass === "NOTIFIABLE" ? "NOTIFIABLE" : "MINOR", jsonList(e.lawReasons), countedS37(jsonList(e.s37Items), e.shockSource)), treatmentLabel: treatmentLabel(e.treatment),
+      s36: jsonList(e.s36Items).map(s36Label), s37: jsonList(e.s37Items).map(s37Label), shockSource: shockSourceLabel(e.shockSource), reason: e.reason, by: e.byName, at: e.createdAt.toISOString(),
     })),
   };
 }
@@ -297,12 +309,14 @@ export async function reclassify(id: string, who: { id: string; name: string }, 
       return { error: "There's nothing to check on this report.", status: 409 };
     }
     const treatment = p.kind === "CHECKED" ? before.treatment : p.treatment ?? before.treatment;
-    const law = classifyIncident(p.kind === "CHECKED" ? { treatment, s36: before.s36, s37: before.s37 } : { treatment, s36: p.s36, s37: p.s37 });
+    const shockSource = p.kind === "CHECKED" ? before.shockSource : p.shockSource;
+    const law = classifyIncident(p.kind === "CHECKED" ? { treatment, s36: before.s36, s37: before.s37, shockSource } : { treatment, s36: p.s36, s37: p.s37, shockSource });
     let made: { id: string };
     try {
       made = await prisma.incidentClassEvent.create({
         data: {
           incidentId: id, kind: p.kind, treatment, s36Items: JSON.stringify(law.s36), s37Items: JSON.stringify(law.s37), lawClass: law.cls, lawReasons: JSON.stringify(law.reasons),
+          shockSource: law.s37.includes("ELECTRIC_SHOCK") ? shockSource : null,
           reason: p.reason, byUserId: who.id, byName: who.name.slice(0, 80),
         },
         select: { id: true },
@@ -326,7 +340,7 @@ export async function alertReclassified(id: string): Promise<number> {
   if (!d) return 0;
   const e = effectiveClass(d, (await classEventsOf([id])).get(id) ?? []);
   if (e.kind !== "NOTIFIABLE") return 0;
-  return (await pushNotifiable({ id: d.id, number: d.number, projectName: d.projectName, reasons: e.reasons, s37: e.s37 })) ?? 0;
+  return (await pushNotifiable({ id: d.id, number: d.number, projectName: d.projectName, reasons: e.reasons, s37: e.counted })) ?? 0;
 }
 // IL-005: the stored "Injured?" keys -> names (people[i] / the i-th line of others). null when the report has none.
 export function injuredNames(keys: string | null, people: { name: string }[], others: string | null): string[] | null {

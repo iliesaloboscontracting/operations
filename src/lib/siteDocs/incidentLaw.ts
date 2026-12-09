@@ -67,7 +67,35 @@ export type S37Key = (typeof S37_ITEMS)[number]["key"];
 
 export type LawReason = "DEATH" | "SERIOUS_INJURY" | "DANGEROUS_INCIDENT";
 export type LawClass = "NOTIFIABLE" | "NOT_NOTIFIABLE";
-export type Classified = { cls: LawClass; reasons: LawReason[]; s36: S36Key[]; s37: S37Key[] };
+// s37 = everything ticked (kept as answered); counted = the ticks that make it a dangerous incident (a battery / low
+// voltage or static shock is ticked but not counted - see SHOCK_SOURCES).
+export type Classified = { cls: LawClass; reasons: LawReason[]; s36: S36Key[]; s37: S37Key[]; counted: S37Key[] };
+
+// ELECTRIC SHOCK - the power source (Ilies, 9 Dec 2026: "add mains battery etc"). Asked (required) whenever "Electric
+// shock" is ticked. SafeWork NSW's guidance on incident notification says minor shocks from static electricity or from
+// extra-low-voltage sources (for example a battery-powered / cordless tool) are generally not notifiable, while a shock
+// from mains voltage is. The text of the WHS Regulation 2025 (NSW) on this couldn't be fetched when this was built (9 Dec
+// 2026) - so "Don't know" counts as a shock (notifiable), and a battery / low voltage or static shock does not count on
+// its own (the class then comes from the other answers) and puts "Possibly notifiable - check" on the office's list.
+export const SHOCK_SOURCES = [
+  { key: "MAINS", label: "Mains power (240 V / 415 V, a lead, plug or corded tool)", short: "mains power", counts: true },
+  { key: "LOW_VOLTAGE", label: "Battery or low voltage (cordless tool, 12-50 V)", short: "battery or low voltage", counts: false },
+  { key: "STATIC", label: "Static", short: "static", counts: false },
+  { key: "UNKNOWN", label: "Don't know", short: "not known", counts: true },
+] as const;
+export type ShockSource = (typeof SHOCK_SOURCES)[number]["key"];
+export const isShockSource = (v: unknown): v is ShockSource => SHOCK_SOURCES.some((s) => s.key === v);
+// A shock counts unless the source is known to be battery / low voltage or static (a report from before this question,
+// with no answer, keeps counting it as it did).
+export const shockCounts = (src: string | null | undefined) => !SHOCK_SOURCES.some((s) => s.key === src && !s.counts);
+export const countedS37 = <T extends string>(s37: readonly T[], src: string | null | undefined): T[] =>
+  (shockCounts(src) ? [...s37] : s37.filter((k) => k !== "ELECTRIC_SHOCK"));
+export const shockSourceLabel = (k: string | null | undefined) => SHOCK_SOURCES.find((s) => s.key === k)?.label ?? null;
+// The phone's / the office's answer, checked: needed when "Electric shock" is ticked, otherwise dropped.
+export function readShockSource(s37: readonly string[], v: unknown): ShockSource | null | { error: string } {
+  if (!s37.includes("ELECTRIC_SHOCK")) return null;
+  return isShockSource(v) ? v : { error: "What was the power source? Pick one (Don't know is fine)." };
+}
 
 const s36Keys = new Set<string>(S36_ITEMS.map((i) => i.key));
 const s37Keys = new Set<string>(S37_ITEMS.map((i) => i.key));
@@ -84,14 +112,15 @@ export function readLawList(v: unknown, which: "s36" | "s37"): string[] | { erro
 }
 
 // The class, by the law only. Admitted to hospital as an in-patient is s36(a) whatever else was ticked.
-export function classifyIncident(x: { treatment: string; s36: readonly string[]; s37: readonly string[] }): Classified {
+export function classifyIncident(x: { treatment: string; s36: readonly string[]; s37: readonly string[]; shockSource?: string | null }): Classified {
   const s36 = x.s36.filter((k): k is S36Key => s36Keys.has(k));
   const s37 = x.s37.filter((k): k is S37Key => s37Keys.has(k));
+  const counted = countedS37(s37, x.shockSource);
   const reasons: LawReason[] = [];
   if (s36.includes("DEATH")) reasons.push("DEATH");
   if (x.treatment === "ADMITTED" || s36.some((k) => k !== "DEATH")) reasons.push("SERIOUS_INJURY");
-  if (s37.length) reasons.push("DANGEROUS_INCIDENT");
-  return { cls: reasons.length ? "NOTIFIABLE" : "NOT_NOTIFIABLE", reasons, s36, s37 };
+  if (counted.length) reasons.push("DANGEROUS_INCIDENT");
+  return { cls: reasons.length ? "NOTIFIABLE" : "NOT_NOTIFIABLE", reasons, s36, s37, counted };
 }
 
 // "dangerous incident (electric shock)", "serious injury or illness", "death" - joined with " and ". No body part, no
@@ -127,8 +156,10 @@ export const notifiableAlertsOn = (env: Record<string, string | undefined> = pro
 // eyes, neck or back. Never on the report body, the print, the email, a push or the site link. It clears once the
 // class is changed (reclassified) or someone records "checked - not notifiable" (both IncidentClassEvent, with why).
 export const CHECK_BODY_PARTS = ["Head", "Face", "Eye(s)", "Neck", "Upper back", "Lower back"] as const;
-export function possiblyNotifiable(x: { cls: LawClass | null; treatment: string; bodyPart: string; hasClassEvents: boolean }): boolean {
+// Also (9 Dec 2026, the electric-shock question) a shock ticked as battery / low voltage or static.
+export function possiblyNotifiable(x: { cls: LawClass | null; treatment: string; bodyPart: string; hasClassEvents: boolean; shockNotCounted?: boolean }): boolean {
   if (x.cls !== "NOT_NOTIFIABLE" || x.hasClassEvents) return false;
+  if (x.shockNotCounted) return true;
   if (x.treatment === "MEDICAL" || x.treatment === "LOST_TIME") return true;
   const beyondFirstAid = x.treatment !== "NONE" && x.treatment !== "FIRST_AID";
   return beyondFirstAid && (CHECK_BODY_PARTS as readonly string[]).includes(x.bodyPart);

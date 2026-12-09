@@ -118,12 +118,12 @@ test("the SafeWork prompt: only when the law classes it NOTIFIABLE (9 Dec 2026) 
   }
   // Notifiable: the box must have been shown, and the answer is kept.
   assert.equal(err(parseIncident(incident({ treatment: "ADMITTED", type: "INJURY" }), NOW, local)), "Read the red box first.");
-  assert.equal(err(parseIncident(incident({ type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], promptShown: true }), NOW, local)), "Management told? Yes or Not yet.");
+  assert.equal(err(parseIncident(incident({ type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], shockSource: "MAINS", promptShown: true }), NOW, local)), "Management told? Yes or Not yet.");
   for (const a of ["YES", "NOT_YET", "NOT_NEEDED"]) {
-    assert.equal(err(parseIncident(incident({ type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], promptShown: true, safeworkCalled: a }), NOW, local)), "Management told? Yes or Not yet.", `the old answer ${a} isn't taken on a new report`);
+    assert.equal(err(parseIncident(incident({ type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], shockSource: "MAINS", promptShown: true, safeworkCalled: a }), NOW, local)), "Management told? Yes or Not yet.", `the old answer ${a} isn't taken on a new report`);
   }
   for (const a of ["TOLD", "NOT_TOLD"]) {
-    const r = ok({ type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], promptShown: true, safeworkCalled: a });
+    const r = ok({ type: "DANGEROUS", s37: ["ELECTRIC_SHOCK"], shockSource: "MAINS", promptShown: true, safeworkCalled: a });
     assert.deepEqual([r.lawClass, r.notifiable, r.promptShown, r.safeworkCalled, r.lawReasons], ["NOTIFIABLE", true, true, a, ["DANGEROUS_INCIDENT"]]);
   }
   const amp = ok({ type: "INJURY", treatment: "FIRST_AID", s36: ["AMPUTATION"], promptShown: true, safeworkCalled: "NOT_TOLD" });

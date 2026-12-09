@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
   NONE_OF_THESE, REGULATOR_KINDS, S36_ITEMS, S37_ITEMS, classWords, classifyIncident, incidentEmail, incidentMailto, lawSections,
-  notifiableAlertsOn, otherLines, possiblyNotifiable, readLawList,
+  SHOCK_SOURCES, notifiableAlertsOn, otherLines, possiblyNotifiable, readLawList, readShockSource,
 } from "./incidentLaw";
 import { FORM_UPDATED, incidentAlert, notifiableAlert, notifiableAlertBare, notifiableRecipients, parseIncident, parseReclass, parseRegulator, reclassOn } from "./rules";
 import { OWNER_EMAIL } from "../owner";
@@ -213,7 +213,7 @@ test("the SafeWork record is append-only and only on a notifiable report", () =>
 
 test("a minor report carries no SafeWork wording: the phone shows the box only when NOTIFIABLE", () => {
   const form = readFileSync(path.join(__dirname, "..", "..", "components", "site", "IncidentForm.tsx"), "utf8");
-  assert.match(form, /const notifiable = classifyIncident\(\{ treatment, s36: real\(s36\), s37: real\(s37\) \}\)\.cls === "NOTIFIABLE";/);
+  assert.match(form, /const notifiable = classifyIncident\(\{ treatment, s36: real\(s36\), s37: real\(s37\), shockSource: shockTicked \? shock \|\| "UNKNOWN" : null \}\)\.cls === "NOTIFIABLE";/);
   assert.match(form, /\{notifiable && \(\s*<section className="rounded-2xl border-2 border-red-500/);
   const ui = readFileSync(path.join(__dirname, "..", "..", "components", "incidents", "Incidents.tsx"), "utf8");
   assert.match(ui, /\{notifiable && \(\s*<div className="keep mb-4 border-2 border-red-700/, "the notifiable banner");
@@ -289,9 +289,9 @@ test("IL-001: the reclassify input - the legal questions, an optional treatment,
 test("IL-001: the newest RECLASS decides the class; what was sent stays; old-form reports can be classed", async () => {
   const { effectiveClass } = await import("./incidents");
   const sent = { id: ID, number: 1, day: "2026-12-09", occurredAt: NOW, projectName: "RC", jobNo: null, type: "INJURY", treatment: "MEDICAL", notifiable: false, safeworkCalled: null,
-    supervisorName: "RC", createdAt: NOW, form: "LAW_2026_12", lawClass: "NOT_NOTIFIABLE", lawReasons: "[]", s36Items: "[]", s37Items: "[]", bodyPart: "Hand(s)" };
+    supervisorName: "RC", createdAt: NOW, form: "LAW_2026_12", lawClass: "NOT_NOTIFIABLE", lawReasons: "[]", s36Items: "[]", s37Items: "[]", bodyPart: "Hand(s)", shockSource: null };
   const ev = (id: string, lawClass: string, x: Partial<{ s36Items: string; s37Items: string; treatment: string; kind: string; lawReasons: string }> = {}) => ({
-    id, kind: "RECLASS", treatment: "ADMITTED", s36Items: "[]", s37Items: "[]", lawClass, lawReasons: lawClass === "NOTIFIABLE" ? '["SERIOUS_INJURY"]' : "[]", reason: "RC why", byName: "RC", createdAt: NOW, ...x,
+    id, kind: "RECLASS", treatment: "ADMITTED", s36Items: "[]", s37Items: "[]", lawClass, lawReasons: lawClass === "NOTIFIABLE" ? '["SERIOUS_INJURY"]' : "[]", shockSource: null, reason: "RC why", byName: "RC", createdAt: NOW, ...x,
   });
   assert.deepEqual(effectiveClass(sent, []).kind, "MINOR");
   const up = effectiveClass(sent, [ev("e1", "NOTIFIABLE")]);
@@ -340,7 +340,7 @@ test("IL-003: the office marker - not notifiable, and a doctor / lost time, or b
   assert.equal(m("MEDICAL", "Hand", { cls: null }), false, "nor an old-form one (it says reclassify)");
   assert.equal(m("MEDICAL", "Hand", { hasClassEvents: true }), false, "cleared once reclassified or checked");
   // "checked - not notifiable": why only.
-  assert.deepEqual(parseReclass({ kind: "CHECKED", reason: "Back at work Monday, no admission" }, "INJURY"), { kind: "CHECKED", treatment: null, s36: [], s37: [], reason: "Back at work Monday, no admission" });
+  assert.deepEqual(parseReclass({ kind: "CHECKED", reason: "Back at work Monday, no admission" }, "INJURY"), { kind: "CHECKED", treatment: null, s36: [], s37: [], shockSource: null, reason: "Back at work Monday, no admission" });
   assert.equal(err(parseReclass({ kind: "CHECKED", reason: "ok" }, "INJURY")), "Say why (a few words).");
   // Office list and page only - never the print, the email, a push or the site link.
   const ui = readFileSync(path.join(__dirname, "..", "..", "components", "incidents", "Incidents.tsx"), "utf8");
@@ -353,4 +353,39 @@ test("IL-003: the office marker - not notifiable, and a doctor / lost time, or b
     assert.doesNotMatch(s.slice(s.indexOf("export function notifiableAlert"), s.indexOf("export function notifiableAlert") + 1500), /possibly/i, `${f}: never in a push`);
   }
   assert.doesNotMatch(readFileSync(path.join(__dirname, "..", "..", "components", "site", "IncidentForm.tsx"), "utf8"), /possibly notifiable/i, "never on the site link");
+});
+
+// ---------- ELECTRIC SHOCK: the power source (Ilies, 9 Dec 2026: "add mains battery etc") ----------
+
+test("electric shock: mains or don't know counts (notifiable); battery / low voltage or static doesn't on its own", () => {
+  const c = (src: string | null, s37 = ["ELECTRIC_SHOCK"], x: Partial<{ treatment: string; s36: string[] }> = {}) => classifyIncident({ treatment: "NONE", s36: [], s37, shockSource: src, ...x });
+  assert.deepEqual(SHOCK_SOURCES.map((s) => s.label), [
+    "Mains power (240 V / 415 V, a lead, plug or corded tool)", "Battery or low voltage (cordless tool, 12-50 V)", "Static", "Don't know",
+  ]);
+  for (const src of ["MAINS", "UNKNOWN", null]) {
+    const r = c(src);
+    assert.deepEqual([r.cls, r.reasons, r.counted], ["NOTIFIABLE", ["DANGEROUS_INCIDENT"], ["ELECTRIC_SHOCK"]], String(src));
+    assert.equal(classWords({ reasons: r.reasons, s37: r.counted }), "dangerous incident (electric shock)");
+  }
+  for (const src of ["LOW_VOLTAGE", "STATIC"]) {
+    const r = c(src);
+    assert.deepEqual([r.cls, r.reasons, r.s37, r.counted], ["NOT_NOTIFIABLE", [], ["ELECTRIC_SHOCK"], []], `${src}: ticked and kept, not counted`);
+    // The class then comes from the other answers.
+    const f = c(src, ["ELECTRIC_SHOCK", "FALL_FROM_HEIGHT"]);
+    assert.deepEqual([f.cls, classWords({ reasons: f.reasons, s37: f.counted }), lawSections({ treatment: "NONE", s36: [], s37: f.counted })], ["NOTIFIABLE", "dangerous incident (fall from height)", "s37(f)"]);
+    assert.equal(c(src, ["ELECTRIC_SHOCK"], { treatment: "ADMITTED" }).cls, "NOTIFIABLE");
+    // ... and the office marker shows.
+    assert.equal(possiblyNotifiable({ cls: "NOT_NOTIFIABLE", treatment: "NONE", bodyPart: "Hand", hasClassEvents: false, shockNotCounted: true }), true);
+  }
+  // Required when a shock is ticked, on the phone and on a reclassification; dropped otherwise.
+  assert.deepEqual(readShockSource(["ELECTRIC_SHOCK"], undefined), { error: "What was the power source? Pick one (Don't know is fine)." });
+  assert.ok(typeof readShockSource(["ELECTRIC_SHOCK"], "BATTERY") === "object");
+  assert.equal(readShockSource(["ELECTRIC_SHOCK"], "STATIC"), "STATIC");
+  assert.equal(readShockSource(["SPILL"], "MAINS"), null);
+  assert.equal((parseReclass({ s36: ["NONE"], s37: ["ELECTRIC_SHOCK"], shockSource: "LOW_VOLTAGE", reason: "RC cordless drill" }, "DANGEROUS") as { shockSource: string }).shockSource, "LOW_VOLTAGE");
+  assert.match(err(parseReclass({ s36: ["NONE"], s37: ["ELECTRIC_SHOCK"], reason: "RC cordless drill" }, "DANGEROUS")) ?? "", /power source/);
+  // The comment cites the guidance and says the Regulation text wasn't fetched.
+  const law = readFileSync(path.join(__dirname, "incidentLaw.ts"), "utf8");
+  assert.match(law, /SafeWork NSW's guidance/);
+  assert.match(law, /WHS Regulation 2025 \(NSW\) on this couldn't be fetched/);
 });
