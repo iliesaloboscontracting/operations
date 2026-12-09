@@ -106,23 +106,38 @@ keep_copy() {
   chmod 600 "$HISTORY/$label-$STAMP"
 }
 
-# set_var <file> <NAME> <value>: replaces any NAME= line (or adds one). FL-003: the new file is put together in the
-# root-only $HISTORY (same filesystem), checked - exactly (old lines - removed + 1) lines, every other name still there -
-# then given the old file's owner (--no-dereference) and mode 600 there, and only then moved into place with mv -f.
+# set_var <file> <NAME> <value>: replaces any NAME= line (or adds one).
+# FL-012: the .env is read exactly ONCE - copied, without following a link (cp --no-dereference
+# --preserve=mode,ownership), into a root-only snapshot in $HISTORY, which must then be a plain file (not a link, not
+# anything else). Every read - the line count, the NAME= lines, the other names - and the owner come from that snapshot,
+# never from the live path again, so a file swapped in half way can't change what is checked or who owns the result.
+# FL-003: the new file is put together in the root-only $HISTORY (same filesystem), checked - exactly
+# (old lines - removed + 1) lines, every other name still there - given the snapshot's owner and mode 600 there, and only
+# then renamed into place with mv -fT (a directory at the .env path is refused, never moved into). No .env yet: the new
+# one takes the folder's owner.
 set_var() {
-  local file="$1" name="$2" value="$3" dir tmp rc before removed after want n missing ref
+  local file="$1" name="$2" value="$3" dir tmp snap rc before removed after want n missing ref
   local pattern="^[[:space:]]*(export[[:space:]]+)?${name}="
   dir="$(dirname "$file")"
   check_target "$file"
+  [ ! -d "$file" ] || fail "$file is a directory - not changed"
   tmp="$(mktemp -p "$HISTORY" .env.new.XXXXXX)"
   TMPS+=("$tmp")
   chmod 600 "$tmp"
-  if [ -f "$file" ]; then
-    ref="$file"
-    before="$(count_lines "$file")"
-    rc=0; removed="$(grep -c -E "$pattern" "$file")" || rc=$?
+  snap=""
+  if [ -e "$file" ] || [ -L "$file" ]; then
+    # Not a plain file (a pipe, a device ...): refused before cp could open it.
+    [ -f "$file" ] && [ ! -L "$file" ] || fail "$file isn't a plain file - not changed"
+    snap="$(mktemp -p "$HISTORY" .env.snap.XXXXXX)"
+    TMPS+=("$snap")
+    rm -f "$snap" # cp makes it new (root-only folder - nobody else can put anything at that name)
+    cp --no-dereference --preserve=mode,ownership -- "$file" "$snap" || fail "Couldn't read $file"
+    [ ! -L "$snap" ] && [ -f "$snap" ] || fail "$file isn't a plain file - not changed"
+    ref="$snap"
+    before="$(count_lines "$snap")"
+    rc=0; removed="$(grep -c -E "$pattern" "$snap")" || rc=$?
     [ "$rc" -le 1 ] || fail "Couldn't read $file"
-    rc=0; grep -v -E "$pattern" "$file" > "$tmp" || rc=$?
+    rc=0; grep -v -E "$pattern" "$snap" > "$tmp" || rc=$?
     [ "$rc" -le 1 ] || fail "Couldn't read $file"
     # a last line with no newline would run into ours
     if [ -s "$tmp" ] && [ -n "$(tail -c 1 "$tmp")" ]; then printf '\n' >> "$tmp"; fi
@@ -134,18 +149,18 @@ set_var() {
   after="$(count_lines "$tmp")"
   want=$((before - removed + 1))
   [ "$after" -eq "$want" ] || fail "$file: expected $want lines, got $after - not changed"
-  if [ -f "$file" ]; then
+  if [ -n "$snap" ]; then
     missing=""
     while IFS= read -r n; do
       if [ -z "$n" ] || [ "$n" = "$name" ]; then continue; fi
       grep -Eq "^[[:space:]]*(export[[:space:]]+)?${n}=" "$tmp" || missing="$missing $n"
-    done < <(names_in "$file")
+    done < <(names_in "$snap")
     [ -z "$missing" ] || fail "$file: these would be lost:$missing - not changed"
   fi
   chown --no-dereference --reference="$ref" "$tmp"
   chmod 600 "$tmp"
   [ ! -L "$file" ] || fail "$file became a symlink - not changed"
-  mv -f "$tmp" "$file"
+  mv -fT "$tmp" "$file"
 }
 
 # ---- end of file handling ----

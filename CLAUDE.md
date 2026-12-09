@@ -594,6 +594,10 @@ business, without becoming unnecessarily complicated.
   (runbook); FL-005 ids over 2147483647 are unreadable; FL-006 the vehicle link is conditional on what was seen (409
   "This vehicle just changed"); FL-008 answers capped at 5 MB, the request count saved after every request, a refusal in
   code is error type REFUSED.
+  Retest fixes (Ilies approved FL-011, FL-012, 9 Dec 2026; FL-013 not approved): FL-011 on a day with unreadable rows a
+  Check or still-on mark ends " (Fleetlog data unclear)" (Confirmed unchanged); FL-012 both server scripts read each
+  .env exactly once - a root-only snapshot in `/root/env-history` (cp --no-dereference, must be a plain file) - and take
+  every count, name and the owner from it, then `mv -fT` (a directory at .env refused).
 - **Daily site log** (LCI phase 1, 25 Oct 2026; Ilies: "yes to all, build";
   `src/lib/dailyLog/`): since 29 Oct 2026 (Ilies "go") **every supervisor**
   (`DAILY_LOG_PILOT_LINKS=all` - every active SUPERVISOR link, plus HANDOVER
