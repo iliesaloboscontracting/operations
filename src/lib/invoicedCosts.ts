@@ -8,7 +8,9 @@ import { docketNosOf, parseDocketNos } from "./receipts/tipCosts";
 import { syncTipMatchesSoon } from "./receipts/tipStore";
 import { hideTracked, writeChanges, type HistoryCtx, type Tx } from "./history/store";
 
-export const INVOICE_CATEGORIES = ["PLANT_HIRE", "LABOUR_HIRE", "TIP_FEES", "MATERIALS"] as const;
+// SUBCONTRACT (10 Dec 2026, Ilies: "add a subcontractor category") - a subcontractor doing part of the work
+// (asbestos removal, concrete cutting, rope access ...); its own line on Tracking, never mixed into Materials.
+export const INVOICE_CATEGORIES = ["PLANT_HIRE", "LABOUR_HIRE", "TIP_FEES", "MATERIALS", "SUBCONTRACT"] as const;
 
 export type InvoiceInput = {
   projectId: string;

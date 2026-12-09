@@ -591,7 +591,7 @@ export interface TipDocketCostDTO {
   amount: number | null; basis: "PRICE" | "RATE" | "UNPRICED"; billed: boolean; // billed = a tip invoice replaced it
 }
 
-export type CostCatKey = "plant" | "attach" | "trucks" | "hire" | "labourHire" | "tipFees" | "materials" | "ownCrew";
+export type CostCatKey = "plant" | "attach" | "trucks" | "hire" | "labourHire" | "tipFees" | "materials" | "subcontract" | "ownCrew";
 export interface DayCostDTO {
   date: string; // YYYY-MM-DD
   locked: number;

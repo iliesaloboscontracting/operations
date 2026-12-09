@@ -20,6 +20,7 @@ const CATEGORY_OPTIONS = [
   { value: "LABOUR_HIRE", label: "Labour hire" },
   { value: "TIP_FEES", label: "Tip fees" },
   { value: "MATERIALS", label: "Materials" },
+  { value: "SUBCONTRACT", label: "Subcontractor" },
 ];
 
 export default function InvoiceModal({

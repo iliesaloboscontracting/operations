@@ -28,7 +28,7 @@ import { jobTips, newTipSites } from "@/lib/receipts/indicators";
 import type { JobClaimsDTO } from "@/lib/insights/claimsView";
 import { ConfidenceBadge } from "@/components/directors/parts";
 
-const INVOICE_CAT: Record<string, CostCatKey> = { LABOUR_HIRE: "labourHire", PLANT_HIRE: "hire", TIP_FEES: "tipFees", MATERIALS: "materials" };
+const INVOICE_CAT: Record<string, CostCatKey> = { LABOUR_HIRE: "labourHire", PLANT_HIRE: "hire", TIP_FEES: "tipFees", MATERIALS: "materials", SUBCONTRACT: "subcontract" };
 const day = (iso: string) => fmtDay(iso, { day: "numeric", month: "short" });
 
 export default function JobView({ id, mode }: { id: string; mode: "ops" | "director" }) {
