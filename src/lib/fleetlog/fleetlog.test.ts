@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  ALLOWED_PATHS, FleetlogRefused, fleetlogGet, fleetlogRequest, fleetlogSetup, fleetlogUrl, pathAllowed, type FleetlogBudget, type FleetlogFetch,
+  ALLOWED_PATHS, FleetlogRefused, FleetlogTooLarge, fleetlogGet, fleetlogRequest, fleetlogSetup, fleetlogUrl, MAX_BODY_BYTES, pathAllowed, readCapped, realFleetlogFetch, type FleetlogBudget, type FleetlogFetch,
 } from "./client";
 import { autoMatch, badgesFor, daysToPull, effectiveResource, FINAL_AFTER_MS, listOf, MAX_ID, readTrip, readTrips, readVehicle, sydneyDayBounds, truckRego } from "./rules";
 import { isOperationsAi, mayReadAccountsMarks, mayUseFleetlog } from "./access";
@@ -245,4 +245,24 @@ test("FL-002: yesterday and the day before are always read again, even when mark
   assert.deepEqual(daysToPull("2026-12-09", all, { includeToday: true }), ["2026-12-09", "2026-12-08", "2026-12-07"]);
   assert.deepEqual(daysToPull("2026-12-09", new Set(["2026-12-05"]), { includeToday: false }), ["2026-12-08", "2026-12-07", "2026-12-06", "2026-12-04", "2026-12-03", "2026-12-02"]);
   assert.equal(FINAL_AFTER_MS, 24 * 3_600_000);
+});
+
+test("FL-008: an answer over 5 MB is never parsed - TOO_LARGE; the real fetch stops reading at the cap", async () => {
+  const big: FleetlogFetch = async () => ({ status: 200, text: async () => "[" + "1,".repeat(MAX_BODY_BYTES / 2) + "1]" });
+  assert.deepEqual(await fleetlogGet("vehicles", {}, { fetchImpl: big, env: ENV, budget: budget() }), { ok: false, status: 200, type: "TOO_LARGE" });
+  const capped: FleetlogFetch = async () => ({ status: 200, text: async () => { throw new FleetlogTooLarge(); } });
+  assert.deepEqual(await fleetlogGet("vehicles", {}, { fetchImpl: capped, env: ENV, budget: budget() }), { ok: false, status: 200, type: "TOO_LARGE" });
+  // readCapped stops reading one chunk past the cap.
+  let pulled = 0;
+  const stream = new ReadableStream<Uint8Array>({ pull(c) { pulled++; if (pulled > 20) return c.close(); c.enqueue(new Uint8Array(1024 * 1024)); } });
+  await assert.rejects(readCapped(new Response(stream)), (e: Error) => e.name === "FleetlogTooLarge");
+  assert.ok(pulled <= 8, `stopped reading early (${pulled} chunks)`);
+  assert.equal(await readCapped(new Response('{"data":[]}')), '{"data":[]}');
+  // The real fetch adapter uses it (global fetch stood in - nothing leaves this machine).
+  const orig = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(new Uint8Array(MAX_BODY_BYTES + 10))) as typeof fetch;
+  try {
+    const r = await fleetlogGet("vehicles", {}, { fetchImpl: realFleetlogFetch, env: ENV, budget: budget() });
+    assert.deepEqual(r, { ok: false, status: 200, type: "TOO_LARGE" });
+  } finally { globalThis.fetch = orig; }
 });

@@ -11,6 +11,11 @@
 export const FLEETLOG_HOST = "api.fleetlog.com.au";
 export const FLEETLOG_BASE = `https://${FLEETLOG_HOST}/v2/`;
 export const TIMEOUT_MS = 20_000;
+// FL-008: an answer over 5 MB is never parsed (a list page of 100 trips is a few tens of KB).
+export const MAX_BODY_BYTES = 5 * 1024 * 1024;
+export class FleetlogTooLarge extends Error {
+  constructor() { super("Fleetlog answer over the size cap"); this.name = "FleetlogTooLarge"; }
+}
 
 // Rule 2's paths, exactly. A path is matched whole - no leading slash, no "..", no query, ids digits only.
 // Note (9 Dec 2026): Fleetlog's docs list usage as `applications/usage`, which is NOT on rule 2's list - so usage is
@@ -73,7 +78,9 @@ export type FleetlogFetch = (
 
 // Error TYPES only - what the panel and the run log show. Never a body, header or token.
 export type FleetlogErrorType =
-  | "OFF" | "NOT_SET_UP" | "BUDGET" | "TIMEOUT" | "NETWORK" | "UNAUTHORIZED" | "NOT_FOUND" | "RATE_LIMITED" | "BAD_REQUEST" | "SERVER" | "BAD_RESPONSE" | "HTTP_OTHER";
+  | "OFF" | "NOT_SET_UP" | "BUDGET" | "TIMEOUT" | "NETWORK" | "UNAUTHORIZED" | "NOT_FOUND" | "RATE_LIMITED" | "BAD_REQUEST" | "SERVER" | "BAD_RESPONSE" | "HTTP_OTHER"
+  | "TOO_LARGE" // FL-008: over MAX_BODY_BYTES - never parsed
+  | "REFUSED"; // FL-008: a FleetlogRefused (a write / path / query off the list) during a pull
 export type FleetlogResult<T> = { ok: true; status: number; data: T } | { ok: false; status: number; type: FleetlogErrorType };
 
 export const errorTypeFor = (status: number): FleetlogErrorType =>
@@ -120,7 +127,13 @@ export async function fleetlogRequest<T>(
     await res.text().catch(() => ""); // read and dropped - never kept, logged or returned
     return { ok: false, status: res.status, type: errorTypeFor(res.status) };
   }
-  const text = await res.text().catch(() => "");
+  let text = "";
+  try {
+    text = await res.text();
+  } catch (e) {
+    return { ok: false, status: res.status, type: e instanceof Error && e.name === "FleetlogTooLarge" ? "TOO_LARGE" : "BAD_RESPONSE" };
+  }
+  if (text.length > MAX_BODY_BYTES) return { ok: false, status: res.status, type: "TOO_LARGE" }; // FL-008: before JSON.parse
   try {
     return { ok: true, status: res.status, data: JSON.parse(text) as T };
   } catch {
@@ -131,5 +144,28 @@ export async function fleetlogRequest<T>(
 export const fleetlogGet = <T>(path: string, query: Record<string, string | number | boolean | undefined>, deps: FleetlogDeps) =>
   fleetlogRequest<T>("GET", path, query, deps);
 
-// Real fetch, adapted (used only when FLEETLOG_TOKEN is set): no cache, redirects are an error.
-export const realFleetlogFetch: FleetlogFetch = (url, init) => fetch(url, { ...init, cache: "no-store", redirect: "error" });
+// Reads a body up to `cap` bytes; one byte more and it stops reading and throws FleetlogTooLarge (FL-008).
+export async function readCapped(res: Response, cap = MAX_BODY_BYTES): Promise<string> {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > cap) { await reader.cancel().catch(() => {}); throw new FleetlogTooLarge(); }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) { all.set(c, at); at += c.byteLength; }
+  return new TextDecoder().decode(all);
+}
+
+// Real fetch, adapted (used only when FLEETLOG_TOKEN is set): no cache, redirects are an error, the body read with the
+// 5 MB cap.
+export const realFleetlogFetch: FleetlogFetch = async (url, init) => {
+  const res = await fetch(url, { ...init, cache: "no-store", redirect: "error" });
+  return { status: res.status, text: () => readCapped(res) };
+};

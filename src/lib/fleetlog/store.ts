@@ -2,7 +2,7 @@
 // truck-QR sign-ins. Every Fleetlog call goes through ./client.ts (GET only, one host, allow-listed paths). Writes go
 // ONLY to the Fleetlog* tables here - never a sign-in, timesheet, JobActual, hours or cost (constitution rule 5).
 import { prisma } from "../prisma";
-import { budgetLeft, fleetlogGet, fleetlogSetup, realFleetlogFetch, type FleetlogBudget, type FleetlogErrorType, type FleetlogFetch, type FleetlogResult } from "./client";
+import { budgetLeft, FleetlogRefused, fleetlogGet, fleetlogSetup, realFleetlogFetch, type FleetlogBudget, type FleetlogErrorType, type FleetlogFetch, type FleetlogResult } from "./client";
 import {
   addDays, autoMatch, FINAL_AFTER_MS, badgesFor, daysToPull, effectiveResource, listOf, MAX_429_RETRIES, MAX_PAGES, MATCH_TOLERANCE_MIN, MONTHLY_CAP, NIGHTLY_HOUR,
   NOT_OURS, PAGE_LIMIT, readTrips, readVehicle, REFRESH_GAP_MS, REQUESTS_PER_RUN, RETRY_WAIT_MS, sydneyClock, sydneyDay, sydneyDayBounds, sydneyHour,
@@ -19,6 +19,7 @@ const state = (g.fleetlogState ??= { running: false, lastNightlyAttempt: 0 });
 export type PullResult =
   | { ok: true; runId: string; days: string[]; trips: number; requests: number }
   | { ok: false; type: FleetlogErrorType | "BUSY"; runId?: string; requests?: number };
+type AfterRequest = () => Promise<void>;
 
 // This Sydney month's requests so far (every run's own count).
 export async function monthRequests(now = new Date()): Promise<number> {
@@ -28,12 +29,13 @@ export async function monthRequests(now = new Date()): Promise<number> {
 }
 
 // A list read, page by page (limit 100, offset), waiting and resending on 429 (at most twice per page).
-async function readAll(path: "vehicles" | "trips", query: Record<string, string | number | boolean | undefined>, budget: FleetlogBudget, deps: PullDeps): Promise<{ ok: true; items: unknown[] } | { ok: false; type: FleetlogErrorType }> {
+async function readAll(path: "vehicles" | "trips", query: Record<string, string | number | boolean | undefined>, budget: FleetlogBudget, deps: PullDeps, afterRequest: AfterRequest): Promise<{ ok: true; items: unknown[] } | { ok: false; type: FleetlogErrorType }> {
   const items: unknown[] = [];
   for (let page = 0; page < MAX_PAGES; page++) {
     let res: FleetlogResult<unknown> | null = null;
     for (let attempt = 0; attempt <= MAX_429_RETRIES; attempt++) {
       res = await fleetlogGet<unknown>(path, { ...query, limit: PAGE_LIMIT, offset: page * PAGE_LIMIT }, { fetchImpl: deps.fetchImpl, env: deps.env, budget });
+      await afterRequest(); // FL-008: the month's count is right even if the server stops part way
       if (res.ok || res.type !== "RATE_LIMITED" || attempt === MAX_429_RETRIES || !budgetLeft(budget)) break;
       await deps.sleep(RETRY_WAIT_MS);
     }
@@ -83,16 +85,18 @@ export async function pullFleetlog(
     runId = run.id;
     const done: string[] = [];
     let trips = 0, unreadable = 0;
+    // FL-008: the run's request count is saved after every request.
+    const saveCount: AfterRequest = async () => { await prisma.fleetlogRun.update({ where: { id: run.id }, data: { requests: budget.used } }); };
     const finish = async (outcome: "OK" | "FAILED", errorType: string | null) =>
       prisma.fleetlogRun.update({ where: { id: run.id }, data: { outcome, errorType, requests: budget.used, trips, days: done.join(","), finishedAt: deps.now() } });
 
-    const vs = await readAll("vehicles", { order: "asc", order_by: "id" }, budget, deps);
+    const vs = await readAll("vehicles", { order: "asc", order_by: "id" }, budget, deps, saveCount);
     if (!vs.ok) { await finish("FAILED", vs.type); return { ok: false, type: vs.type, runId, requests: budget.used }; }
     await saveVehicles(vs.items.map(readVehicle).filter((v): v is FlVehicle => !!v), deps.now());
 
     for (const day of days) {
       const b = sydneyDayBounds(day);
-      const ts = await readAll("trips", { from_datetime: b.from, to_datetime: b.to, order: "asc", order_by: "start_datetime" }, budget, deps);
+      const ts = await readAll("trips", { from_datetime: b.from, to_datetime: b.to, order: "asc", order_by: "start_datetime" }, budget, deps, saveCount);
       if (!ts.ok) { await finish("FAILED", ts.type); return { ok: false, type: ts.type, runId, requests: budget.used }; }
       const { trips: read, unreadable: bad } = readTrips(ts.items);
       await saveTrips(read);
@@ -110,8 +114,10 @@ export async function pullFleetlog(
     return { ok: true, runId, days: done, trips, requests: budget.used };
   } catch (e) {
     // Only the error's NAME - a message could hold anything.
-    if (runId) await prisma.fleetlogRun.update({ where: { id: runId }, data: { outcome: "FAILED", errorType: e instanceof Error ? e.name.slice(0, 40) : "Error", requests: budget.used, finishedAt: deps.now() } }).catch(() => {});
-    return { ok: false, type: "NETWORK", runId, requests: budget.used };
+    // FL-008: a refusal in code (a write / path / query off the list) has its own type.
+    const type: FleetlogErrorType = e instanceof FleetlogRefused ? "REFUSED" : "NETWORK";
+    if (runId) await prisma.fleetlogRun.update({ where: { id: runId }, data: { outcome: "FAILED", errorType: type === "REFUSED" ? "REFUSED" : e instanceof Error ? e.name.slice(0, 40) : "Error", requests: budget.used, finishedAt: deps.now() } }).catch(() => {});
+    return { ok: false, type, runId, requests: budget.used };
   } finally {
     state.running = false;
   }
