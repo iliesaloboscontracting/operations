@@ -8,7 +8,7 @@ import MediaUpload from "./MediaUpload";
 import SignaturePad from "./SignaturePad";
 import { card, h2, input, primary } from "./CrewSignOn";
 import { BODY_PARTS, INCIDENT_TYPES, LIMITS, SAFEWORK_ANSWERS, SAFEWORK_PROMPT, TREATMENTS } from "@/lib/siteDocs/rules";
-import { NONE_OF_THESE, S36_ITEMS, S37_ITEMS, classifyIncident } from "@/lib/siteDocs/incidentLaw";
+import { NONE_OF_THESE, S36_ITEMS, S37_ITEMS, classifyIncident, otherLines } from "@/lib/siteDocs/incidentLaw";
 import type { LinkJobDTO, LinkViewDTO } from "@/lib/siteDocs/store";
 
 // The incident report on the supervisor's phone (Ilies, 25 Nov 2026): drop-downs for the type, treatment and body part,
@@ -43,6 +43,7 @@ export default function IncidentForm({ api, view, job, onCancel, onSent }: { api
   const [witnesses, setWitnesses] = useState("");
   const [s36, setS36] = useState<string[]>([]); // [] = not answered yet; ["NONE"] = none of these
   const [s37, setS37] = useState<string[]>([]);
+  const [injured, setInjured] = useState<string[]>([]); // IL-005: "P:<crew id>" / "O:<line>" ticked "Injured?"
   const [safework, setSafework] = useState("");
   const [photos, setPhotos] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -60,17 +61,21 @@ export default function IncidentForm({ api, view, job, onCancel, onSent }: { api
         const crewIds = new Set(job.crew.map((c) => c.id));
         setType(str(d.type)); setTreatment(str(d.treatment)); setBodyPart(str(d.bodyPart)); if (str(d.when)) setWhen(str(d.when));
         setLocation(str(d.location)); setPeople(strs(d.people).filter((x) => crewIds.has(x))); setOthers(str(d.others)); setWhat(str(d.what));
-        setAction(str(d.action)); setWitnesses(str(d.witnesses)); setS36(strs(d.s36)); setS37(strs(d.s37)); setSafework(str(d.safework)); setPhotos(strs(d.photos));
+        setAction(str(d.action)); setWitnesses(str(d.witnesses)); setS36(strs(d.s36)); setS37(strs(d.s37)); setSafework(str(d.safework)); setPhotos(strs(d.photos)); setInjured(strs(d.injured));
       }
     } catch { /* no draft, or this browser keeps none */ }
     setRestored(true);
   }, [draftKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const draftJson = JSON.stringify({ v: 1, type, treatment, bodyPart, when, location, people, others, what, action, witnesses, s36, s37, safework, photos });
+  const draftJson = JSON.stringify({ v: 1, type, treatment, bodyPart, when, location, people, others, what, action, witnesses, s36, s37, safework, photos, injured });
   useEffect(() => {
     if (!restored || sent.current) return;
     try { window.sessionStorage.setItem(draftKey, draftJson); } catch { /* full or off - typing still works */ }
   }, [restored, draftKey, draftJson]);
   const real = (xs: string[]) => xs.filter((x) => x !== NONE_OF_THESE);
+  // IL-005: only ticks that still match someone on the report are sent (a person unpicked / a line removed drops off).
+  const othersList = otherLines(others);
+  const injuredNow = injured.filter((k) => (k.startsWith("P:") ? people.includes(k.slice(2)) : /^O:\d+$/.test(k) && Number(k.slice(2)) < othersList.length));
+  const tickInjured = (k: string) => setInjured((xs) => (xs.includes(k) ? xs.filter((x) => x !== k) : [...xs, k]));
   const notifiable = classifyIncident({ treatment, s36: real(s36), s37: real(s37) }).cls === "NOTIFIABLE";
   // Tick one: "None of these" stands alone; any other tick clears it.
   const toggle = (set: (f: (xs: string[]) => string[]) => void, key: string) => set((xs) => key === NONE_OF_THESE ? (xs.includes(key) ? [] : [key])
@@ -88,7 +93,7 @@ export default function IncidentForm({ api, view, job, onCancel, onSent }: { api
     setBusy(true); setError(null);
     const body = {
       jobId: job.id, type, treatment, bodyPart, occurredAt: when, location, people, others, whatHappened: what, immediateAction: action, witnesses,
-      s36, s37, promptShown: notifiable, safeworkCalled: notifiable ? safework : null, photoIds: photos.map((p) => mediaIdOf(p)).filter(Boolean), signature: sig,
+      s36, s37, injured: injuredNow, promptShown: notifiable, safeworkCalled: notifiable ? safework : null, photoIds: photos.map((p) => mediaIdOf(p)).filter(Boolean), signature: sig,
     };
     const r = await fetch(`${api}/documents/incident`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
     setBusy(false);
@@ -139,16 +144,29 @@ export default function IncidentForm({ api, view, job, onCancel, onSent }: { api
             {job.crew.map((c) => {
               const on = people.includes(c.id);
               return (
-                <button key={c.id} type="button" aria-pressed={on} onClick={() => setPeople((xs) => (on ? xs.filter((x) => x !== c.id) : xs.length < view.limits.people ? [...xs, c.id] : xs))}
+                <div key={c.id} className="space-y-1">
+                <button type="button" aria-pressed={on} onClick={() => setPeople((xs) => (on ? xs.filter((x) => x !== c.id) : xs.length < view.limits.people ? [...xs, c.id] : xs))}
                   className={`flex min-h-[3.25rem] w-full items-center gap-3 rounded-xl border px-3 py-2 text-left text-sm font-semibold ${on ? "border-brand-500 bg-brand-600/25 text-white" : "border-edge bg-panel2 text-gray-300"}`}>
                   <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border ${on ? "border-brand-400 bg-brand-500 text-white" : "border-gray-500"}`}>{on && <Check size={16} />}</span>
                   {c.name}{c.company ? <span className="font-normal text-gray-400"> · {c.company}</span> : null}
                 </button>
+                {on && <InjuredTick on={injured.includes(`P:${c.id}`)} toggle={() => tickInjured(`P:${c.id}`)} />}
+                </div>
               );
             })}
           </div>
         )}
-        <textarea className={`${input} mt-2 min-h-[70px]`} maxLength={LIMITS.others} placeholder="Others (name and company)" value={others} onChange={(e) => setOthers(e.target.value)} />
+        <textarea className={`${input} mt-2 min-h-[70px]`} maxLength={LIMITS.others} placeholder="Others (name and company) - one per line" value={others} onChange={(e) => setOthers(e.target.value)} />
+        {othersList.length > 0 && (
+          <div className="mt-2 space-y-1">
+            {othersList.map((o, i) => (
+              <div key={`${i}-${o}`} className="flex items-center justify-between gap-2 rounded-xl border border-edge bg-panel2 px-3 py-1.5 text-sm text-gray-300">
+                <span className="min-w-0 truncate">{o}</span>
+                <InjuredTick on={injured.includes(`O:${i}`)} toggle={() => tickInjured(`O:${i}`)} />
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className={card}>
@@ -212,6 +230,17 @@ export default function IncidentForm({ api, view, job, onCancel, onSent }: { api
         <p className={`mt-1.5 text-center text-xs ${missing ? "text-amber-300" : "text-gray-500"}`}>{missing ?? "It gets its number (INC-0001 ...) when it's sent. It can't be changed after."}</p>
       </div>
     </div>
+  );
+}
+
+// IL-005: "Injured?" beside each person on the report.
+function InjuredTick({ on, toggle }: { on: boolean; toggle: () => void }) {
+  return (
+    <button type="button" aria-pressed={on} onClick={toggle}
+      className={`ml-auto flex min-h-[2.5rem] items-center gap-2 rounded-lg border px-3 text-sm font-semibold ${on ? "border-red-400 bg-red-900/40 text-red-100" : "border-edge text-gray-400"}`}>
+      <span className={`flex h-5 w-5 items-center justify-center rounded border ${on ? "border-red-300 bg-red-500 text-white" : "border-gray-500"}`}>{on && <Check size={14} />}</span>
+      Injured?
+    </button>
   );
 }
 

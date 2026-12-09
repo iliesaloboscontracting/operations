@@ -16,7 +16,7 @@ import { linkLabel } from "../dailyLog/money";
 import { readSignature } from "./checks";
 import { crewOf, docJob, jsonList, overCap, serial } from "./store";
 import {
-  LAW_FORM, classWords, incidentEmail, injuryRecorded, lawSections, notifiableAlertsOn, regulatorLabel, s36Label, s37Label,
+  LAW_FORM, classWords, incidentEmail, lawSections, otherLines, notifiableAlertsOn, regulatorLabel, s36Label, s37Label,
   type LawClass, type RegulatorKind,
 } from "./incidentLaw";
 import {
@@ -67,6 +67,7 @@ export async function sendIncident(link: ResolvedLink, body: Record<string, unkn
           witnesses: p.witnesses, serious: p.serious, notifiable: p.notifiable, promptShown: p.promptShown, safeworkCalled: p.safeworkCalled,
           photoIds: JSON.stringify(p.photoIds), supervisorName: link.person.name.slice(0, 80), resourceId: link.person.id, siteLinkId: link.id, linkKind: link.kind,
           form: LAW_FORM, lawClass: p.lawClass, lawReasons: JSON.stringify(p.lawReasons), s36Items: JSON.stringify(p.s36), s37Items: JSON.stringify(p.s37),
+          injuredKeys: JSON.stringify(p.injured.map((k) => (k.startsWith("P:") ? `P${p.people.indexOf(k.slice(2))}` : `O${k.slice(2)}`))),
           signature: { create: { png: sig.png, bytes: sig.bytes, sha256: sig.sha256 } },
         },
         select: { id: true, number: true, day: true, type: true, createdAt: true },
@@ -128,6 +129,7 @@ export type RegulatorEntryDTO = { kind: RegulatorKind; label: string; at: string
 export type IncidentDetailDTO = IncidentRowDTO & {
   bodyPart: string; location: string; people: { name: string; company: string | null; staff: boolean }[]; others: string | null;
   whatHappened: string; immediateAction: string; witnesses: string | null; serious: boolean;
+  injured: string[] | null; // IL-005: the names ticked "Injured?"; null = sent before the tick (see the attached report)
   phoneReportedPromptShown: boolean; // SD-006: what the phone said - the red SafeWork box was on its screen before Send
   photoIds: string[];
   linkKind: string; hasSignature: boolean;
@@ -181,7 +183,7 @@ export async function incidentDetail(id: string): Promise<IncidentDetailDTO | nu
     where: { id },
     select: {
       ...ROW, bodyPart: true, location: true, people: true, others: true, whatHappened: true, immediateAction: true, witnesses: true, serious: true, promptShown: true,
-      photoIds: true, linkKind: true, s36Items: true, projectId: true, signature: { select: { id: true } },
+      photoIds: true, linkKind: true, s36Items: true, injuredKeys: true, projectId: true, signature: { select: { id: true } },
     },
   });
   if (!d) return null;
@@ -202,19 +204,24 @@ export async function incidentDetail(id: string): Promise<IncidentDetailDTO | nu
   const project = d.projectId ? await prisma.project.findUnique({ where: { id: d.projectId }, select: { address: true } }) : null;
   const address = project?.address ? linkLabel(project.address, "") : "";
   const site = [linkLabel(d.projectName, "the job"), address].filter(Boolean).join(", ");
-  const injured = injuryRecorded({ type: d.type, treatment: d.treatment, s36 })
-    ? [...people.map((p) => linkLabel(p.name, "")).filter(Boolean), ...(d.others ? [linkLabel(d.others.replace(/\s*\n\s*/g, "; "), "")].filter(Boolean) : [])]
-    : [];
+  const injured = injuredNames(d.injuredKeys, people, d.others);
   return {
     ...base,
     bodyPart: d.bodyPart, location: d.location, people, others: d.others, whatHappened: d.whatHappened, immediateAction: d.immediateAction, witnesses: d.witnesses,
-    serious: d.serious, phoneReportedPromptShown: d.promptShown, photoIds: jsonList(d.photoIds), linkKind: d.linkKind, hasSignature: !!d.signature,
+    serious: d.serious, injured, phoneReportedPromptShown: d.promptShown, photoIds: jsonList(d.photoIds), linkKind: d.linkKind, hasSignature: !!d.signature,
     events: events.map((e) => ({ kind: e.kind, label: EVENT_LABEL[e.kind as EventKind] ?? e.kind, status: STATUS_LABEL[e.status as IncidentStatus] ?? e.status, note: e.note, by: e.byName, at: e.createdAt.toISOString() })),
     s36: s36.map((k) => ({ key: k, label: s36Label(k) })), s37: s37.map((k) => ({ key: k, label: s37Label(k) })),
     lawSections: base.kind === "OLD_FORM" ? "" : lawSections({ treatment: d.treatment, s36, s37 }),
     regulator,
     email: incidentEmail({ number: base.number, site, occurredAt: base.occurredAt, injured, notifiable: base.notifiable }),
   };
+}
+// IL-005: the stored "Injured?" keys -> names (people[i] / the i-th line of others). null when the report has none.
+export function injuredNames(keys: string | null, people: { name: string }[], others: string | null): string[] | null {
+  if (keys === null) return null;
+  const lines = otherLines(others);
+  return jsonList(keys).map((k) => (/^P\d+$/.test(k) ? people[Number(k.slice(1))]?.name : /^O\d+$/.test(k) ? lines[Number(k.slice(1))] : undefined))
+    .map((n) => (n ? linkLabel(n, "") : "")).filter(Boolean);
 }
 // One entry in a notifiable report's regulator-notification record (append-only), one at a time. The report itself is
 // never touched. A report that isn't notifiable has no such record (409).

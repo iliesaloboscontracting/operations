@@ -18,7 +18,7 @@ import { assertNoMoney } from "../moneyGuard";
 import { UNSAFE_TEXT } from "../unsafeText";
 import { linkLabel, stripMoney } from "../dailyLog/money";
 import { LIMITS as VARIATION_LIMITS, allocateNumber, isUniqueClash, line, lines } from "../variations/rules";
-import { REGULATOR_KINDS, classWords, classifyIncident, readLawList, type LawClass, type RegulatorInput, type RegulatorKind } from "./incidentLaw";
+import { REGULATOR_KINDS, classWords, classifyIncident, otherLines, readLawList, type LawClass, type RegulatorInput, type RegulatorKind } from "./incidentLaw";
 
 export { allocateNumber, isUniqueClash, line, lines };
 
@@ -424,6 +424,8 @@ export type IncidentInput = {
   serious: boolean; notifiable: boolean; promptShown: boolean; safeworkCalled: string | null; photoIds: string[]; signature: string;
   // The law-based class (9 Dec 2026, lib/siteDocs/incidentLaw.ts) - what the phone answered and what it means.
   s36: string[]; s37: string[]; lawClass: LawClass; lawReasons: string[];
+  // IL-005: who was injured - "P:<crew id>" (one of people) or "O:<n>" (the n-th line of others).
+  injured: string[];
 };
 // "2026-11-25T14:30" (Sydney) -> a Date, via the caller's converter (lib/shiftTimes.ts fromSydneyLocal on the server).
 export const FORM_UPDATED = "This form was updated - reload the page and fill it in again.";
@@ -479,10 +481,20 @@ export function parseIncident(b: Record<string, unknown>, now: Date, fromLocal: 
   if (photoIds.length > LIMITS.photos) return { error: `At most ${LIMITS.photos} photos.` };
   if (typeof b.signature !== "string") return { error: "Sign it as the supervisor." };
   if ([location, others, whatHappened, immediateAction, witnesses].some(hasMoney)) return { error: MONEY_REFUSED };
+  // IL-005: "Injured?" ticks - each must be one of the people picked or one of the others typed (a line each).
+  const rawInjured = b.injured === undefined || b.injured === null ? [] : b.injured;
+  if (!Array.isArray(rawInjured) || rawInjured.length > LIMITS.people + 30) return { error: "Tick who was injured again." };
+  const nOthers = otherLines(others).length;
+  const injured: string[] = [];
+  for (const k of rawInjured) {
+    const okKey = typeof k === "string" && ((/^P:/.test(k) && people.includes(k.slice(2))) || (/^O:\d{1,2}$/.test(k) && Number(k.slice(2)) < nOthers));
+    if (!okKey) return { error: "Someone ticked as injured isn't on the report - tick them again." };
+    if (!injured.includes(k)) injured.push(k);
+  }
   return {
     jobId: b.jobId, type: b.type as string, treatment: b.treatment as string, bodyPart: b.bodyPart as string, occurredAt: when, location,
     people, others: others || null, whatHappened, immediateAction, witnesses: witnesses || null, serious, notifiable, promptShown, safeworkCalled, photoIds, signature: b.signature,
-    s36: law.s36, s37: law.s37, lawClass: law.cls, lawReasons: law.reasons,
+    s36: law.s36, s37: law.s37, lawClass: law.cls, lawReasons: law.reasons, injured,
   };
 }
 

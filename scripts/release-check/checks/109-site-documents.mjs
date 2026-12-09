@@ -530,11 +530,13 @@ export default {
       t.ok(row2?.lawClass === "NOTIFIABLE" && row2.lawReasons === JSON.stringify(["DANGEROUS_INCIDENT"]) && row2.s37Items === JSON.stringify(["ELECTRIC_SHOCK"]) && row2.s36Items === "[]", "NOTIFIABLE - dangerous incident (electric shock), stored with its answers");
       const iid2 = row2?.id ?? "-";
       // A lost-time injury is NOT notifiable by the law: no box, no answer kept even when the phone sends one.
-      const i3 = await inc(L.handover, { type: "INJURY", treatment: "LOST_TIME", bodyPart: "Knee", promptShown: true, safeworkCalled: "YES", people: [], others: "RC Hurt Person (RC Co)" });
+      const i3 = await inc(L.handover, { type: "INJURY", treatment: "LOST_TIME", bodyPart: "Knee", promptShown: true, safeworkCalled: "YES", people: [], others: "RC Hurt Person (RC Co)\nRC Fine Person (RC Co)", injured: ["O:0"] });
       t.status(i3.status, 201, "a lost-time injury is sent");
       const row3 = await db.incidentReport.findFirst({ where: { number: Number((i3.body?.incident?.number ?? "INC-0").slice(4)) } });
       t.ok(row3?.lawClass === "NOT_NOTIFIABLE" && row3.notifiable === false && row3.promptShown === false && row3.safeworkCalled === null, "...NOT_NOTIFIABLE - no SafeWork answer kept");
       const iid3 = row3?.id ?? "-";
+      t.ok(row3?.injuredKeys === JSON.stringify(["O0"]), "IL-005: the Injured? tick is stored against the typed person", String(row3?.injuredKeys));
+      t.status((await inc(L.handover, { people: [], others: "RC One", injured: ["O:3"] })).status, 400, "IL-005: an Injured? tick for someone not on the report");
       // A report from the old form (before 9 Dec 2026), made here as the old code saved it: shown exactly as stored.
       const oldNo = ((await db.incidentReport.aggregate({ _max: { number: true } }))._max.number ?? 0) + 1;
       const oldRow = await db.incidentReport.create({ data: {

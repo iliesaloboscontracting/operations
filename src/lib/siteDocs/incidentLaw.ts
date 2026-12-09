@@ -137,7 +137,8 @@ export type RegulatorInput = { kind: RegulatorKind; happenedAt: Date | null; tex
 // ---------- the email summary (Ilies, 9 Dec 2026: "Keep it super simple ... just say hi, please see attached incident
 // report. Then the site location and the persons injured ... is it a notifiable injury? Yes or no? Then that's it.") ----
 // Built by plain code from the report's own fields - never by any AI. No recipient: Ilies picks one each time.
-export type EmailInput = { number: string; site: string; occurredAt: string; injured: string[]; notifiable: boolean };
+// injured: the names ticked "Injured?" on the phone (IL-005); null = a report sent before that tick existed.
+export type EmailInput = { number: string; site: string; occurredAt: string; injured: string[] | null; notifiable: boolean };
 export const sydneyDate = (iso: string) => new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Sydney", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(iso));
 export function incidentEmail(d: EmailInput): { subject: string; body: string } {
   const subject = `Incident report ${d.number} - ${d.site} - ${sydneyDate(d.occurredAt)}`;
@@ -147,13 +148,12 @@ export function incidentEmail(d: EmailInput): { subject: string; body: string } 
     "Please see attached incident report.",
     "",
     `Site: ${d.site}`,
-    `Person(s) injured: ${d.injured.length ? d.injured.join(", ") : "None"}`,
+    `Person(s) injured: ${d.injured === null ? "See the attached report" : d.injured.length ? d.injured.join(", ") : "None"}`,
     `Notifiable: ${d.notifiable ? "Yes" : "No"}`,
   ].join("\n");
   return { subject, body };
 }
 export const incidentMailto = (e: { subject: string; body: string }) => `mailto:?subject=${encodeURIComponent(e.subject)}&body=${encodeURIComponent(e.body)}`;
-// Was anyone injured? An injury type, any treatment, or a death / s36 item ticked. Then the people on the report are
-// the ones named (the form doesn't split "involved" from "injured" - the email says who was on the report).
-export const injuryRecorded = (x: { type: string; treatment: string; s36: readonly string[] }) =>
-  x.type === "INJURY" || (x.treatment !== "" && x.treatment !== "NONE") || x.s36.length > 0;
+// IL-005 (Ilies chose (b), 9 Dec 2026): "Injured?" is ticked per person on the phone. The typed "others" are one per
+// line; their keys are "O:<line index>" on the phone and "O<i>" once stored, the people's "P:<crew id>" -> "P<i>".
+export const otherLines = (others: string | null | undefined) => (others ?? "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);

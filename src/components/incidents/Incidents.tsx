@@ -177,7 +177,7 @@ export function IncidentDetail({ id, back }: { id: string; back: string }) {
             <Rows rows={[["What happened", d.whatHappened], ["Done straight away", d.immediateAction]]} />
           </Sec>
           <Sec n={++n} title="People">
-            <Rows rows={[["People involved", `${people}${d.others ? `\nOthers: ${d.others}` : ""}`], ["Witnesses", d.witnesses ?? "-"]]} />
+            <Rows rows={[["People involved", `${people}${d.others ? `\nOthers: ${d.others}` : ""}`], ["Injured", d.injured === null ? "Not recorded on this report (sent before the Injured? tick) - see the attached report" : d.injured.join(", ") || "None"], ["Witnesses", d.witnesses ?? "-"]]} />
           </Sec>
           {d.regulator && (
             <Sec n={++n} title="Regulator notification (SafeWork NSW)">

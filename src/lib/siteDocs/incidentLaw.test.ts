@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
-  NONE_OF_THESE, REGULATOR_KINDS, S36_ITEMS, S37_ITEMS, classWords, classifyIncident, incidentEmail, incidentMailto, injuryRecorded, lawSections,
-  notifiableAlertsOn, readLawList,
+  NONE_OF_THESE, REGULATOR_KINDS, S36_ITEMS, S37_ITEMS, classWords, classifyIncident, incidentEmail, incidentMailto, lawSections,
+  notifiableAlertsOn, otherLines, readLawList,
 } from "./incidentLaw";
 import { FORM_UPDATED, incidentAlert, notifiableAlert, notifiableRecipients, parseIncident, parseRegulator } from "./rules";
 import { OWNER_EMAIL } from "../owner";
@@ -96,12 +96,27 @@ test("email summary, notifiable: the same five lines with Notifiable: Yes; nobod
   assert.doesNotMatch(e.body, /what happened|witness|treatment|body part|hand|reference/i, "nothing else - it's all in the attached PDF");
 });
 
-test("who counts as injured: an injury type, any treatment, or a death / s36 tick", () => {
-  assert.equal(injuryRecorded({ type: "NEAR_MISS", treatment: "NONE", s36: [] }), false);
-  assert.equal(injuryRecorded({ type: "DANGEROUS", treatment: "NONE", s36: [] }), false, "a shock with nobody hurt");
-  assert.equal(injuryRecorded({ type: "INJURY", treatment: "NONE", s36: [] }), true);
-  assert.equal(injuryRecorded({ type: "HAZARD", treatment: "FIRST_AID", s36: [] }), true);
-  assert.equal(injuryRecorded({ type: "DANGEROUS", treatment: "NONE", s36: ["DEATH"] }), true);
+test("IL-005: Injured? is ticked per person - the keys must be on the report; the email lists only those ticked", () => {
+  const base = { jobId: "cm00000000000000000000001", type: "INJURY", treatment: "FIRST_AID", bodyPart: "Hand", occurredAt: "2026-12-09T13:00", location: "RC", whatHappened: "RC something happened", immediateAction: "RC done", signature: "x", s36: ["NONE"], s37: ["NONE"] };
+  const A = "cm0000000000000000000000a", B = "cm0000000000000000000000b";
+  const ok = parseIncident({ ...base, people: [A, B], others: "RC Other One (RC Co)\n\n  RC Other Two  ", injured: [`P:${B}`, "O:1", `P:${B}`] }, NOW, local) as { injured: string[] };
+  assert.deepEqual(ok.injured, [`P:${B}`, "O:1"], "deduplicated, in order");
+  assert.deepEqual((parseIncident({ ...base, people: [A] }, NOW, local) as { injured: string[] }).injured, [], "none ticked = nobody injured");
+  for (const bad of [[`P:${B}`], ["O:0"], ["O:x"], ["X:1"], [7], "P:a"]) assert.ok(err(parseIncident({ ...base, people: [A], injured: bad }, NOW, local)), JSON.stringify(bad));
+  assert.deepEqual(otherLines("  a \r\n\n b"), ["a", "b"]);
+  // the email: only those ticked; None when nobody; "See the attached report" when the report has no ticks at all (older)
+  const e = (injured: string[] | null) => incidentEmail({ number: "INC-0001", site: "RC Site", occurredAt: "2026-12-09T01:00:00.000Z", injured, notifiable: false }).body;
+  assert.match(e(["RC Sam"]), /^Person\(s\) injured: RC Sam$/m);
+  assert.match(e([]), /^Person\(s\) injured: None$/m);
+  assert.match(e(null), /^Person\(s\) injured: See the attached report$/m);
+});
+
+test("IL-005: stored keys point at the stored people / other lines; the detail turns them back into names", () => {
+  const inc = readFileSync(path.join(__dirname, "incidents.ts"), "utf8");
+  assert.match(inc, /injuredKeys: JSON\.stringify\(p\.injured\.map\(\(k\) => \(k\.startsWith\("P:"\) \? `P\$\{p\.people\.indexOf\(k\.slice\(2\)\)\}` : `O\$\{k\.slice\(2\)\}`\)\)\)/);
+  assert.match(inc, /const injured = injuredNames\(d\.injuredKeys, people, d\.others\);/);
+  const form = readFileSync(path.join(__dirname, "..", "..", "components", "site", "IncidentForm.tsx"), "utf8");
+  assert.match(form, /injured: injuredNow,/, "the phone sends only ticks that still match someone");
 });
 
 test("the email is built by plain code in the detail - never an AI", () => {

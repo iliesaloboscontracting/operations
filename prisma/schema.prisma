@@ -3389,6 +3389,7 @@ model IncidentReport {
   lawReasons      String? // JSON ["DEATH" | "SERIOUS_INJURY" | "DANGEROUS_INCIDENT"]
   s36Items        String? // JSON - "Did it involve any of these?" (death + s36 items; [] = none of these)
   s37Items        String? // JSON - "Did any of these happen?" (s37 items; [] = none of these)
+  injuredKeys     String? // IL-005 (9 Dec 2026) JSON - who was injured: "P<i>" = people[i], "O<i>" = the i-th line of others; null = sent before the tick
   photoIds        String             @default("[]") // MediaObject ids (area INCIDENT, this link's, READY)
   supervisorName  String
   resourceId      String?
