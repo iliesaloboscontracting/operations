@@ -253,9 +253,9 @@ function RegulatorForm({ d, onChanged }: { d: IncidentDetailDTO; onChanged: () =
   useEffect(() => { setAt(""); setText(""); setYes(null); setError(null); }, [kind]);
   async function save() {
     setBusy(true); setError(null); setMsg(null);
-    const r = await apiFetch(`/api/directors/incidents/${d.id}/regulator`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, at: at || null, text, yes }) });
+    const r = await apiFetch(`/api/directors/incidents/${d.id}/regulator`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, at: at || null, text, yes, basedOn: d.regulator?.current[kind]?.id ?? null }) });
     setBusy(false);
-    if (!r.ok) return setError(await serverErrorMessage(r, "Couldn't save it."));
+    if (!r.ok) { const m = await serverErrorMessage(r, "Couldn't save it."); if (r.status === 409) onChanged(); return setError(m); }
     setMsg("Saved."); setAt(""); setText(""); setYes(null); onChanged();
   }
   const field = "mt-2 w-full rounded-lg border border-edge bg-panel2 px-2.5 py-1.5 text-sm text-gray-200";

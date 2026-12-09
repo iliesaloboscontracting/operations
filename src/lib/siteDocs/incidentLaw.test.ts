@@ -233,3 +233,25 @@ test("IL-004: a send with neither legal question is from the old page - reload; 
   assert.match(form, /sent\.current = true;\s*try \{ window\.sessionStorage\.removeItem\(draftKey\); \}/, "cleared after a successful Send");
   assert.doesNotMatch(form.match(/const draftJson = JSON\.stringify\(\{[^}]*\}\)/)?.[0] ?? "x sig", /sig/, "the signature is never kept");
 });
+
+// ---------- IL-006: the SafeWork record ----------
+
+test("IL-006: the SafeWork record - basedOn (409), times around the incident, 50 a login a day, 16 KB bodies", async () => {
+  const inc = readFileSync(path.join(__dirname, "incidents.ts"), "utf8");
+  assert.match(inc, /if \(body\.basedOn !== undefined\) \{[\s\S]*?if \(\(cur\?\.id \?\? null\) !== body\.basedOn\) return \{ error: JUST_CHANGED, status: 409 \};/);
+  assert.match(inc, /p\.happenedAt\.getTime\(\) < d\.occurredAt\.getTime\(\) - 3600_000/);
+  assert.match(inc, /export const REGULATOR_DAY_CAP = 50;/);
+  assert.match(inc, /count\(\{ where: \{ byUserId: who\.id, createdAt: \{ gte: dayStart \} \} \}\)\) >= REGULATOR_DAY_CAP/);
+  // no later than 10 minutes from now
+  const p = (at: string) => parseRegulator({ kind: "NOTIFIED", at, text: "RC" }, NOW, local);
+  assert.ok(!err(p("2026-12-09T14:09")), "9 minutes ahead is fine");
+  assert.equal(err(p("2026-12-09T14:11")), "That time is in the future.");
+  const route = readFileSync(path.join(__dirname, "..", "..", "app", "api", "directors", "incidents", "[id]", "regulator", "route.ts"), "utf8");
+  assert.match(route, /readJsonCapped\(req\.body\)/);
+  const { readJsonCapped, INCIDENT_BODY_MAX } = await import("./jsonCapped");
+  assert.equal(INCIDENT_BODY_MAX, 16 * 1024);
+  const stream = (s: string) => new Response(s).body;
+  assert.deepEqual(await readJsonCapped(stream(JSON.stringify({ kind: "REFERENCE" }))), { b: { kind: "REFERENCE" } });
+  assert.equal(((await readJsonCapped(stream(JSON.stringify({ text: "x".repeat(17 * 1024) })))) as { status: number }).status, 413);
+  assert.equal(((await readJsonCapped(stream("{nope"))) as { status: number }).status, 400);
+});

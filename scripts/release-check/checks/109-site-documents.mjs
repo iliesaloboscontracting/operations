@@ -579,7 +579,9 @@ export default {
         t.ok(nf?.kind === "NOTIFIABLE" && nf.classWords === "dangerous incident (electric shock)" && nf.lawSections === "s37(e)" && nf.regulator && /\nPerson\(s\) injured: None\nNotifiable: Yes$/.test(nf.email?.body ?? ""),
           "the notifiable report: its class, s37(e), the regulator record, email Notifiable: Yes with nobody injured", JSON.stringify({ k: nf?.kind, c: nf?.classWords, s: nf?.lawSections }));
         const rApi = `/api/directors/incidents/${iid2}/regulator`;
-        t.status(await c.post(rApi, "COORDINATOR", { kind: "NOTIFIED", at: sydLocal(-30), text: "RC Coordinator" }), 201, "the COORDINATOR records when SafeWork was notified and by whom");
+        t.status(await c.post(rApi, "COORDINATOR", { kind: "NOTIFIED", at: sydLocal(-30), text: "RC Coordinator", basedOn: null }), 201, "the COORDINATOR records when SafeWork was notified and by whom");
+        t.status(await c.post(rApi, "DIRECTOR", { kind: "NOTIFIED", at: sydLocal(-20), text: "RC Director", basedOn: null }), 409, "IL-006: a page that didn't see that entry is told it just changed");
+        t.status(await c.post(rApi, "OWNER", { kind: "NOTIFIED", at: sydLocal(-26 * 60), text: "RC" }), 400, "IL-006: a time well before the incident");
         t.status(await c.post(rApi, "OWNER", { kind: "REFERENCE", text: `RC-${tag}` }), 201, "the owner records the reference number");
         t.status(await c.post(rApi, "DIRECTOR", { kind: "SITE", yes: false, text: "Lead unplugged to make it safe" }), 201, "a DIRECTOR records what was disturbed and why");
         t.status(await c.post(rApi, "OWNER", { kind: "INSPECTOR", yes: true }), 400, "an inspector attended needs a time");

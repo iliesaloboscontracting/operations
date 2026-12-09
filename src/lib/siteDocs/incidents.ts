@@ -21,7 +21,7 @@ import {
 } from "./incidentLaw";
 import {
   EVENT_LABEL, STATUS_LABEL, alertRecipients, allocateNumber, incidentAlert, incidentEvent, incidentNo, incidentStatus, linkMayUse, notifiableAlert,
-  notifiableRecipients, parseIncident, parseRegulator, personKey, pickCrew, safeworkLabel, scrubbedError, siteDocsOn, treatmentLabel, typeLabel,
+  notifiableRecipients, parseIncident, parseRegulator, personKey, pickCrew, safeworkLabel, scrubbedError, siteDocsOn, sydneyDay, treatmentLabel, typeLabel,
   type EventKind, type IncidentStatus,
 } from "./rules";
 
@@ -125,7 +125,7 @@ export type IncidentRowDTO = {
   treatment: string; treatmentLabel: string; notifiable: boolean; safework: string; supervisor: string; sentAt: string; status: IncidentStatus; statusLabel: string;
   kind: ReportKind; lawClass: LawClass | null; classWords: string; // "dangerous incident (electric shock)" - "" when not notifiable
 };
-export type RegulatorEntryDTO = { kind: RegulatorKind; label: string; at: string | null; text: string | null; yes: boolean | null; by: string; recordedAt: string };
+export type RegulatorEntryDTO = { id: string; kind: RegulatorKind; label: string; at: string | null; text: string | null; yes: boolean | null; by: string; recordedAt: string };
 export type IncidentDetailDTO = IncidentRowDTO & {
   bodyPart: string; location: string; people: { name: string; company: string | null; staff: boolean }[]; others: string | null;
   whatHappened: string; immediateAction: string; witnesses: string | null; serious: boolean;
@@ -174,8 +174,8 @@ export async function incidentList(): Promise<{ rows: IncidentRowDTO[] }> {
   const st = await statusesOf(rows.map((r) => r.id));
   return { rows: rows.map((r) => row(r, st.get(r.id) ?? "OPEN")) };
 }
-const regulatorEntry = (e: { kind: string; happenedAt: Date | null; text: string | null; yes: boolean | null; byName: string; createdAt: Date }): RegulatorEntryDTO => ({
-  kind: e.kind as RegulatorKind, label: regulatorLabel(e.kind), at: e.happenedAt ? e.happenedAt.toISOString() : null, text: e.text, yes: e.yes, by: e.byName, recordedAt: e.createdAt.toISOString(),
+const regulatorEntry = (e: { id: string; kind: string; happenedAt: Date | null; text: string | null; yes: boolean | null; byName: string; createdAt: Date }): RegulatorEntryDTO => ({
+  id: e.id, kind: e.kind as RegulatorKind, label: regulatorLabel(e.kind), at: e.happenedAt ? e.happenedAt.toISOString() : null, text: e.text, yes: e.yes, by: e.byName, recordedAt: e.createdAt.toISOString(),
 });
 export async function incidentDetail(id: string): Promise<IncidentDetailDTO | null> {
   if (typeof id !== "string" || !ID.test(id)) return null;
@@ -225,14 +225,28 @@ export function injuredNames(keys: string | null, people: { name: string }[], ot
 }
 // One entry in a notifiable report's regulator-notification record (append-only), one at a time. The report itself is
 // never touched. A report that isn't notifiable has no such record (409).
+// IL-006 (Ilies approved 9 Dec 2026): basedOn (optional) = the current entry of that kind the page showed (its id, or
+// null for none) - another save since -> 409 "This just changed"; a time no earlier than an hour before the incident
+// and no later than 10 minutes from now (Sydney); at most 50 entries a login a Sydney day (429).
+export const REGULATOR_DAY_CAP = 50;
+export const JUST_CHANGED = "This just changed - look at it again, then save.";
 export async function addRegulatorEvent(id: string, who: { id: string; name: string }, body: Record<string, unknown>, now = new Date()): Promise<{ regulator: RegulatorEntryDTO } | Fail> {
   if (typeof id !== "string" || !ID.test(id)) return { error: "not found", status: 404 };
   const p = parseRegulator(body, now, fromSydneyLocal);
   if ("error" in p) return { error: p.error, status: 400 };
   return serial(async () => {
-    const d = await prisma.incidentReport.findUnique({ where: { id }, select: { id: true, form: true, lawClass: true, notifiable: true } });
+    const d = await prisma.incidentReport.findUnique({ where: { id }, select: { id: true, form: true, lawClass: true, notifiable: true, occurredAt: true } });
     if (!d) return { error: "not found", status: 404 };
     if (!showsNotifiable(d)) return { error: "This report isn't notifiable - it's handled in-house, so there's no SafeWork record.", status: 409 };
+    if (p.happenedAt && p.happenedAt.getTime() < d.occurredAt.getTime() - 3600_000) return { error: "That's before the incident happened - check the date and time.", status: 400 };
+    if (body.basedOn !== undefined) {
+      const cur = await prisma.incidentRegulatorEvent.findFirst({ where: { incidentId: id, kind: p.kind }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { id: true } });
+      if ((cur?.id ?? null) !== body.basedOn) return { error: JUST_CHANGED, status: 409 };
+    }
+    const dayStart = fromSydneyLocal(`${sydneyDay(now)}T00:00`) ?? new Date(now.getTime() - 24 * 3600_000);
+    if ((await prisma.incidentRegulatorEvent.count({ where: { byUserId: who.id, createdAt: { gte: dayStart } } })) >= REGULATOR_DAY_CAP) {
+      return { error: "That's a lot of SafeWork record entries today - try again tomorrow, or call the office.", status: 429 };
+    }
     try {
       const e = await prisma.incidentRegulatorEvent.create({
         data: { incidentId: id, kind: p.kind, happenedAt: p.happenedAt, text: p.text, yes: p.yes, byUserId: who.id, byName: who.name.slice(0, 80) },
