@@ -4,12 +4,12 @@ import { safeNext as safeNextPath } from "./safeNext";
 import { randomBytes, scrypt as scryptCb, timingSafeEqual } from "crypto";
 import { promisify } from "util";
 import { prisma } from "./prisma";
-import { SESSION_COOKIE, sessionMaxAgeFor, signSession, verifySession } from "./session";
+import { BUILDING_AGENT_EMAIL, SESSION_COOKIE, sessionMaxAgeFor, signSession, verifySession } from "./session";
 import { OWNER_EMAIL, isOwner } from "./owner";
 import { coordinatorOr, faultsWorker, NO_DIRECTOR_ACCESS_ROLES, toolsWorkerOr, yardOr, type Role } from "./roles";
 import { UNKNOWN_RANK, rankAtLeast, rankOf } from "./roleRank";
 import { mayReadVariations } from "./variations/rules";
-import { mayReadIncidents, mayReadSiteDocs } from "./siteDocs/rules";
+import { mayOpenIncidents, mayReadIncidents, mayReadSiteDocs, mayUpdateIncidents } from "./siteDocs/rules";
 import { mayReadTipDockets, tipsOnlyFor } from "./receipts/tipsAccess";
 
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
@@ -172,15 +172,35 @@ export async function guardSiteDocs(): Promise<{ denied: NextResponse } | { user
   return { user };
 }
 
-// Incident reports (/incidents, /directors/incidents, /api/directors/incidents/*, Ilies 25 Nov 2026): the owner and
-// DIRECTOR logins ONLY (lib/siteDocs/rules.ts mayReadIncidents) - never a Manager, another Admin (even with the director
-// tick), the coordinator, accounts, the yard or the Building Agent. Never by loosening guard() or guardDirector().
+// Incident reports (/incidents, /directors/incidents, /api/directors/incidents/*). Three guards, each on its own routes
+// (lib/siteDocs/rules.ts) - never by loosening guard() or guardDirector():
+// - guardIncidentReaders: the GETs (list, a report, its photos, signatures, PDFs, the signing-link list) - the owner,
+//   DIRECTOR logins and, since 9 Dec 2026, the COORDINATOR login(s) (Ilies: "Yes, Alex, to have full access of those
+//   incident reports" - "All").
+// - guardIncidentEditors: the office-side updates (follow-up notes, the regulator-notification record, attaching the
+//   report PDF) - the same three (Ilies, 9 Dec 2026: "yes, he can update them too"). Every update is a new row with who.
+// - guardIncidents: the owner and DIRECTOR logins (mayReadIncidents) - now only in front of making / cancelling a
+//   signing link, and those routes then refuse anyone but the owner (isOwner).
+// Never a Manager, another Admin (even with the director tick), accounts, the yard, a viewer or the Building Agent login.
 export async function guardIncidents(): Promise<{ denied: NextResponse } | { user: AuthUser }> {
   const user = await getCurrentUser();
   if (!user) return { denied: NextResponse.json({ error: "Not signed in" }, { status: 401 }) };
   if (!mayReadIncidents(user, OWNER_EMAIL)) return { denied: NextResponse.json({ error: "Incident reports are for the owner and the directors only." }, { status: 403 }) };
   return { user };
 }
+export async function guardIncidentReaders(): Promise<{ denied: NextResponse } | { user: AuthUser }> {
+  const user = await getCurrentUser();
+  if (!user) return { denied: NextResponse.json({ error: "Not signed in" }, { status: 401 }) };
+  if (!mayOpenIncidents(user, OWNER_EMAIL, BUILDING_AGENT_EMAIL)) return { denied: NextResponse.json({ error: INCIDENTS_DENIED }, { status: 403 }) };
+  return { user };
+}
+export async function guardIncidentEditors(): Promise<{ denied: NextResponse } | { user: AuthUser }> {
+  const user = await getCurrentUser();
+  if (!user) return { denied: NextResponse.json({ error: "Not signed in" }, { status: 401 }) };
+  if (!mayUpdateIncidents(user, OWNER_EMAIL, BUILDING_AGENT_EMAIL)) return { denied: NextResponse.json({ error: INCIDENTS_DENIED }, { status: 403 }) };
+  return { user };
+}
+const INCIDENTS_DENIED = "Incident reports are for the owner, the directors and the coordinator only.";
 
 // Receipts (/receipts, /api/receipts/*) and the tip rates' GET: Managers and Admins as before (tipsOnly false), plus the
 // coordinator with tipsOnly true - tip dockets only, every route filtering on the server (Ilies approved 25 Nov 2026:

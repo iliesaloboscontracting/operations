@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { guardIncidents } from "@/lib/auth";
+import { guardIncidentReaders, guardIncidents } from "@/lib/auth";
 import { withErrorHandling } from "@/lib/apiHandler";
 import { isOwner } from "@/lib/owner";
 import { createSignRequest, signRequests } from "@/lib/siteDocs/incidentSign";
 
-// Signing links for an incident report (Ilies, 8 Dec 2026). GET -> { requests } (the owner and DIRECTOR logins).
+// Signing links for an incident report (Ilies, 8 Dec 2026). GET -> { requests } (the owner, DIRECTOR and COORDINATOR logins).
 // POST { name, role: PERSON | WITNESS } -> 201 { url, request } - the OWNER only; the address is shown once (only a
 // hash of its secret is kept).
 export const GET = withErrorHandling(async (_req: NextRequest, { params: paramsP }: { params: Promise<{ id: string }> }) => {
-  const g = await guardIncidents();
+  const g = await guardIncidentReaders();
   if ("denied" in g) return g.denied;
   return NextResponse.json({ requests: await signRequests((await paramsP).id) }, { headers: { "Cache-Control": "no-store" } });
 });

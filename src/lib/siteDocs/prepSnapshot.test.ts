@@ -86,3 +86,25 @@ test("IS-001: the incident report PDFs, signing links and sign-offs make a copy 
     assert.equal(isClean(sensitiveRows(f)), true);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("the SafeWork notification record (9 Dec 2026) makes a copy not clean; prep deletes it before its report", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "prep-reg-"));
+  try {
+    const f = path.join(dir, "copy.db");
+    makeDb(f, `
+      create table "IncidentRegulatorEvent"(id text primary key, incidentId text references "IncidentReport"(id) on delete restrict, kind text, text text);
+      create table "IncidentClassEvent"(id text primary key, incidentId text references "IncidentReport"(id) on delete restrict, reason text);
+      insert into "IncidentReport" values ('r1', 'Shock');
+      insert into "IncidentRegulatorEvent" values ('g1', 'r1', 'REFERENCE', 'RC-123');
+      insert into "IncidentClassEvent" values ('k1', 'r1', 'Admitted overnight');`);
+    const s = sensitiveRows(f) as Record<string, number>;
+    assert.equal(s.IncidentRegulatorEvent, 1);
+    assert.equal(s.IncidentClassEvent, 1, "IL-001: class changes (with why) count too");
+    assert.equal(isClean(s), false);
+    const done = prepCopy(f) as Record<string, number>;
+    assert.equal(done["IncidentRegulatorEvent deleted"], 1);
+    assert.equal(done["IncidentClassEvent deleted"], 1);
+    assert.equal(done["IncidentReport deleted"], 1);
+    assert.equal(isClean(sensitiveRows(f)), true);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
