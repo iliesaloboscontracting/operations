@@ -1,10 +1,12 @@
 // The incident report PDF kept with an INC record (Ilies, 8 Dec 2026: "incident reports to also be stored on the
-// system" ... "just one pdf in the incident folder and another on the system"). The owner or a DIRECTOR login attaches
-// the finished report (the incident agent's approved PDF) to the record; the page shows the current one. A newer upload
-// becomes the current one - the earlier ones are kept (keep everything forever), listed as "earlier versions", never
-// deleted or changed. The bytes live in the database (like the signatures), so they are in the nightly SQLite backup and
-// the off-site copy with the record. Same walls as the record itself: guardIncidents (owner / DIRECTOR) only - never a
-// link, never the Building Agent login (Operations AI), never any AI. A failed save logs the database's code only.
+// system" ... "just one pdf in the incident folder and another on the system"). The owner, a DIRECTOR or (since 9 Dec
+// 2026, Ilies: "Alex to have full access") the COORDINATOR login attaches the finished report (the incident agent's
+// approved PDF) to the record; the page shows the current one. A newer upload becomes the current one - the earlier ones
+// are kept (keep everything forever), listed as "earlier versions", never deleted or changed. The bytes live in the
+// database (like the signatures), so they are in the nightly SQLite backup and the off-site copy with the record. Same
+// walls as the record itself: guardIncidentReaders to list / open, guardIncidentEditors to attach (owner / DIRECTOR /
+// COORDINATOR) - never a link, never the Building Agent login (Operations AI), never any AI. A failed save logs the
+// database's code only.
 import { createHash } from "node:crypto";
 import { prisma } from "../prisma";
 import { sniffFile } from "./checks";

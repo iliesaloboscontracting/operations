@@ -747,6 +747,9 @@ business, without becoming unnecessarily complicated.
     Accounts → Questions tab):
     - Office logins only. Senders edit or delete their own messages, and
       history is kept (`MessageVersion`). Amounts are allowed.
+    - **Incident details never go in office chat** (IL-008, 9 Dec 2026):
+      Operations AI can read chat replies. Name an incident by its INC
+      number only; the details stay on `/incidents`.
     - The owner can read every conversation, and a standing notice says so.
     - TFN and bank details are refused.
     - Phone alerts: at most one per sender → recipient every 2 minutes.
@@ -1150,12 +1153,17 @@ business, without becoming unnecessarily complicated.
   one). NOTIFIABLE (death / serious injury or illness / dangerous incident) only then shows the red SafeWork NSW box and
   records the answer (Yes / Not yet / Not needed); NOT_NOTIFIABLE (first aid, a doctor visit, lost time on their own)
   carries no SafeWork wording anywhere - "Handled in-house". Every electric shock is notifiable until Ilies decides
-  otherwise (ELV / static). Stored: `form` = LAW_2026_12, `lawClass`, `lawReasons`, `s36Items`, `s37Items` (nullable;
-  a report from the old form has them null and shows exactly as stored, its old labels and its stored flag, marked "Old
-  form"). Nobody is contacted automatically. **Seen and updated only by the owner, DIRECTOR and COORDINATOR logins**
+  otherwise (ELV / static). Stored: `form` = LAW_2026_12, `lawClass`, `lawReasons`, `s36Items`, `s37Items` (nullable).
+  **IL-002 (Ilies approved 9 Dec 2026):** a report from the old form (those fields null) shows its old labels and is
+  NOT classed under the law until reclassified: the page says "Old form - not classed under the law; reclassify to
+  confirm", the email "Notifiable: To be confirmed", no SafeWork box / answer / regulator record (409) - its stored
+  `notifiable` flag is ignored. A changed form (no s36 / s37 sent) is refused "This form was updated - reload the page
+  and fill it in again" (IL-004; the phone keeps a draft in sessionStorage, never the signature, cleared on Send).
+  "Injured?" tick per person and per others line (IL-005, `injuredKeys` P<i>/O<i>; the email lists those names).
+  Nobody is contacted automatically. **Seen and updated only by the owner, DIRECTOR and COORDINATOR logins**
   (Ilies, 9 Dec 2026: "Yes, Alex, to have full access of those incident reports" - "All"; "yes, he can update them
-  too"): `guardIncidentReaders` on every read, `guardIncidentEditors` on follow-up notes, the report PDF and the
-  SafeWork record; `/incidents` for the owner and the coordinator (in his nav), `/directors/incidents` - never Managers,
+  too"): `guardIncidentReaders` on every read, `guardIncidentEditors` on follow-up notes, the report PDF, the
+  SafeWork record and class changes; `/incidents` for the owner and the coordinator (in his nav), `/directors/incidents` - never Managers,
   other Admins even with the director tick, accounts, the yard, viewers or the Building Agent (403 on reads and writes).
   `guardIncidents` (owner / DIRECTOR) + `isOwner` stay on "Get it signed" make / cancel: the owner only. After Send the
   link gets number, date and type only and can't read its photo back (neither route). Follow-up = append-only
@@ -1164,14 +1172,33 @@ business, without becoming unnecessarily complicated.
   the supervisor's SafeWork answer, and a **Regulator notification** section the office fills in - append-only
   `IncidentRegulatorEvent`, who and when on every entry: when notified and by whom, reference number, site preserved
   (what was disturbed and why, s39), inspector attended (when), written notice within 48 h if requested (s38) and when
-  sent; 409 on a minor report; no "$", UNSAFE_TEXT refused). **Email summary** button: a `mailto:` with NO address,
+  sent; 409 on a minor report; no "$", UNSAFE_TEXT refused; IL-006: 16 KB body, conditional on the entry the page saw
+  (`basedOn`, 409 "This just changed"), a time no earlier than an hour before the incident, 50 entries a Sydney day a
+  report). **Email summary** button: a `mailto:` with NO address,
   subject "Incident report INC-000N - <site> - <date>", body exactly "Hi, / Please see attached incident report. / Site:
-  ... / Person(s) injured: <names or None> / Notifiable: Yes|No" (the law class; the old form's stored flag) - plain
+  ... / Person(s) injured: <ticked names, None, or See the attached report> / Notifiable: Yes|No|To be confirmed" (the
+  class in force; To be confirmed = old form not reclassified) - plain
   code, never an AI; Copy and Download PDF (the attached report) beside it. Pushes: a minor report - the owner only,
   "Incident report INC-0004 sent - <project> (<supervisor>)"; a NOTIFIABLE one - the owner, every active DIRECTOR and
   COORDINATOR, "Notifiable incident INC-0004 - <project> - <class>. Open the report." (kill switch
-  `INCIDENT_NOTIFIABLE_ALERTS=off` -> the owner-only words). No health detail in any push. Never to any AI (not the
-  Assistant, not LCI). (F) Truck & plant pre-starts: today's
+  `INCIDENT_NOTIFIABLE_ALERTS=off` -> the owner-only words; IL-007: a site name that can't be sent -> "Notifiable
+  incident INC-0004. Open the report.", and if even that fails the owner-only alert). No health detail in any push.
+  **Reclassify (IL-001, Ilies approved 9 Dec 2026: "all three reclassify"):** the owner, DIRECTOR or COORDINATOR changes
+  a report's class after Send (`POST /api/directors/incidents/:id/class`, guardIncidentEditors - never the Building
+  Agent, Managers or other Admins): the two legal questions, the treatment and why (3-300, no "$", UNSAFE_TEXT refused),
+  conditional on the newest class change the page saw (`basedOn`, 409), 16 KB, kill switch `INCIDENT_RECLASS=off`
+  (503). Append-only `IncidentClassEvent` (who, when, why); the **newest RECLASS decides the class everywhere** (list,
+  page, print, email, the SafeWork record); the report row is never changed and the page shows "Sent as ..." and each
+  change. Old-form reports can be classed. Changed to NOTIFIABLE -> the notifiable push (same people, same words) the
+  first time only (never if it was sent notifiable or changed to it before; nothing when the alert switches are off).
+  **"Possibly notifiable - check" (IL-003):** on the office list and page ONLY (never the report body, print, email,
+  push or site link) when the class is NOT_NOTIFIABLE and the treatment is a doctor / clinic or lost time, or beyond
+  first aid to the head, face, eyes, neck or back; it clears on reclassification or on "checked - not notifiable"
+  (`IncidentClassEvent` kind CHECKED, same editors, why required, the class unchanged, never a push). Snapshot prep
+  strips `IncidentClassEvent` too. Never to any AI (not the
+  Assistant, not LCI). **Incident details never go in office chat** (IL-008, 9 Dec 2026): the coordinator now holds
+  health details, and Operations AI can read chat replies - talk about an incident by its INC number only and open the
+  report on `/incidents`. (F) Truck & plant pre-starts: today's
   checks on the job's booked trucks / Lobos machines, read only. Office: the **Documents page's "Site documents" part**,
   `/documents?tab=site` (+ `/site-documents/topic`, `/site-documents/records/<id>`, `/site-documents/swms/<id>`
   printable, which stay where they are) for Managers, Admins and the coordinator (`guardSiteDocs`, COORDINATOR_PAGES -

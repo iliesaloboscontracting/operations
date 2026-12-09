@@ -7,10 +7,13 @@ import { sendIncident } from "@/lib/siteDocs/incidents";
 import { dead, off, safe } from "@/lib/siteDocs/replies";
 
 // POST an incident report { jobId, type, treatment, bodyPart, occurredAt (YYYY-MM-DDTHH:MM Sydney), location,
-// people: [attendanceId], others?, whatHappened, immediateAction, witnesses?, serious, promptShown, safeworkCalled?,
-// photoIds: [], signature } -> 201 { incident: { number, day, type, sentAt } } - and that is ALL the link ever gets
-// back about it. The owner's phone gets "Incident report INC-0004 sent - <project> (<supervisor>)". Immutable: no GET
-// of a report on a link, no PATCH / PUT / DELETE.
+// people: [attendanceId], others?, injured: ["P:<attendanceId>" | "O:<line>"], whatHappened, immediateAction,
+// witnesses?, s36: [..] | ["NONE"], s37: [..] | ["NONE"], promptShown, safeworkCalled?, photoIds: [], signature }
+// -> 201 { incident: { number, day, type, sentAt } } - and that is ALL the link ever gets back about it. Classed by the
+// law (lib/siteDocs/incidentLaw.ts); a form without s36 / s37 (an old page) gets "This form was updated - reload ...".
+// Phone alert: a minor report - the owner's phones, "Incident report INC-0004 sent - <project> (<supervisor>)"; a
+// NOTIFIABLE one - the owner, the directors and the coordinator, "Notifiable incident INC-0004 - <site> - <class>. Open
+// the report." No health detail in either. Immutable: no GET of a report on a link, no PATCH / PUT / DELETE.
 export const POST = withErrorHandling(async (req: NextRequest, { params: paramsP }: { params: Promise<{ token: string }> }) => {
   if (!siteDocsOn()) return off();
   const link = await resolveSiteDocsLink((await paramsP).token);
