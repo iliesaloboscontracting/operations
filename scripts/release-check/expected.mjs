@@ -48,8 +48,11 @@ export const MAY_ANSWER = {
     /^\/api\/site-documents(\/(records|topic))?$/, // site documents: plans, SWMS + register, pre-starts, toolbox talks, topic of the week (25 Nov 2026, guardSiteDocs; checks/109-site-documents.mjs)
     /^\/api\/directors\/incidents$/, // every incident report, read + update (Ilies, 9 Dec 2026: "Yes, Alex, to have full access of those incident reports"; guardIncidentReaders / guardIncidentEditors; checks/109-site-documents.mjs) - signing links stay the owner's
     /^\/api\/site-documents\/signoff(\/flags)?$/, // SWMS sign-off tab + the board mark (8 Dec 2026, guardSiteDocs; checks/122-swms-signoff.mjs)
-    /^\/api\/jobs$/, /^\/api\/board\/check$/, // the live board (Ilies, 6 Dec 2026: "Yes, Alex, live board") - money-free; /api/resources with no type is its pool (checks/63-coordinator.mjs)
-    /^\/api\/board-drafts(\/(summary|options))?$/, // his drafts of a day's board - nothing live until the owner confirms (Ilies, 2 Dec 2026; checks/121-board-drafts.mjs)
+    /^\/api\/jobs$/, /^\/api\/board\/check$/, // the live board (Ilies, 6 Dec 2026: "Yes, Alex, live board"); /api/resources with no type is its pool (checks/63-coordinator.mjs)
+    // + since 10 Dec 2026 (Ilies: "unrestricted access to allocations" - board tools, Completed, close a day, money): the Completed
+    // page, Day Review's close (re-open stays an Admin's), the board's ticket flags, a Job's / Project's history (checks/63-coordinator.mjs).
+    /^\/api\/jobs\/completed$/, /^\/api\/day-close$/, /^\/api\/compliance\/flags$/, /^\/api\/history$/,
+    /^\/api\/board-drafts(\/(summary|options))?$/, // his drafts of a day's board (2 Dec 2026) - switched off 9 Dec 2026 (Ilies: "remove his board draft tab"): 503 for him unless BOARD_DRAFTS=on (checks/121-board-drafts.mjs)
     /^\/api\/receipts$/, /^\/api\/tip-rates$/, // tip dockets only, with $ (Ilies approved 25 Nov 2026, guardTipsOrManager; checks/110-coordinator-tips.mjs)
     /^\/api\/faults(\/(checks|flags|today))?$/], // vehicle & plant faults + pre-start checks (8 Nov 2026, guardFaults; checks/74-prestart.mjs) + "Pre-starts today" (23 Nov 2026, 101-prestart-today)
   // Both: the yard stock take list (/api/stock-takes, Yard Stage B 4 Nov 2026 - Tools access; checks/71-stock-take.mjs)

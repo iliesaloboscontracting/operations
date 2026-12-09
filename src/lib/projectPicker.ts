@@ -45,9 +45,10 @@ export function groupProjects<T extends PickerProject>(projects: readonly T[]): 
   })).filter((g) => g.projects.length > 0);
 }
 
-// Who may set a project back to Active: the same people the project PATCH lets in (guard("MANAGER") - Managers
-// and Admins). Never the coordinator, accounts, a director login, a Viewer or a timesheets login.
-export const canReactivateProject = (role: string | null | undefined) => role === "ADMIN" || role === "MANAGER";
+// Who may set a project back to Active: the same people the project PATCH lets in - Managers and Admins, and the
+// coordinator since 10 Dec 2026 (Ilies: Completed jobs / projects are his too). Never accounts, a director login, a
+// Viewer or a timesheets login.
+export const canReactivateProject = (role: string | null | undefined) => role === "ADMIN" || role === "MANAGER" || role === "COORDINATOR";
 
 export type CompletedChoice = "REACTIVATE" | "KEEP" | "CANCEL";
 export const CHOICE_LABEL: Record<CompletedChoice, string> = { REACTIVATE: "Active again", KEEP: "Still completed", CANCEL: "Cancel" };

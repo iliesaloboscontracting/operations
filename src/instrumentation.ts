@@ -31,6 +31,7 @@ export async function register() {
     const { backupWatchTick } = await import("./lib/backupWatchTick");
     const { handoverTick } = await import("./lib/handover/store");
     const { nightlyFleetlogPull } = await import("./lib/fleetlog/store");
+    const { coordinatorBoardTick } = await import("./lib/coordinatorBoardAlerts/store");
     setInterval(() => {
       // Xero (read-only, G3): once a day from 2am Sydney, after the backup. Does nothing until set up and connected.
       nightlyXeroSync().catch((e) => console.error("xero nightly", e instanceof Error ? e.message : "failed"));
@@ -65,6 +66,10 @@ export async function register() {
       // Allocation guard (2 Nov 2026): 7pm-11pm, tomorrow's sheet changed after it went out, or an earlier day changed
       // after it went out - one phone alert each, to whoever sent it.
       eveningBoardCheck().catch((e) => console.error("board evening check", e instanceof Error ? e.message : "failed"));
+      // The coordinator changed the live board (9 Dec 2026, Ilies: "just let me know when alex has made changes to the
+      // board so theres no cross over"): the owner only - the first change to a board day straight away, then at most one
+      // alert a day every 10 minutes ("made N more changes"). Read from BoardEdit; COORDINATOR_BOARD_ALERTS=off stops it.
+      coordinatorBoardTick().catch((e) => console.error("coordinator board alerts", e instanceof Error ? e.message : "failed"));
       // Sign-in gaps (2 Nov 2026, fixes 2c / 3 / 5a): yesterday's open sign-ins at 7am, no way to sign in tomorrow at
       // 3pm, crew not signed in an hour after the start. Once each; kill switches in lib/signinAlerts.ts.
       signInAlertsTick().catch((e) => console.error("sign-in alerts", e instanceof Error ? e.message : "failed"));

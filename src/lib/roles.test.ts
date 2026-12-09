@@ -36,7 +36,9 @@ test("his pages, and only those", () => {
   for (const p of COORDINATOR_PAGES) assert.ok(isCoordinatorPage(p), p);
   for (const p of ["/day-review?x=1", "/tools/", "/daily-report/abc123", "/hire#x"]) assert.ok(isCoordinatorPage(p), p);
   assert.ok(isCoordinatorPage("/command"), "the live board (Ilies, 6 Dec 2026: \"Yes, Alex, live board\")");
-  for (const p of ["/projects", "/tracking", "/tracking/abc", "/tools/site", "/assistant", "/users", "/accounts", "/directors",
+  // Projects, a project's page and the Completed page (Ilies, 10 Dec 2026: "alter and change projects").
+  for (const p of ["/projects", "/projects/abc123", "/completed"]) assert.ok(isCoordinatorPage(p), p);
+  for (const p of ["/projects/abc/x", "/tracking", "/tracking/abc", "/tools/site", "/assistant", "/users", "/accounts", "/directors",
     "/invoices", "/requests", "/labour", "/plant", "/vehicles", "/receipts/x", "/changes", "/approvals", "/estimating", "/daily-report", "/daily-report/a/b", "/hire/x"])
     assert.equal(isCoordinatorPage(p), false, p);
 });

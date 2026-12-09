@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { guard, getCurrentUser } from "@/lib/auth";
+import { guard, guardOrCoordinator, getCurrentUser } from "@/lib/auth";
 import { hideTracked, updateTracked } from "@/lib/history/store";
 import { withErrorHandling } from "@/lib/apiHandler";
 import { pickContact } from "@/lib/pickContact";
@@ -16,7 +16,9 @@ export const PATCH = withErrorHandling(async (
   { params: paramsP }: { params: Promise<{ id: string; contactId: string }> }
 ) => {
   const params = await paramsP;
-  const denied = await guard("MANAGER");
+  // The coordinator adds and changes project contacts too (10 Dec 2026, Ilies: "alter and change projects"); removing one
+  // stays a Manager's.
+  const denied = await guardOrCoordinator("MANAGER");
   if (denied) return denied;
   const data = pickContact(await req.json());
   if ("name" in data && !data.name) return NextResponse.json({ error: "A contact needs a name." }, { status: 400 });

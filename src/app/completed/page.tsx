@@ -70,7 +70,9 @@ const PROJECT_FIELDS: FieldDef[] = [
 // instead - a standing record you can search whenever you need it, and reopen to
 // reactivate either one if it turns out there's still work to do.
 export default function CompletedPage() {
-  const { canEdit } = useAuth();
+  // The coordinator reopens completed jobs and projects as a Manager does (10 Dec 2026).
+  const { canEdit: manager, coordinatorOnly } = useAuth();
+  const canEdit = manager || coordinatorOnly;
   const [jobs, setJobs] = useState<JobDTO[]>([]);
   const [allProjects, setAllProjects] = useState<ProjectDTO[]>([]);
   const [loading, setLoading] = useState(true);

@@ -14,8 +14,11 @@ import { timeTextProblem } from "../shiftTimes";
 import { UNSAFE_TEXT } from "../unsafeText";
 import { sydney } from "../boardGuard/rules";
 
-export const DRAFT_SWITCH = "BOARD_DRAFTS"; // BOARD_DRAFTS=off -> every draft route 503, the page says it's off
-export const draftsOffIn = (env: Record<string, string | undefined>) => (env[DRAFT_SWITCH] ?? "").trim().toLowerCase() === "off";
+// Switched OFF by default since 9 Dec 2026 (Ilies: "remove his board draft tab from the system" - Alex has worked the
+// live board directly since 6 Dec, so drafts are redundant). The code and every record are kept; BOARD_DRAFTS=on brings
+// the routes back. Off -> every draft route 503 (after the login checks), the page says it's off.
+export const DRAFT_SWITCH = "BOARD_DRAFTS";
+export const draftsOffIn = (env: Record<string, string | undefined>) => (env[DRAFT_SWITCH] ?? "").trim().toLowerCase() !== "on";
 
 export const OP_KINDS = ["ADD_ASSIGNMENT", "MOVE_ASSIGNMENT", "REMOVE_ASSIGNMENT", "ADD_JOB", "CANCEL_JOB", "SET_TIMES", "SET_BRIEF"] as const;
 export type OpKind = (typeof OP_KINDS)[number];

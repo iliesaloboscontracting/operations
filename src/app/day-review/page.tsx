@@ -314,7 +314,10 @@ function SignInLine({ s, inline }: { s: SignInSummary | null; inline?: boolean }
 }
 
 export default function DayReviewPage() {
-  const { canEdit, isAdmin } = useAuth();
+  const { canEdit, isAdmin, coordinatorOnly } = useAuth();
+  // The coordinator closes a day as a Manager does (10 Dec 2026, Ilies: "Close a day") - nothing else here is his to
+  // change (hours stay the office's); re-opening stays an Admin's.
+  const canClose = canEdit || coordinatorOnly;
   const [date, setDate] = useState(localISODate());
   const [data, setData] = useState<DayReviewDTO | null>(null);
   const [resources, setResources] = useState<ResourceDTO[]>([]);
@@ -428,7 +431,7 @@ export default function DayReviewPage() {
               <NotebookPen size={12} /> {noLogText(logs.missingCount)}
             </div>
           )}
-          {canEdit && !closed && (
+          {canClose && !closed && (
             <button onClick={closeDay} disabled={busy} className="rounded-md bg-panel2 px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-700 disabled:opacity-50">
               Close day
             </button>

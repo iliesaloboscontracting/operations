@@ -11,7 +11,8 @@ import { historyOf } from "@/lib/history/store";
 export const GET = withErrorHandling(async (req: NextRequest) => {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
-  // A login that may read no history at all (crew, timesheets, directors, the coordinator, the yard) is refused first.
+  // A login that may read no history at all (crew, timesheets, directors, the yard) is refused first. The coordinator reads
+  // a Job's and a Project's history since 10 Dec 2026 (board tools) - nothing else (lib/history/access.ts).
   if (!HISTORY_MODELS.some((m) => canReadHistory(m, user.role))) return NextResponse.json({ error: "You don't have permission to do that" }, { status: 403 });
   const model = req.nextUrl.searchParams.get("model");
   const id = req.nextUrl.searchParams.get("id") ?? "";

@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
 import { withErrorHandling } from "@/lib/apiHandler";
@@ -9,10 +9,11 @@ import { lciCardOn, rulesOff } from "@/lib/findings/config";
 // The owner, Admins and Managers: the Operations card on the board (/command). The coordinator: his money-free
 // "For you" card (/coordinator). Every other login: 403 - nothing shows. Read-only; Done / Snooze go through
 // /api/findings/:id. LCI_CARD=off -> { off: true } and the card hides. Rules in lib/findings/card.ts.
-export const GET = withErrorHandling(async () => {
+// ?for=board (10 Dec 2026): the coordinator on the board gets the Operations card as a Manager does (no tender checks).
+export const GET = withErrorHandling(async (req: NextRequest) => {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
-  const variant = cardVariant(user);
+  const variant = cardVariant(user, req.nextUrl.searchParams.get("for") === "board" ? "board" : undefined);
   if (!variant) return NextResponse.json({ error: "You don't have permission to do that" }, { status: 403 });
   if (!lciCardOn()) return NextResponse.json({ off: true });
   const rows = await prisma.finding.findMany({

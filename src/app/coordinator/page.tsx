@@ -6,7 +6,6 @@ import PageShell from "@/components/PageShell";
 import { useAuth } from "@/components/AuthProvider";
 import BinsOutCard from "@/components/bins/BinsOutCard";
 import VariationsCard from "@/components/variations/VariationsCard";
-import BoardDraftCard from "@/components/boardDraft/BoardDraftCard";
 import SiteDocsCard from "@/components/siteDocs/SiteDocsCard";
 import PushToggle from "@/components/PushToggle";
 import NeedsAttentionCard from "@/components/findings/NeedsAttentionCard";
@@ -21,8 +20,9 @@ const TILES = [
   { href: "/timesheets/labour-hire", label: "Labour hire hours", what: "The hire workers' week by company, to send to the labour hire company. View and export.", icon: Clock },
   { href: "/attendance", label: "Sign-ins", what: "Who signed in and out, on each site, the office, yard and trucks. View only.", icon: UserCheck },
   { href: "/day-review", label: "Day Review", what: "Planned vs what happened, the site logs and daily site reports. View only.", icon: ClipboardCheck },
-  // Board drafts (Ilies, 2 Dec 2026: "allow allocations to be drafted by Alex, but cannot be sent until confirmed by myself").
-  { href: "/board-draft", label: "Board drafts", what: "Plan a day's board - move people and plant, add or cancel a job, times and briefs. Nothing goes live until Ilies confirms.", icon: LayoutGrid },
+  // The live board (Ilies, 6 Dec 2026: "Yes, Alex, live board"). It replaced the Board drafts tile, taken off 9 Dec 2026
+  // (Ilies: "remove his board draft tab from the system"). Ilies is told when he changes it (lib/coordinatorBoardAlerts).
+  { href: "/command", label: "Allocations", what: "The live board - people and plant on each job, times and day briefs, new jobs and projects. Ilies sees your changes.", icon: LayoutGrid },
   { href: "/calendar", label: "Calendar", what: "Every job coming up and running. View only.", icon: CalendarDays },
   { href: "/tools", label: "Tools & toolboxes", what: "The tool register, toolboxes, checks by photo, faults and Hilti swaps.", icon: Wrench },
   { href: "/hire", label: "Hire", what: "Add, extend and off-hire - suppliers, dates, status and the project it's for.", icon: Truck },
@@ -45,8 +45,6 @@ export default function CoordinatorPage() {
       <div className="mb-4 flex max-w-5xl flex-wrap items-start gap-3">
         {/* For you (LCI Stage 1, 25 Nov 2026): the things he can fix from his own pages - money-free; hidden when empty. */}
         {coordinatorOnly && <div className="w-full max-w-md empty:hidden"><NeedsAttentionCard variant="coordinator" /></div>}
-        {/* Board drafts (Ilies, 2 Dec 2026) - his drafts, waiting for Ilies or sent back with a note. */}
-        <div className="w-full max-w-md empty:hidden"><BoardDraftCard /></div>
         <div className="w-full max-w-md"><BinsOutCard /></div>
         {/* Variations to price (Ilies, 25 Nov 2026) - signed variation / day dockets still To price. */}
         <div className="w-full max-w-md"><VariationsCard /></div>

@@ -1,17 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
 import { guardOrCoordinator, getCurrentUser } from "@/lib/auth";
 import { withErrorHandling } from "@/lib/apiHandler";
+import { coordinatorCut } from "@/lib/coordinatorView";
 import { deleteAssignment, patchAssignment } from "@/lib/boardOps";
-import { boardReply } from "@/lib/coordinatorView";
-import { coordinatorAssignmentProblem } from "@/lib/coordinatorBoard";
-import { completedJobRefusal } from "@/lib/coordinatorBoardServer";
-import { prisma } from "@/lib/prisma";
-
-// CL-002 (6 Dec 2026): for the coordinator, an allocation on a completed job (either end of a move) is a Manager's.
-async function completedForHim(id: string, target?: unknown) {
-  const a = await prisma.assignment.findUnique({ where: { id }, select: { jobId: true } });
-  return completedJobRefusal([a?.jobId, target]);
-}
 
 // PATCH /api/assignments/:id
 //  - { role }  -> change the role for this job assignment
@@ -19,7 +10,8 @@ async function completedForHim(id: string, target?: unknown) {
 //    Days-a-week limit (12 Nov 2026, lib/dayLimit): a move onto a new date over the person's limit is refused (409);
 //    an Admin may go over it with { overrideReason } (kept in the board history). Same date, or a date already counted: fine.
 // The work itself is lib/boardOps.ts (2 Dec 2026) - the same code a confirmed board draft goes through.
-// The COORDINATOR login works the live board too (Ilies, 6 Dec 2026) - same rules, a money-free reply.
+// The COORDINATOR login works the live board too (Ilies, 6 Dec 2026) - exactly as a Manager since 10 Dec 2026 (a
+// completed job too; CL-002 lifted).
 export const PATCH = withErrorHandling(async (
   req: NextRequest,
   { params: paramsP }: { params: Promise<{ id: string }> }
@@ -29,13 +21,7 @@ export const PATCH = withErrorHandling(async (
   if (denied) return denied;
   const user = await getCurrentUser();
   const body = await req.json();
-  if (user?.role === "COORDINATOR") {
-    const bad = coordinatorAssignmentProblem(body);
-    if (bad) return NextResponse.json({ error: bad.error }, { status: bad.status });
-    const done = await completedForHim(params.id, body?.jobId);
-    if (done) return done;
-  }
-  return boardReply(await patchAssignment(user, params.id, body), user?.role);
+  return coordinatorCut(await patchAssignment(user, params.id, body), user?.role); // AB-008
 });
 
 // DELETE /api/assignments/:id -> unassign (drag off / remove chip)
@@ -47,9 +33,5 @@ export const DELETE = withErrorHandling(async (
   const denied = await guardOrCoordinator("MANAGER");
   if (denied) return denied;
   const user = await getCurrentUser();
-  if (user?.role === "COORDINATOR") {
-    const done = await completedForHim(params.id);
-    if (done) return done;
-  }
-  return deleteAssignment(user, params.id);
+  return coordinatorCut(await deleteAssignment(user, params.id), user?.role); // AB-008
 });

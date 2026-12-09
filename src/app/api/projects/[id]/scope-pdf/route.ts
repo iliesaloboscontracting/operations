@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { guard } from "@/lib/auth";
+import { guardOrCoordinator } from "@/lib/auth";
 import { withErrorHandling } from "@/lib/apiHandler";
 import { renderScopePdf } from "@/lib/scopePdf";
 import { assertNoMoney } from "@/lib/moneyGuard";
@@ -14,7 +14,7 @@ export const GET = withErrorHandling(async (
   { params: paramsP }: { params: Promise<{ id: string }> }
 ) => {
   const params = await paramsP;
-  const denied = await guard("VIEWER");
+  const denied = await guardOrCoordinator("VIEWER"); // the coordinator too - his Projects pages (10 Dec 2026)
   if (denied) return denied;
 
   const project = await prisma.project.findUnique({

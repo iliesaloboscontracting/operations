@@ -10,6 +10,9 @@ import type { HistoryModel } from "./diff";
 type Rule = { canRead: (role: string) => boolean; fieldVisible?: (field: string, role: string) => boolean };
 
 const managerUp = (role: string) => rankAtLeast(role, "MANAGER");
+// The coordinator reads a job's and a project's history as a Manager does (10 Dec 2026, Ilies: board tools, "Let him see
+// and change money") - nothing else's.
+const managerOrCoordinator = (role: string) => role === "COORDINATOR" || managerUp(role);
 const PROJECT_MANAGER_ONLY = new Set(["contractValue", "contractValueNotes", "notes"]);
 
 // A Resource field is shown in its history exactly when toPublicResource would leave it on the record for that role.
@@ -17,8 +20,8 @@ export const resourceFieldVisible = (field: string, role: string) => field in to
 
 export const HISTORY_RULES: Record<HistoryModel, Rule> = {
   Resource: { canRead: (r) => rankAtLeast(r, "VIEWER"), fieldVisible: resourceFieldVisible },
-  Project: { canRead: (r) => rankAtLeast(r, "VIEWER"), fieldVisible: (f, r) => managerUp(r) || !PROJECT_MANAGER_ONLY.has(f) },
-  Job: { canRead: managerUp },
+  Project: { canRead: (r) => r === "COORDINATOR" || rankAtLeast(r, "VIEWER"), fieldVisible: (f, r) => managerOrCoordinator(r) || !PROJECT_MANAGER_ONLY.has(f) },
+  Job: { canRead: managerOrCoordinator },
   Tool: { canRead: managerUp },
   Toolbox: { canRead: managerUp },
   ToolIssue: { canRead: managerUp },

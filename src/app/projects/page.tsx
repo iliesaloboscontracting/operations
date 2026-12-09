@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import PageShell from "@/components/PageShell";
 import FormModal from "@/components/FormModal";
 import { ProjectDTO } from "@/lib/types";
-import { PROJECT_FORM_FIELDS } from "@/lib/projectFormFields";
+import { projectFormFieldsFor } from "@/lib/projectFormFields";
 import { localISODate, money } from "@/lib/resource";
 import { daysBetween } from "@/lib/dates";
 import UpcomingAlerts from "@/components/UpcomingAlerts";
@@ -77,7 +77,9 @@ type Tab = "current" | "standDown" | "archived";
 const TAB_LIST: Record<Tab, ProjectList> = { current: "CURRENT", standDown: "STAND_DOWN", archived: "ARCHIVED" };
 
 export default function ProjectsPage() {
-  const { canEdit } = useAuth();
+  // The coordinator adds projects here as a Manager does (10 Dec 2026, Ilies: "alter and change projects").
+  const { canEdit: manager, coordinatorOnly } = useAuth();
+  const canEdit = manager || coordinatorOnly;
   const router = useRouter();
   const [projects, setProjects] = useState<ProjectDTO[]>([]);
   const [tab, setTab] = useState<Tab>("current");
@@ -116,7 +118,8 @@ export default function ProjectsPage() {
     const res = await apiFetch("/api/projects", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(values),
+      // AB-006: never a meal break from the coordinator - the project takes the default 30.
+      body: JSON.stringify(coordinatorOnly ? Object.fromEntries(Object.entries(values).filter(([k]) => k !== "unpaidBreakMinutes")) : values),
     });
     if (!res.ok) throw new Error(await serverErrorMessage(res, "Save failed"));
     const created = await res.json();
@@ -320,7 +323,7 @@ export default function ProjectsPage() {
       {adding && (
         <FormModal
           title="Add project"
-          fields={PROJECT_FORM_FIELDS}
+          fields={projectFormFieldsFor(coordinatorOnly)}
           initial={{ status: "ACTIVE", dayStart: "7am", dayEnd: "3:30pm", unpaidBreakMinutes: 30 }}
           onSave={create}
           onClose={() => setAdding(false)}

@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser, guardOrCoordinator } from "@/lib/auth";
-import { viewJson } from "@/lib/coordinatorView"; // the coordinator gets no dollar figure (2 Nov 2026)
 import { pickProject, projectStatusError } from "@/lib/pickProject";
 import { withErrorHandling } from "@/lib/apiHandler";
 import { addDays } from "@/lib/dates";
@@ -9,7 +8,7 @@ import { todaySydney } from "@/lib/today";
 import { completeness } from "@/lib/projectFile";
 import { validateProjectFile } from "@/lib/projectFileServer";
 import { boardDatesByProject, dateExceptions } from "@/lib/dateExceptions";
-import { coordinatorProjectReply, coordinatorProjectWrite } from "@/lib/coordinatorBoard";
+import { coordinatorProjectWrite, seesProjectMoney } from "@/lib/coordinatorBoard";
 import { recordChanges, writeLock } from "@/lib/history/store";
 
 // GET /api/projects?date=YYYY-MM-DD&archived=1
@@ -22,7 +21,8 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
   // this route was Viewer-accessible and returning both unfiltered, the
   // same class of leak Phase 1 closed on every other route.
   const user = await getCurrentUser();
-  const canSeeMoney = user?.role === "ADMIN" || user?.role === "MANAGER";
+  // The coordinator too since 10 Dec 2026 (Ilies: "Let him see and change money").
+  const canSeeMoney = seesProjectMoney(user?.role);
   const dateParam = req.nextUrl.searchParams.get("date");
   const archived = req.nextUrl.searchParams.get("archived") === "1";
   // No date given = Sydney's today, not the server's UTC day.
@@ -90,19 +90,19 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
         delete out.contractValue;
         delete out.contractValueNotes;
         // PP-005 (Ilies, 3 Nov 2026): the notes scratchpad can carry $ figures - hidden from a Viewer, as
-        // GET /api/projects/[id] already does. The coordinator keeps them with every amount taken out (viewJson).
-        if (user?.role !== "COORDINATOR") delete out.notes;
+        // GET /api/projects/[id] already does.
+        delete out.notes;
       }
       return out;
     })
   );
-  return viewJson(out);
+  return NextResponse.json(out);
 });
 
 // POST /api/projects. The COORDINATOR login may add a project too (Ilies, 6 Dec 2026: "allow him to create new
-// projects" - "Name, client, address, status"): only name, client, address, status (Active / Stand down), start date and
-// usual hours - any other field is refused (400), never dropped (lib/coordinatorBoard.ts coordinatorProjectWrite). Then
-// the same rules as a Manager's add; the new project's fields go in its history with his name; the reply is money-free.
+// projects"; every field a Manager sets since 10 Dec 2026, contract value included) - never archived, no unpaid break
+// (it changes hours) and never named as the Yard or a test project (lib/coordinatorBoard.ts coordinatorProjectWrite).
+// Then the same rules as a Manager's add; the new project's fields go in its history with his name.
 export const POST = withErrorHandling(async (req: NextRequest) => {
   const denied = await guardOrCoordinator("MANAGER");
   if (denied) return denied;
@@ -133,5 +133,5 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
       { by: user, source: "Project added (coordinator)" }, Object.keys(data));
     return created;
   });
-  return NextResponse.json(coordinatorProjectReply(project as unknown as Record<string, unknown>), { status: 201 });
+  return NextResponse.json(project, { status: 201 });
 });

@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { guardOrCoordinator, getCurrentUser } from "@/lib/auth";
-import { boardReply } from "@/lib/coordinatorView";
-import { coordinatorJobWrite } from "@/lib/coordinatorBoard";
+import { boardViewRole, coordinatorJobWrite, cutBoardReply } from "@/lib/coordinatorBoard";
 import { withErrorHandling } from "@/lib/apiHandler";
+import { coordinatorCut } from "@/lib/coordinatorView";
 import { liveJobFields } from "@/lib/jobs";
 import { sanitizeJobs } from "@/lib/serializeResource";
 import { todaySydney } from "@/lib/today";
@@ -12,8 +12,8 @@ import { jobsWithNoSignInWay } from "@/lib/signinAlerts";
 import { createJob } from "@/lib/boardOps";
 
 // GET /api/jobs?date=YYYY-MM-DD  -> jobs for that date, with assignments+resource included
-// The COORDINATOR login works the live board (Ilies, 6 Dec 2026): he reads it with every resource a money-free tile and
-// every amount in free text taken out (lib/coordinatorBoard.ts forCoordinatorBoard).
+// The COORDINATOR login works the live board (Ilies, 6 Dec 2026) and since 10 Dec 2026 sees it as a Manager does
+// ("Let him see and change money" - lib/coordinatorBoard.ts boardViewRole).
 export const GET = withErrorHandling(async (req: NextRequest) => {
   const denied = await guardOrCoordinator("VIEWER");
   if (denied) return denied;
@@ -39,7 +39,8 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
     },
   });
 
-  sanitizeJobs(jobs, user?.role ?? null);
+  sanitizeJobs(jobs, boardViewRole(user?.role ?? null));
+  if (user?.role === "COORDINATOR") cutBoardReply(jobs); // AB-008: no contact details / free text on his resources
 
   // Who signed in to fill each labour hire tile (lib/labourHireMatch.ts) -
   // names only, shown on the tile.
@@ -74,12 +75,12 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
     ...(noWay.has(j.id) ? { noSignInWay: true } : {}),
     date: j.date.toISOString().slice(0, 10),
   }));
-  return boardReply(NextResponse.json(out), user?.role);
+  return NextResponse.json(out);
 });
 
 // POST /api/jobs -> create a new job (optionally from a project). The work itself is lib/boardOps.ts createJob
-// (2 Dec 2026) - the same code a confirmed board draft goes through. The coordinator too (6 Dec 2026): Active / Stand
-// down only, no amount in its text (lib/coordinatorBoard.ts coordinatorJobWrite), then the same rules as a Manager.
+// (2 Dec 2026) - the same code a confirmed board draft goes through. The coordinator too (6 Dec 2026; as a Manager since
+// 10 Dec 2026): only never a job named as the Yard or a test job (CL-011, lib/coordinatorBoard.ts coordinatorJobWrite).
 export const POST = withErrorHandling(async (req: NextRequest) => {
   const denied = await guardOrCoordinator("MANAGER");
   if (denied) return denied;
@@ -90,5 +91,5 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
     if ("error" in ok) return NextResponse.json({ error: ok.error }, { status: ok.status });
     body = ok.body;
   }
-  return boardReply(await createJob(user, body), user?.role);
+  return coordinatorCut(await createJob(user, body), user?.role); // AB-008
 });

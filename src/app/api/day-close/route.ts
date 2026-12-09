@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { guard, getCurrentUser } from "@/lib/auth";
+import { guardOrCoordinator, getCurrentUser } from "@/lib/auth";
 import { withErrorHandling } from "@/lib/apiHandler";
 import { dayFingerprint, planDayCosts, supersedeDayCosts, writeDayCosts } from "@/lib/dayClose";
 import { recordChanges, writeLock } from "@/lib/history/store";
 
 // GET /api/day-close?date=YYYY-MM-DD -> that date's close status (OPEN if no row)
 export const GET = withErrorHandling(async (req: NextRequest) => {
-  const denied = await guard("VIEWER");
+  const denied = await guardOrCoordinator("VIEWER");
   if (denied) return denied;
   const date = req.nextUrl.searchParams.get("date");
   if (!date) return NextResponse.json({ error: "date is required" }, { status: 400 });
@@ -22,8 +22,9 @@ const ALREADY_CLOSED = "This day is already closed. To work its costs out again,
 
 // POST /api/day-close { date, action: "close" | "reopen", reason? }
 // Close: Manager+, an OPEN day only (a closed day -> 409). Re-open: Admin only, with a reason (D2, 2026-09-28).
+// The coordinator closes a day as a Manager does (10 Dec 2026, Ilies: "Close a day"); re-opening stays an Admin's.
 export const POST = withErrorHandling(async (req: NextRequest) => {
-  const denied = await guard("MANAGER");
+  const denied = await guardOrCoordinator("MANAGER");
   if (denied) return denied;
   const user = await getCurrentUser();
   const body = await req.json();

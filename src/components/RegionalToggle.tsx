@@ -20,7 +20,8 @@ export function RegionalBadge() {
 export default function RegionalToggle({
   projectId, projectName, regional, onChanged, size = "sm",
 }: { projectId: string | null; projectName: string; regional: boolean; onChanged?: (regional: boolean) => void; size?: "sm" | "md" }) {
-  const { canEdit } = useAuth();
+  // Managers and Admins, and the coordinator since 10 Dec 2026 (every project field a Manager changes).
+  const { canEditBoard: canEdit } = useAuth();
   const [on, setOn] = useState(regional);
   const [busy, setBusy] = useState(false);
   useEffect(() => setOn(regional), [regional]);

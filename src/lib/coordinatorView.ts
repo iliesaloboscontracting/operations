@@ -7,7 +7,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "./auth";
 import { withoutAmounts } from "./coordinatorHire";
-import { forCoordinatorBoard } from "./coordinatorBoard";
+import { cutBoardReply } from "./coordinatorBoard";
 import { STRIPPED_ROLES, seesAmountsStripped } from "./toolTextWrite";
 
 export { STRIPPED_ROLES };
@@ -17,11 +17,15 @@ export async function viewJson(body: unknown, init?: ResponseInit) {
   return NextResponse.json(seesAmountsStripped(user?.role) ? withoutAmounts(body) : body, init);
 }
 
-// The live board's replies for the COORDINATOR login (6 Dec 2026, lib/coordinatorBoard.ts): a reply the board's own code
-// made (lib/boardOps.ts and the board routes) re-sent with every resource narrowed to a money-free tile and every amount
-// in free text taken out - same status. Anyone else gets the reply untouched.
-export async function boardReply(res: NextResponse, role: string | null | undefined): Promise<NextResponse> {
+// The live board and projects (10 Dec 2026): the coordinator sees them as a Manager does - their replies are no longer
+// cut for him (lib/coordinatorBoard.ts boardViewRole). The other view routes above still take amounts out for him.
+
+// AB-008 (10 Dec 2026): a board write reply (lib/boardOps.ts - the same for everyone) with each resource's contact
+// details and free text taken off for the coordinator (lib/coordinatorBoard.ts cutBoardReply). Everyone else: unchanged.
+export async function coordinatorCut(res: NextResponse, role: string | null | undefined): Promise<NextResponse> {
   if (role !== "COORDINATOR") return res;
-  const body = await res.json().catch(() => null);
-  return NextResponse.json(forCoordinatorBoard(body), { status: res.status });
+  const text = await res.text();
+  let body: unknown;
+  try { body = JSON.parse(text); } catch { return new NextResponse(text, { status: res.status, headers: res.headers }); }
+  return NextResponse.json(cutBoardReply(body), { status: res.status });
 }

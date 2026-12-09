@@ -8,7 +8,6 @@ import { CANCEL_REASONS } from "@/lib/jobs";
 import HistoryButton from "./HistoryButton";
 import { useProjectPatch } from "./ProjectBookingsPrompt";
 import { PROJECT_STATUS_LABEL } from "@/lib/projectLists";
-import { useAuth } from "./AuthProvider";
 
 export interface SavedJobInfo {
   isNew: boolean;
@@ -55,10 +54,8 @@ export default function JobFormModal({
   onNewProject?: () => void;
   onEditProject?: (projectId: string) => void;
 }) {
-  // The coordinator works the live board (Ilies, 6 Dec 2026: "Yes, Alex, live board"): a job is Active or Stand down
-  // from here (never Completed), the job number is the project's (a Manager sets it), and a linked project's name,
-  // client and address go to the project only when he changed them. The server checks all of it again.
-  const { coordinatorOnly } = useAuth();
+  // The coordinator works the live board (Ilies, 6 Dec 2026) - since 10 Dec 2026 with this form exactly as a Manager
+  // does (job number, Completed); the server still keeps the Yard / test names off him.
   const isNew = editing === "new";
   const { patchProject, modal: bookingsModal } = useProjectPatch();
   // Job / site name, Client, Job number and Address are site identity, not a
@@ -96,9 +93,7 @@ export default function JobFormModal({
       : []),
     { key: "title", label: "Job / site name", full: true, section: "Job details" },
     { key: "client", label: "Client" },
-    coordinatorOnly
-      ? { key: "siteCode", label: "Job number", type: "static", staticText: (isNew ? knownProject?.jobNo : (editing as JobDTO).siteCode) || "Set by a Manager" }
-      : { key: "siteCode", label: "Job number" },
+    { key: "siteCode", label: "Job number" },
     { key: "siteAddress", label: "Address", span: 2 },
     { key: "date", label: "Date", type: "date", section: "Shift details" },
     {
@@ -120,7 +115,7 @@ export default function JobFormModal({
       options: [
         { value: "ACTIVE", label: PROJECT_STATUS_LABEL.ACTIVE },
         { value: "INACTIVE", label: PROJECT_STATUS_LABEL.INACTIVE },
-        ...(coordinatorOnly ? [] : [{ value: "COMPLETED", label: `${PROJECT_STATUS_LABEL.COMPLETED} (moves to the Completed page)` }]),
+        { value: "COMPLETED", label: `${PROJECT_STATUS_LABEL.COMPLETED} (moves to the Completed page)` },
       ],
     },
     {
@@ -157,17 +152,7 @@ export default function JobFormModal({
       return;
     }
 
-    if (project && coordinatorOnly) {
-      // Only what he changed, and never the job number (lib/coordinatorBoard.ts allows name, client, address, status).
-      const site: Record<string, string | null> = {};
-      if (title !== (project.name ?? "")) site.name = title;
-      if ((v.client || null) !== (project.client || null)) site.client = v.client || null;
-      if ((v.siteAddress || null) !== (project.address || null)) site.address = v.siteAddress || null;
-      if (Object.keys(site).length) {
-        const siteRes = await fetch(`/api/projects/${project.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(site) });
-        if (!siteRes.ok) throw new Error(await serverErrorMessage(siteRes, "Couldn't save the site details"));
-      }
-    } else if (project) {
+    if (project) {
       // These are the project's own fields once it's linked - save them there,
       // not on the job, so every job for this project shows the same thing.
       const siteRes = await fetch(`/api/projects/${project.id}`, {
@@ -180,15 +165,14 @@ export default function JobFormModal({
           address: v.siteAddress || null,
         }),
       });
-      if (!siteRes.ok) throw new Error("Couldn't save the site details");
+      if (!siteRes.ok) throw new Error(await serverErrorMessage(siteRes, "Couldn't save the site details"));
     }
 
     const body = {
       title,
       // Left blank, a job takes its client from the project - same as its hours do.
       client: v.client || project?.client || null,
-      // The coordinator never sends a job number - it's the project's (CL-003, 6 Dec 2026).
-      ...(coordinatorOnly ? {} : { siteCode: v.siteCode || project?.jobNo || null }),
+      siteCode: v.siteCode || project?.jobNo || null,
       siteAddress: v.siteAddress || project?.address || null,
       date,
       shift,
@@ -252,7 +236,7 @@ export default function JobFormModal({
                 Edit project
               </button>
             )}
-            {!isNew && onDelete && !coordinatorOnly && <HistoryButton model="Job" id={(editing as JobDTO).id} />}
+            {!isNew && onDelete && <HistoryButton model="Job" id={(editing as JobDTO).id} />}
           </div>
         ) : undefined
       }

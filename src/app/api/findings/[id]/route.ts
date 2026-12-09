@@ -3,8 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
 import { withErrorHandling } from "@/lib/apiHandler";
 import { todaySydney } from "@/lib/today";
-import { AGENT_NO_TENDER_WRITE, agentRefusedOn, applyFindingAction, canActOnThisFinding, canSeeThisFinding, coordinatorMayAct } from "@/lib/findings/actions";
-import { SNOOZE_MAX_DAYS, screenFor } from "@/lib/findings/config";
+import { AGENT_NO_TENDER_WRITE, agentRefusedOn, applyFindingAction, canActOnThisFinding, canSeeThisFinding, coordinatorBoardMayAct, coordinatorMayAct, coordinatorSnoozeMax } from "@/lib/findings/actions";
+import { screenFor } from "@/lib/findings/config";
 import { toFindingDTO } from "@/lib/findings/view";
 import { requestNo, STATUS_FOR_OFFICE } from "@/lib/requestTypes";
 
@@ -60,12 +60,14 @@ export const POST = withErrorHandling(async (req: NextRequest, { params: paramsP
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   const f = await load(params.id);
   const body = await req.json().catch(() => ({}));
-  // LCI Stage 1: the coordinator's card - Done / Snooze on his own kinds only, and the reply is just "ok" (no detail).
+  // LCI Stage 1: the coordinator's card - Done / Snooze on his own kinds, and since 10 Dec 2026 on anything on his board
+  // card (coordinatorBoardMayAct - never a tender check); the reply is just "ok" (no detail).
   if (user.role === "COORDINATOR") {
-    if (!f || !coordinatorMayAct(user, f)) return NextResponse.json({ error: "Not found." }, { status: 404 });
-    if (!coordinatorMayAct(user, f, String(body.action ?? ""), body)) return NextResponse.json({ error: "From your card you can mark it done or snooze it to a date." }, { status: 403 });
-    // LS-001: his snooze is at most 14 days.
-    const out = applyFindingAction(f, String(body.action), body, { actor: user, now: new Date(), today: todaySydney(), owner: null, maxSnoozeDays: SNOOZE_MAX_DAYS.coordinator });
+    const action = String(body.action ?? "");
+    if (!f || !(coordinatorMayAct(user, f) || coordinatorBoardMayAct(user, f))) return NextResponse.json({ error: "Not found." }, { status: 404 });
+    if (!(coordinatorMayAct(user, f, action, body) || coordinatorBoardMayAct(user, f, action, body))) return NextResponse.json({ error: "From your card you can mark it done or snooze it to a date." }, { status: 403 });
+    // LS-001: his own kinds snooze at most 14 days; the board card's others as a Manager's (90).
+    const out = applyFindingAction(f, action, body, { actor: user, now: new Date(), today: todaySydney(), owner: null, maxSnoozeDays: coordinatorSnoozeMax(f) });
     if ("error" in out) return NextResponse.json({ error: out.error }, { status: 400 });
     if (!(await writeGuarded(f.id, f.status, out, user))) return NextResponse.json({ error: CHANGED }, { status: 409 });
     return NextResponse.json({ ok: true });
