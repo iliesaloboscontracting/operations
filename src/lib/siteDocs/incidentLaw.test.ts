@@ -9,7 +9,7 @@ import {
   NONE_OF_THESE, REGULATOR_KINDS, S36_ITEMS, S37_ITEMS, classWords, classifyIncident, incidentEmail, incidentMailto, lawSections,
   notifiableAlertsOn, otherLines, readLawList,
 } from "./incidentLaw";
-import { FORM_UPDATED, incidentAlert, notifiableAlert, notifiableAlertBare, notifiableRecipients, parseIncident, parseRegulator } from "./rules";
+import { FORM_UPDATED, incidentAlert, notifiableAlert, notifiableAlertBare, notifiableRecipients, parseIncident, parseReclass, parseRegulator, reclassOn } from "./rules";
 import { OWNER_EMAIL } from "../owner";
 import { assertNoMoney } from "../moneyGuard";
 
@@ -198,7 +198,7 @@ test("the SafeWork record: each part's rules, no future times, no amounts, no hi
 
 test("the SafeWork record is append-only and only on a notifiable report", () => {
   const inc = readFileSync(path.join(__dirname, "incidents.ts"), "utf8");
-  assert.match(inc, /if \(!showsNotifiable\(d\)\) return \{ error: "This report isn't notifiable[^"]*", status: 409 \}/);
+  assert.match(inc, /if \(!showsNotifiable\(effectiveClass\(d, [^\n]*\), d\)\) return \{ error: "This report isn't notifiable[^"]*", status: 409 \}/);
   assert.match(inc, /prisma\.incidentRegulatorEvent\.create\(\{\s*data: \{ incidentId: id, kind: p\.kind, happenedAt: p\.happenedAt, text: p\.text, yes: p\.yes, byUserId: who\.id, byName: who\.name\.slice\(0, 80\) \}/);
   assert.doesNotMatch(inc, /incidentRegulatorEvent\.(update|upsert|delete)/);
   const schema = readFileSync(path.join(__dirname, "..", "..", "..", "prisma", "schema.prisma"), "utf8");
@@ -265,4 +265,50 @@ test("IL-007: no full notifiable words -> the number only, no site; nothing at a
   assert.match(inc, /notifiableAlert\(d, u\.url\) \?\? notifiableAlertBare\(d, u\.url\)/);
   assert.match(inc, /if \(msgs\.some\(\(m\) => !m\.msg\)\) return null;/);
   assert.match(inc, /if \(sent !== null\) return sent;\s*\}\s*return ownerAlert\(d\);/);
+});
+
+// ---------- IL-001: reclassify ----------
+
+test("IL-001: the reclassify input - the legal questions, an optional treatment, why (3-300, no amounts, plain text)", () => {
+  const ok = { s36: ["HEAD"], s37: ["NONE"], reason: "Admitted overnight for a scan" };
+  const r = parseReclass(ok, "INJURY") as { kind: string; treatment: string | null; s36: string[]; s37: string[] };
+  assert.deepEqual([r.kind, r.treatment, r.s36, r.s37], ["RECLASS", null, ["HEAD"], []]);
+  assert.equal((parseReclass({ ...ok, treatment: "ADMITTED" }, "INJURY") as { treatment: string }).treatment, "ADMITTED");
+  assert.ok(err(parseReclass({ ...ok, treatment: "SURGERY" }, "INJURY")));
+  assert.equal(err(parseReclass({ ...ok, reason: "ok" }, "INJURY")), "Say why (a few words).");
+  assert.ok(err(parseReclass({ ...ok, reason: "x".repeat(301) }, "INJURY")));
+  assert.match(err(parseReclass({ ...ok, reason: "Cost us $400 in downtime" }, "INJURY")) ?? "", /amounts/);
+  assert.ok(err(parseReclass({ ...ok, reason: "Admitted\u202E overnight" }, "INJURY")), "hidden characters refused");
+  assert.ok(err(parseReclass({ ...ok, s37: undefined }, "INJURY")), "both questions answered");
+  assert.equal(err(parseReclass({ ...ok, s37: ["NONE"] }, "DANGEROUS")), "Which dangerous incident was it? Tick it in the list.");
+  assert.ok(err(parseReclass({ ...ok, kind: "DELETE" }, "INJURY")));
+  assert.equal(reclassOn({}), true);
+  assert.equal(reclassOn({ INCIDENT_RECLASS: "off" }), false);
+});
+
+test("IL-001: the newest RECLASS decides the class; what was sent stays; old-form reports can be classed", async () => {
+  const { effectiveClass } = await import("./incidents");
+  const sent = { id: ID, number: 1, day: "2026-12-09", occurredAt: NOW, projectName: "RC", jobNo: null, type: "INJURY", treatment: "MEDICAL", notifiable: false, safeworkCalled: null,
+    supervisorName: "RC", createdAt: NOW, form: "LAW_2026_12", lawClass: "NOT_NOTIFIABLE", lawReasons: "[]", s36Items: "[]", s37Items: "[]" };
+  const ev = (id: string, lawClass: string, x: Partial<{ s36Items: string; s37Items: string; treatment: string; kind: string; lawReasons: string }> = {}) => ({
+    id, kind: "RECLASS", treatment: "ADMITTED", s36Items: "[]", s37Items: "[]", lawClass, lawReasons: lawClass === "NOTIFIABLE" ? '["SERIOUS_INJURY"]' : "[]", reason: "RC why", byName: "RC", createdAt: NOW, ...x,
+  });
+  assert.deepEqual(effectiveClass(sent, []).kind, "MINOR");
+  const up = effectiveClass(sent, [ev("e1", "NOTIFIABLE")]);
+  assert.deepEqual([up.kind, up.cls, up.treatment, up.lastEventId, up.reasons], ["NOTIFIABLE", "NOTIFIABLE", "ADMITTED", "e1", ["SERIOUS_INJURY"]]);
+  const down = effectiveClass(sent, [ev("e1", "NOTIFIABLE"), ev("e2", "NOT_NOTIFIABLE", { treatment: "MEDICAL" })]);
+  assert.deepEqual([down.kind, down.treatment, down.lastEventId], ["MINOR", "MEDICAL", "e2"], "the newest wins");
+  const old = { ...sent, form: null, lawClass: null, lawReasons: null, s36Items: null, s37Items: null, notifiable: true };
+  assert.equal(effectiveClass(old, []).kind, "OLD_FORM");
+  assert.equal(effectiveClass(old, [ev("e1", "NOT_NOTIFIABLE")]).kind, "MINOR", "an old-form report classed under the law");
+  const inc = readFileSync(path.join(__dirname, "incidents.ts"), "utf8");
+  assert.match(inc, /if \(\(before\.lastEventId \?\? null\) !== body\.basedOn\) return \{ error: JUST_CHANGED, status: 409 \};/);
+  assert.match(inc, /const wasEver = \(d\.form && d\.lawClass === "NOTIFIABLE"\) \|\| evs\.some\(\(e\) => e\.kind === "RECLASS" && e\.lawClass === "NOTIFIABLE"\);/, "the push goes once");
+  assert.match(inc, /alert: law\.cls === "NOTIFIABLE" && !wasEver/);
+  assert.match(inc, /if \(!showsNotifiable\(effectiveClass\(d, \(await classEventsOf\(\[id\]\)\)\.get\(id\) \?\? \[\]\), d\)\) return/, "the SafeWork record follows the class in force");
+  assert.doesNotMatch(inc, /incidentClassEvent\.(update|upsert|delete)/);
+  const route = readFileSync(path.join(__dirname, "..", "..", "app", "api", "directors", "incidents", "[id]", "class", "route.ts"), "utf8");
+  assert.match(route, /await guardIncidentEditors\(\)/);
+  assert.match(route, /if \(!reclassOn\(\)\) return NextResponse\.json\(\{ error: "Changing the class is switched off for now\." \}, \{ status: 503 \}\)/);
+  assert.match(route, /readJsonCapped\(req\.body\)/);
 });

@@ -269,8 +269,8 @@ const filesUnder = (dir: string): string[] => {
   try { walk(dir); } catch { /* missing */ }
   return out;
 };
-const MODELS = ["siteDocFile", "siteDocFileEvent", "swmsSignature", "siteDocRecord", "siteDocSignature", "siteDocTopic", "incidentReport", "incidentSignature", "incidentEvent", "incidentRegulatorEvent"];
-const TABLES = ["SiteDocFile", "SiteDocFileEvent", "SwmsSignature", "SiteDocRecord", "SiteDocSignature", "SiteDocTopic", "IncidentReport", "IncidentSignature", "IncidentEvent", "IncidentRegulatorEvent"];
+const MODELS = ["siteDocFile", "siteDocFileEvent", "swmsSignature", "siteDocRecord", "siteDocSignature", "siteDocTopic", "incidentReport", "incidentSignature", "incidentEvent", "incidentRegulatorEvent", "incidentClassEvent"];
+const TABLES = ["SiteDocFile", "SiteDocFileEvent", "SwmsSignature", "SiteDocRecord", "SiteDocSignature", "SiteDocTopic", "IncidentReport", "IncidentSignature", "IncidentEvent", "IncidentRegulatorEvent", "IncidentClassEvent"];
 test("immutable: no update or delete of a file, a record, a signature, a version, a topic or an incident - anywhere, raw SQL too", () => {
   const src = path.join(__dirname, "..", "..");
   const all = [...filesUnder(src), ...filesUnder(path.join(src, "..", "scripts")).filter((f) => !f.includes(`${path.sep}release-check${path.sep}`))];
@@ -342,6 +342,7 @@ test("who reads and updates incidents: the owner, DIRECTOR and COORDINATOR login
     "[id]/files/route.ts": ["GET:guardIncidentReaders", "POST:guardIncidentEditors"],
     "[id]/events/route.ts": ["POST:guardIncidentEditors"],
     "[id]/regulator/route.ts": ["POST:guardIncidentEditors"],
+    "[id]/class/route.ts": ["POST:guardIncidentEditors"],
     "[id]/sign/route.ts": ["GET:guardIncidentReaders", "POST:guardIncidents"],
     "[id]/sign/[requestId]/cancel/route.ts": ["POST:guardIncidents"],
   };

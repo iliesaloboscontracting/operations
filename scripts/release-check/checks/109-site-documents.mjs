@@ -597,6 +597,26 @@ export default {
         t.status(await c.post(`/api/directors/incidents/${iid3}/events`, "COORDINATOR", { kind: "INVESTIGATION", note: "RC coordinator spoke to the builder", from: "OPEN" }), 201, "the COORDINATOR adds a follow-up note");
         const ev = await db.incidentEvent.findFirst({ where: { incidentId: iid3 }, orderBy: { createdAt: "desc" } });
         t.ok(!!ev && ev.status === "INVESTIGATING" && !!ev.byName, "...kept with who and when");
+        // IL-001: change the class after Send (the owner, a director or the coordinator), with why; the newest decides.
+        const cApi = `/api/directors/incidents/${iid3}/class`;
+        const cBody = { s36: ["HEAD"], s37: ["NONE"], reason: `RC admitted for a head scan ${tag}`, basedOn: null };
+        for (const who of [...INC_NO, null]) t.status(await c.post(cApi, who, cBody), who ? 403 : 401, `${who ?? "no login"} changing the class`);
+        t.status(await c.post(cApi, "COORDINATOR", { ...cBody, reason: "no" }), 400, "IL-001: a class change needs why");
+        t.status(await c.post(cApi, "COORDINATOR", { ...cBody, reason: "RC $400 of downtime" }), 400, "...with no amounts");
+        t.status(await c.post(cApi, "COORDINATOR", { ...cBody, basedOn: undefined }), 400, "...and the class the page showed");
+        const k1 = await c.post(cApi, "COORDINATOR", cBody);
+        t.status(k1, 201, "IL-001: the COORDINATOR changes a minor report to notifiable");
+        t.status(await c.post(cApi, "DIRECTOR", cBody), 409, "...a page that didn't see that change is told it just changed");
+        const re = (await c.json(`/api/directors/incidents/${iid3}`, "OWNER")).body?.incident;
+        t.ok(re?.kind === "NOTIFIABLE" && re.reclassified === true && re.classWords === "serious injury or illness" && !!re.regulator && /\nNotifiable: Yes$/.test(re.email?.body ?? ""),
+          "...the new class is in force: the page, the SafeWork record, the email", JSON.stringify({ k: re?.kind, w: re?.classWords }));
+        t.ok(re?.sentAs?.classLabel?.startsWith("Handled in-house") && re.sentAs.treatmentLabel === "Lost time" && re.classHistory?.length === 1 && re.classHistory[0].reason === cBody.reason && !!re.classHistory[0].by,
+          "...what was sent stays and is shown, with who changed it and why", JSON.stringify(re?.sentAs ?? null));
+        const lst = ((await c.json("/api/directors/incidents", "DIRECTOR")).body?.rows ?? []).find((x) => x.id === iid3);
+        t.ok(lst?.kind === "NOTIFIABLE" && lst.reclassified === true, "...and in the list");
+        t.status(await c.post(`/api/directors/incidents/${iid3}/regulator`, "OWNER", { kind: "REFERENCE", text: `RC-RE-${tag}` }), 201, "...the SafeWork record is open on it now");
+        const kept = await db.incidentReport.findUnique({ where: { id: iid3 }, select: { lawClass: true, treatment: true } });
+        t.ok(kept?.lawClass === "NOT_NOTIFIABLE" && kept.treatment === "LOST_TIME", "...the report row itself is never changed");
       }
       // The incident report PDF kept with the record (Ilies, 8 Dec 2026: "incident reports to also be stored on the system").
       {
@@ -766,19 +786,30 @@ export default {
           `const seen = [];`,
           `https.request = (opts, cb) => { const r = new EventEmitter(); const chunks = []; r.write = (b) => { chunks.push(Buffer.from(b)); return true; }; r.destroy = () => {}; r.setTimeout = () => r;`,
           `  r.end = () => { seen.push({ host: opts.hostname, path: opts.path, body: Buffer.concat(chunks).toString("base64") }); const res = new EventEmitter(); res.statusCode = 201; res.headers = {}; cb(res); process.nextTick(() => res.emit("end")); }; return r; };`,
-          `const { alertIncident } = await import(${JSON.stringify(fileUrl("src/lib/siteDocs/incidents.ts"))});`,
+          `const { alertIncident, reclassify } = await import(${JSON.stringify(fileUrl("src/lib/siteDocs/incidents.ts"))});`,
           `const a = await alertIncident(${JSON.stringify(iid)}); const n1 = seen.length;`,
           `const nf = await alertIncident(${JSON.stringify(iid2)}); const nfSeen = seen.slice(n1); const n1b = seen.length;`,
           `process.env.INCIDENT_NOTIFIABLE_ALERTS = "off"; const nfOff = await alertIncident(${JSON.stringify(iid2)}); const offSeen = seen.slice(n1b); delete process.env.INCIDENT_NOTIFIABLE_ALERTS; const n1c = seen.length;`,
+          // IL-001: a minor report changed to notifiable sends the notifiable push - once (not again after going back and forth).
+          `const who = { id: "rc-check-109", name: "RC Check" }; const n1r = seen.length;`,
+          `const k1 = await reclassify(${JSON.stringify(iid)}, who, { s36: ["NONE"], s37: ["SPILL"], reason: "RC spill found later", basedOn: null });`,
+          `await new Promise((r) => setTimeout(r, 1500)); const rcSeen = seen.slice(n1r); const n1s = seen.length;`,
+          `const k2 = await reclassify(${JSON.stringify(iid)}, who, { s36: ["NONE"], s37: ["NONE"], reason: "RC no spill after all", basedOn: k1.classEventId ?? null });`,
+          `const k3 = await reclassify(${JSON.stringify(iid)}, who, { s36: ["NONE"], s37: ["SPILL"], reason: "RC a spill after all", basedOn: k2.classEventId ?? null });`,
+          `await new Promise((r) => setTimeout(r, 1500)); const again = seen.length - n1s; const n1d = seen.length;`,
           `process.env.SITE_DOCS = "off"; const b = await alertIncident(${JSON.stringify(iid)}); const n2 = seen.length;`,
-          `console.log("RESULT " + JSON.stringify({ a, b, n1, n1c, n2, nf, nfOff, nfSeen, offSeen, seen: seen.slice(0, n1) })); process.exit(0);`,
+          `console.log("RESULT " + JSON.stringify({ a, b, n1, n1c, n1d, n2, nf, nfOff, nfSeen, offSeen, k1, k2, k3, rcSeen, again, seen: seen.slice(0, n1) })); process.exit(0);`,
         ]);
         const pathOf = (ep) => new URL(ep).pathname;
         const ownerDevs = new Set((await db.pushDevice.findMany({ where: { user: { active: true, email: c.users.OWNER.email } }, select: { endpoint: true } })).map((d) => { try { const u = new URL(d.endpoint); return `${u.hostname}${u.pathname}`; } catch { return ""; } }));
         const toOw = (res?.seen ?? []).filter((s) => s.path === pathOf(owEp));
         t.ok(!!res && toOw.length === 1, "the incident alert reached the owner's phone (stub push host)", res ? JSON.stringify({ a: res.a, n: res.n1 }) : "child failed");
         t.ok(!!res && res.seen.every((s) => ownerDevs.has(`${s.host}${s.path}`)) && !res.seen.some((s) => s.path === pathOf(adEp) || s.path === pathOf(diEp)), "...the owner's phones only - never another Admin's or a director's");
-        t.ok(res?.b === 0 && res?.n2 === res?.n1c, "SITE_DOCS=off: no alert");
+        t.ok(res?.b === 0 && res?.n2 === res?.n1d, "SITE_DOCS=off: no alert");
+        const rcPaths = new Set((res?.rcSeen ?? []).map((s) => s.path));
+        t.ok(res?.k1?.kind === "NOTIFIABLE" && rcPaths.has(pathOf(owEp)) && rcPaths.has(pathOf(diEp)) && rcPaths.has(pathOf(coEp)) && !rcPaths.has(pathOf(adEp)),
+          "IL-001: changed to notifiable -> the notifiable alert to the owner, the director and the coordinator", JSON.stringify({ k1: res?.k1, n: res?.rcSeen?.length }));
+        t.ok(res?.k2?.kind === "MINOR" && res?.k3?.kind === "NOTIFIABLE" && res?.again === 0, "...once: back to minor and notifiable again sends nothing more", JSON.stringify({ k2: res?.k2, k3: res?.k3, again: res?.again }));
         // A NOTIFIABLE report (9 Dec 2026): the owner, the directors and the coordinator - never another Admin.
         const nfPaths = new Set((res?.nfSeen ?? []).map((s) => s.path));
         t.ok(nfPaths.has(pathOf(owEp)) && nfPaths.has(pathOf(diEp)) && nfPaths.has(pathOf(coEp)) && !nfPaths.has(pathOf(adEp)), "the notifiable alert reached the owner, the director and the coordinator - not another Admin", JSON.stringify({ nf: res?.nf }));

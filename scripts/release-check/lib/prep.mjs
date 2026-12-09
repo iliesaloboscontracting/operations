@@ -6,7 +6,8 @@
 const SIG_TABLES = ["SwmsSignature", "SiteDocSignature", "IncidentSignature"];
 // Children of IncidentReport added 8 Dec 2026 (IS-001) - deleted before it (RESTRICT), sign-offs before their requests.
 // + IncidentRegulatorEvent (9 Dec 2026): the SafeWork notification record (who notified, reference, inspector).
-const INCIDENT_CHILDREN = ["IncidentSignOff", "IncidentSignRequest", "IncidentFile", "IncidentRegulatorEvent"];
+// + IncidentClassEvent (IL-001, 9 Dec 2026): class changes after Send, with why.
+const INCIDENT_CHILDREN = ["IncidentSignOff", "IncidentSignRequest", "IncidentFile", "IncidentRegulatorEvent", "IncidentClassEvent"];
 const has = (db, t) => !!db.prepare("select name from sqlite_master where type='table' and name = ?").get(t);
 const count = (db, sql) => Number(db.prepare(sql).get().n);
 

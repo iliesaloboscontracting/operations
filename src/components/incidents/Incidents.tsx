@@ -17,8 +17,8 @@ import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
 import { isOwner, OWNER_EMAIL } from "@/lib/owner";
 import { BUILDING_AGENT_EMAIL } from "@/lib/session";
 import { PRINT_CSS } from "@/lib/siteDocs/browser";
-import { EVENT_KINDS, EVENT_LABEL, SAFEWORK_PROMPT_OLD_FORM, mayOpenIncidents } from "@/lib/siteDocs/rules";
-import { REGULATOR_KINDS, incidentMailto, type RegulatorKind } from "@/lib/siteDocs/incidentLaw";
+import { EVENT_KINDS, EVENT_LABEL, SAFEWORK_PROMPT_OLD_FORM, TREATMENTS, mayOpenIncidents } from "@/lib/siteDocs/rules";
+import { NONE_OF_THESE, REGULATOR_KINDS, S36_ITEMS, S37_ITEMS, classifyIncident, incidentMailto, type RegulatorKind } from "@/lib/siteDocs/incidentLaw";
 import type { IncidentDetailDTO, IncidentRowDTO, RegulatorEntryDTO } from "@/lib/siteDocs/incidents";
 import type { IncidentFileDTO } from "@/lib/siteDocs/incidentFiles";
 import type { SignRequestDTO } from "@/lib/siteDocs/incidentSign";
@@ -144,7 +144,9 @@ export function IncidentDetail({ id, back }: { id: string; back: string }) {
             <div className="keep mb-4 border-2 border-red-700 p-2 text-sm">
               <div className="font-bold text-red-700">Notifiable incident - {d.classWords}</div>
               <div className="text-xs text-gray-700">Work Health and Safety Act 2011 (NSW) s35{d.lawSections ? `, ${d.lawSections}` : ""}. SafeWork NSW must be notified immediately after becoming aware (s38); keep the site undisturbed until an inspector says otherwise (s39); keep this record for at least 5 years.</div>
-              <div className="mt-1">Has SafeWork been called? (supervisor, on the phone) <span className="font-semibold">{d.safework}</span> · red box shown on the phone: <span className="font-semibold">{d.phoneReportedPromptShown ? "yes" : "no"}</span></div>
+              {d.phoneReportedPromptShown
+                ? <div className="mt-1">Has SafeWork been called? (supervisor, on the phone) <span className="font-semibold">{d.safework}</span> · red box shown on the phone: <span className="font-semibold">yes</span></div>
+                : <div className="mt-1">Not asked on the phone - it wasn&apos;t classed notifiable when it was sent.</div>}
             </div>
           )}
           {old && d.notifiable && (
@@ -171,6 +173,10 @@ export function IncidentDetail({ id, back }: { id: string; back: string }) {
               ["Body part", d.bodyPart],
               ...(old ? [] : [["Involved any of these?", tickList(d.s36)], ["Did any of these happen?", tickList(d.s37)]] as [string, string][]),
               ["Classification", notifiable ? `Notifiable incident - ${d.classWords}` : old ? "Sent on the old form (before 9 Dec 2026) - shown as stored" : "Handled in-house"],
+              ...(d.reclassified ? [
+                ["Sent as", `${d.sentAs.classLabel}\nTreatment: ${d.sentAs.treatmentLabel}${d.sentAs.s36.length || d.sentAs.s37.length ? `\nTicked: ${[...d.sentAs.s36, ...d.sentAs.s37].join("; ")}` : ""}`],
+                ...d.classHistory.filter((h) => h.kind === "RECLASS").map((h, i) => [`Reclassified${i ? ` (${i + 1})` : ""}`, `By ${h.by} on ${when(h.at)}: ${h.reason}\n-> ${h.classLabel}; treatment ${h.treatmentLabel}`] as [string, string]),
+              ] as [string, string][] : []),
             ]} />
           </Sec>
           <Sec n={++n} title="What happened">
@@ -215,6 +221,7 @@ export function IncidentDetail({ id, back }: { id: string; back: string }) {
         <aside className="w-full shrink-0 space-y-4 lg:w-80">
           <EmailSummary d={d} tick={fileTick} />
           <ReportFile id={d.id} onChanged={() => setFileTick((x) => x + 1)} />
+          <ClassForm d={d} onChanged={load} />
           {d.regulator && <RegulatorForm d={d} onChanged={load} />}
           <SignLinks id={d.id} onChanged={() => setSignTick((x) => x + 1)} />
           <FollowUp d={d} onChanged={load} />
@@ -293,6 +300,63 @@ function RegulatorForm({ d, onChanged }: { d: IncidentDetailDTO; onChanged: () =
       {msg && <p className="mt-1 text-xs text-green-400">{msg}</p>}
       <button className="mt-2 w-full rounded-lg bg-brand-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
       <p className="mt-2 text-xs text-gray-500">Kept with your name and the time - a newer entry becomes the current answer, earlier ones stay. Nothing is sent to anyone.</p>
+    </div>
+  );
+}
+
+// IL-001 (Ilies approved 9 Dec 2026: "all three reclassify"): change the class after Send - the two legal questions, the
+// treatment and why. Kept with who and when; the values sent stay on the report. Turning it notifiable sends the
+// notifiable alert the first time. Nobody outside is contacted.
+function ClassForm({ d, onChanged }: { d: IncidentDetailDTO; onChanged: () => void }) {
+  const [open, setOpen] = useState(false);
+  const keys = (xs: { key: string }[]) => (xs.length ? xs.map((x) => x.key) : d.kind === "OLD_FORM" ? [] : [NONE_OF_THESE]);
+  const [s36, setS36] = useState<string[]>(keys(d.s36));
+  const [s37, setS37] = useState<string[]>(keys(d.s37));
+  const [treatment, setTreatment] = useState<string>(d.treatment);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { setS36(keys(d.s36)); setS37(keys(d.s37)); setTreatment(d.treatment); }, [d.classEventId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const real = (xs: string[]) => xs.filter((x) => x !== NONE_OF_THESE);
+  const toggle = (set: (f: (xs: string[]) => string[]) => void, key: string) => set((xs) => key === NONE_OF_THESE ? (xs.includes(key) ? [] : [key])
+    : xs.includes(key) ? xs.filter((x) => x !== key) : [...xs.filter((x) => x !== NONE_OF_THESE), key]);
+  const willBe = treatment && TREATMENTS.some((t) => t.key === treatment) ? classifyIncident({ treatment, s36: real(s36), s37: real(s37) }).cls : null;
+  async function save() {
+    setBusy(true); setError(null);
+    const r = await apiFetch(`/api/directors/incidents/${d.id}/class`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ s36, s37, treatment, reason, basedOn: d.classEventId }) });
+    setBusy(false);
+    if (!r.ok) { const m = await serverErrorMessage(r, "Couldn't change it."); if (r.status === 409) onChanged(); return setError(m); }
+    setReason(""); setOpen(false); onChanged();
+  }
+  const box = "flex w-full items-center gap-2 rounded-lg border px-2 py-1 text-left text-xs";
+  const List = ({ items, on, set }: { items: readonly { key: string; label: string }[]; on: string[]; set: (f: (xs: string[]) => string[]) => void }) => (
+    <div className="mt-1 space-y-1">{[...items, { key: NONE_OF_THESE, label: "None of these" }].map((i) => (
+      <button key={i.key} type="button" aria-pressed={on.includes(i.key)} onClick={() => toggle(set, i.key)} className={`${box} ${on.includes(i.key) ? "border-brand-500 bg-brand-600/30 text-white" : "border-edge text-gray-300"}`}>{i.label}</button>
+    ))}</div>
+  );
+  return (
+    <div className="rounded-xl border border-edge bg-panel p-4">
+      <div className="mb-1 flex items-center justify-between gap-2 font-semibold text-gray-100"><span>Classification</span>
+        <button className="text-xs font-normal text-brand-400 hover:underline" onClick={() => setOpen((x) => !x)}>{open ? "Cancel" : "Change the class"}</button>
+      </div>
+      <p className="text-xs text-gray-400">Now: {d.kind === "NOTIFIABLE" ? `Notifiable - ${d.classWords}` : d.kind === "MINOR" ? "Handled in-house" : "Old form - not classed under the law"}{d.reclassified ? " (changed after it was sent)" : ""}</p>
+      {open && (
+        <div className="mt-2">
+          <select className="w-full rounded-lg border border-edge bg-panel2 px-2.5 py-1.5 text-sm text-gray-200" value={treatment} onChange={(e) => setTreatment(e.target.value)} aria-label="Treatment">
+            {!TREATMENTS.some((t) => t.key === treatment) && <option value="">Treatment…</option>}
+            {TREATMENTS.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
+          </select>
+          <div className="mt-2 text-xs font-semibold text-gray-300">Did it involve any of these?</div>
+          <List items={S36_ITEMS} on={s36} set={setS36} />
+          <div className="mt-2 text-xs font-semibold text-gray-300">Did any of these happen?</div>
+          <List items={S37_ITEMS} on={s37} set={setS37} />
+          <textarea className="mt-2 min-h-[60px] w-full rounded-lg border border-edge bg-panel2 px-2.5 py-1.5 text-sm text-gray-200" maxLength={300} placeholder="Why (e.g. the doctor's visit turned into an admission)" value={reason} onChange={(e) => setReason(e.target.value)} />
+          {willBe && <p className="mt-1 text-xs text-gray-400">It will be: <span className="font-semibold">{willBe === "NOTIFIABLE" ? "Notifiable" : "Handled in-house"}</span></p>}
+          {error && <p className="mt-1 text-xs text-red-400">{error}</p>}
+          <button className="mt-2 w-full rounded-lg bg-brand-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={busy || !willBe || s36.length === 0 || s37.length === 0 || reason.trim().length < 3} onClick={save}>{busy ? "Saving…" : "Save the new class"}</button>
+          <p className="mt-2 text-xs text-gray-500">Kept with your name, the time and why. What was sent stays on the report.</p>
+        </div>
+      )}
     </div>
   );
 }

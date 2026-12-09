@@ -3402,6 +3402,7 @@ model IncidentReport {
   signRequests    IncidentSignRequest[]
   signOffs        IncidentSignOff[]
   regulator       IncidentRegulatorEvent[]
+  classEvents     IncidentClassEvent[]
 
   @@index([createdAt])
   @@index([siteLinkId, createdAt])
@@ -3496,6 +3497,28 @@ model IncidentRegulatorEvent {
   happenedAt DateTime?
   text       String?
   yes        Boolean?
+  byUserId   String
+  byName     String
+  createdAt  DateTime       @default(now())
+
+  @@index([incidentId, createdAt])
+}
+
+// IL-001 (Ilies approved 9 Dec 2026: "all three reclassify"): a report's class changed after Send - append-only, the
+// newest RECLASS decides the class everywhere (list, page, print, email, the SafeWork record); the values sent stay on the
+// report and are shown ("Sent as ..."). The owner, DIRECTOR and COORDINATOR logins (guardIncidentEditors), each with
+// who, when and why. kind CHECKED (IL-003) = "checked - not notifiable": the class is unchanged, the office marker clears.
+model IncidentClassEvent {
+  id         String         @id @default(cuid())
+  incidentId String
+  incident   IncidentReport @relation(fields: [incidentId], references: [id], onDelete: Restrict)
+  kind       String // RECLASS | CHECKED
+  treatment  String // the treatment it's classed on
+  s36Items   String // JSON - death + the s36 items ([] = none of these)
+  s37Items   String // JSON - the s37 items ([] = none of these)
+  lawClass   String // NOTIFIABLE | NOT_NOTIFIABLE, worked out when saved (lib/siteDocs/incidentLaw.ts)
+  lawReasons String // JSON - DEATH / SERIOUS_INJURY / DANGEROUS_INCIDENT
+  reason     String // why (3-300, no amounts)
   byUserId   String
   byName     String
   createdAt  DateTime       @default(now())
