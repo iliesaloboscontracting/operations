@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { withErrorHandling } from "@/lib/apiHandler";
 import { guardFleetlog } from "@/lib/fleetlog/guard";
 import { setVehicleTruck } from "@/lib/fleetlog/store";
-import { NOT_OURS } from "@/lib/fleetlog/rules";
+import { MAX_ID, NOT_OURS } from "@/lib/fleetlog/rules";
 
 // PUT /api/fleetlog/vehicles/:fleetlogId { truckId: "<resource id>" | "NONE" | null } -> link a Fleetlog vehicle to one
 // of our trucks, mark it "not ours", or go back to matching by rego (null). Managers / Admins; kept in
@@ -11,7 +11,7 @@ export const PUT = withErrorHandling(async (req: NextRequest, { params }: { para
   const g = await guardFleetlog();
   if ("denied" in g) return g.denied;
   const { id } = await params;
-  if (!/^\d{1,12}$/.test(id)) return NextResponse.json({ error: "No such Fleetlog vehicle." }, { status: 404 });
+  if (!/^\d{1,10}$/.test(id) || Number(id) > MAX_ID) return NextResponse.json({ error: "No such Fleetlog vehicle." }, { status: 404 }); // FL-005
   const body = await req.json().catch(() => ({}));
   const choice = body?.truckId;
   if (choice !== null && (typeof choice !== "string" || !(choice === NOT_OURS || /^[A-Za-z0-9_-]{1,40}$/.test(choice))))

@@ -58,9 +58,11 @@ export type FlTrip = {
   startAddress: string | null; endAddress: string | null; distanceKm: number | null; driveSeconds: number | null; idleSeconds: number | null;
 };
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+// FL-005: an id must fit the database's 32-bit Int - anything over 2147483647 isn't read (the row counts as unreadable).
+export const MAX_ID = 2_147_483_647;
 const int = (v: unknown): number | null => {
   const n = typeof v === "string" && /^\d{1,12}$/.test(v) ? Number(v) : v;
-  return typeof n === "number" && Number.isInteger(n) && n > 0 ? n : null;
+  return typeof n === "number" && Number.isInteger(n) && n > 0 && n <= MAX_ID ? n : null;
 };
 const numOrNull = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v.trim()) ? Number(v) : null);
 const text = (v: unknown, max: number): string | null => {

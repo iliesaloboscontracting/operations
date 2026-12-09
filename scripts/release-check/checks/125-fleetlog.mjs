@@ -93,6 +93,8 @@ export default {
         // FL-001: yesterday's only row has a time with no offset - not read, counted, the day stays incomplete.
         if ((u.searchParams.get("from_datetime") ?? "").startsWith(yday)) return send(200, { status: "Success", data: offset ? [] : [
           { id: idBase * 10 + 9, vehicle: { id: fl.C }, start_datetime: `${yday}T07:00:00`, end_datetime: `${yday}T09:00:00`, finished: true },
+          // FL-005: an id over the database's 32-bit Int - not read, counted
+          { id: 2147483648, vehicle: { id: fl.C }, start_datetime: `${yday}T07:00:00Z`, end_datetime: `${yday}T09:00:00Z`, finished: true },
         ] });
         return send(200, { status: "Success", data: offset ? [] : [
           trip(idBase * 10 + 1, fl.A, "06:40", "09:00"), trip(idBase * 10 + 2, fl.A, "10:00", "13:50"),
@@ -188,7 +190,7 @@ export default {
       t.ok(runs.length === 2 && runs.every((r) => r.outcome === "OK" && r.days === `${day},${yday}`), "each pull is a FleetlogRun (OK, the days, its request count)", runs.map((r) => `${r.outcome}/${r.requests}`).join(","));
       // FL-001: yesterday's row had no offset - not read, counted, the day not complete, the run says so.
       const yRow = await db.fleetlogDay.findUnique({ where: { day: yday } });
-      t.ok(yRow?.unreadable >= 1 && yRow?.complete === false, "FL-001: a row whose time has no offset isn't read - counted on the day, which stays incomplete", JSON.stringify(yRow && { unreadable: yRow.unreadable, complete: yRow.complete }));
+      t.ok(yRow?.unreadable === 2 && yRow?.complete === false, "FL-001 / FL-005: a row whose time has no offset, and one with an id over 2147483647, aren't read - both counted on the day, which stays incomplete", JSON.stringify(yRow && { unreadable: yRow.unreadable, complete: yRow.complete }));
       t.ok(runs.every((r) => r.errorType === "UNREADABLE_ROWS"), "FL-001: ...and the run's error type is UNREADABLE_ROWS", runs.map((r) => r.errorType).join(","));
       t.ok(!(await db.fleetlogTrip.findUnique({ where: { fleetlogId: idBase * 10 + 9 } })), "FL-001: ...the unreadable row isn't kept as a trip");
 
@@ -215,7 +217,7 @@ export default {
       t.ok(status.status === 200 && status.body?.connection === "NOT_SET_UP", "the panel status (Manager): Not set up on a server with no token", status.body?.connection);
       t.ok((status.body?.vehicles ?? []).some((v) => v.fleetlogId === fl.X && v.how === "NONE") && (status.body?.trucksNotLinked ?? []).some((x) => x.id === trucks.D.id), "...lists the Fleetlog vehicle not linked and our truck with no Fleetlog vehicle");
       t.ok(typeof status.body?.monthRequests === "number" && status.body.monthRequests >= 7, "...and this month's requests (counted from the runs)", String(status.body?.monthRequests));
-      t.ok(status.body?.unreadable?.rows >= 1 && (status.body?.unreadable?.days ?? []).includes(yday), "FL-001: ...and the unreadable rows (count and day)", JSON.stringify(status.body?.unreadable));
+      t.ok(status.body?.unreadable?.rows >= 2 && (status.body?.unreadable?.days ?? []).includes(yday), "FL-001: ...and the unreadable rows (count and day)", JSON.stringify(status.body?.unreadable));
 
       // ---- Refresh: no token on the server -> 503, nothing sent; Operations AI refused ----
       const seenBefore = seen.length;
@@ -231,6 +233,7 @@ export default {
       const put = await keep(await c.put(`/api/fleetlog/vehicles/${fl.X}`, "MANAGER", { truckId: "NONE" }));
       const ev = await db.fleetlogVehicleEvent.findFirst({ where: { fleetlogVehicle: fl.X }, orderBy: { at: "desc" } });
       t.ok(put.status === 200 && put.body?.changed === true && ev?.after === "NONE" && ev?.byId === c.users.MANAGER.id, "a Manager marks the stranger \"not one of our trucks\" - kept in FleetlogVehicleEvent", put.status);
+      t.status(await keep(await c.put("/api/fleetlog/vehicles/2147483648", "MANAGER", { truckId: null })), 404, "FL-005: a vehicle id over 2147483647");
       const bad = await keep(await c.put(`/api/fleetlog/vehicles/${fl.X}`, "MANAGER", { truckId: people.A.id }));
       t.status(bad, 400, "linking a Fleetlog vehicle to a person (not a truck)");
       const swap = await keep(await c.put(`/api/fleetlog/vehicles/${fl.C}`, "ADMIN", { truckId: trucks.D.id }));

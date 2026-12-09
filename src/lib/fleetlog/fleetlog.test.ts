@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import {
   ALLOWED_PATHS, FleetlogRefused, fleetlogGet, fleetlogRequest, fleetlogSetup, fleetlogUrl, pathAllowed, type FleetlogBudget, type FleetlogFetch,
 } from "./client";
-import { autoMatch, badgesFor, daysToPull, effectiveResource, listOf, readTrip, readTrips, readVehicle, sydneyDayBounds, truckRego } from "./rules";
+import { autoMatch, badgesFor, daysToPull, effectiveResource, listOf, MAX_ID, readTrip, readTrips, readVehicle, sydneyDayBounds, truckRego } from "./rules";
 import { isOperationsAi, mayReadAccountsMarks, mayUseFleetlog } from "./access";
 import { BUILDING_AGENT_EMAIL } from "../session";
 
@@ -226,4 +226,15 @@ test("FL-001: a date-time with no offset, or a space for the T, isn't read - the
   assert.deepEqual(b.get("a"), { status: "UNCLEAR", text: "Fleetlog data unclear", on: null, off: null }, "a day with unreadable rows never says No Fleetlog trips");
   const c = badgesFor([{ id: "a", signInAt: at("06:30"), signOutAt: at("15:20") }], [{ startAt: at("06:40"), endAt: at("15:10") }], dayEnd, 15, true);
   assert.equal(c.get("a")!.status, "CONFIRMED", "trips that were read still match");
+});
+
+test("FL-005: ids over 2147483647 (the database's Int) aren't read - the row is unreadable", () => {
+  const row = (id: unknown, veh: unknown) => ({ id, vehicle: { id: veh }, start_datetime: "2026-12-08T07:00:00Z" });
+  assert.equal(MAX_ID, 2147483647);
+  assert.ok(readTrip(row(2147483647, 2)));
+  assert.equal(readTrip(row(2147483648, 2)), null);
+  assert.equal(readTrip(row("2147483648", 2)), null);
+  assert.equal(readTrip(row(5, 2147483648)), null, "a vehicle id too");
+  assert.equal(readVehicle({ id: 2147483648, name: "x" }), null);
+  assert.equal(readTrips([row(2147483648, 2), row(9, 2)]).unreadable, 1);
 });
