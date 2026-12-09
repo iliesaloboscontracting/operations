@@ -130,7 +130,7 @@ export function listLine(e: Edit): string {
 const KIND_WORDS: Record<string, string> = {
   ASSIGN: "someone put on", MOVE: "someone moved", ROLE: "a role changed", REMOVE: "someone taken off", JOB_ADD: "a job added",
   JOB_EDIT: "a job changed", JOB_CANCEL: "a job cancelled", COPY: "a day copied", CLEAR: "a day cleared",
-  PROJECT_ADD: "a project added", PROJECT_EDIT: "a project changed", OFF_HIRE: "hire gear off-hired", ON_HIRE: "hire gear back on hire",
+  PROJECT_ADD: "a project added", PROJECT_EDIT: "a project changed", DAY_CLOSE: "the day closed", OFF_HIRE: "hire gear off-hired", ON_HIRE: "hire gear back on hire",
 };
 
 // ---- AB-002: his project changes and off-hires as lines ----
@@ -140,7 +140,7 @@ const FIELD_WORDS: Record<string, string> = {
   name: "name", client: "client", address: "address", status: "status", jobNo: "job number", quoteNo: "quote number",
   startDate: "start date", dayStart: "day hours", dayEnd: "day hours", nightStart: "night hours", nightEnd: "night hours",
   regional: "regional", notes: "notes", contractValue: "contract value", contractValueNotes: "contract value notes",
-  scopeOfWorks: "scope of works", archived: "archived", unpaidBreakMinutes: "meal break",
+  scopeOfWorks: "scope of works", archived: "archived", unpaidBreakMinutes: "meal break", contacts: "contacts",
 };
 export type ProjectChangeRow = { recordId: string; field: string; changedAt: Date; source: string | null };
 export type DatedEdit = Edit & { date: string };
@@ -172,6 +172,35 @@ export function offHireEdits(rows: OffHireRow[], items: Map<string, { name: stri
     const date = r.day && /^\d{4}-\d{2}-\d{2}$/.test(r.day) ? r.day : sydneyDayOf(r.at);
     return { at: r.at, date, action: r.action === "BACK_ON_HIRE" ? "ON_HIRE" : "OFF_HIRE", detail: what };
   });
+}
+
+// AB-009 (Ilies approved 10 Dec 2026): his project-contact adds / changes (RecordChange model ProjectContact by his id) as
+// "PROJECT_EDIT <project>: contacts" lines, and his day closes (RecordChange model DayClose by his id) as a "DAY_CLOSE"
+// line under the closed day. Names only - never a contact's details.
+export type ContactChangeRow = { recordId: string; changedAt: Date };
+export function contactEdits(rows: ContactChangeRow[], projectOf: Map<string, { projectId: string; name: string }>): DatedEdit[] {
+  const asProject: ProjectChangeRow[] = [];
+  const names = new Map<string, string>();
+  for (const r of rows) {
+    const p = projectOf.get(r.recordId);
+    if (!p) continue;
+    names.set(p.projectId, p.name);
+    asProject.push({ recordId: p.projectId, field: "contacts", changedAt: r.changedAt, source: null });
+  }
+  return projectEdits(asProject, names);
+}
+export type DayCloseRow = { recordId: string; changedAt: Date };
+export function dayCloseEdits(rows: DayCloseRow[], dates: Map<string, string>): DatedEdit[] {
+  const seen = new Set<string>();
+  const out: DatedEdit[] = [];
+  for (const r of rows) {
+    const date = dates.get(r.recordId);
+    const k = `${r.recordId}|${Math.floor(r.changedAt.getTime() / 1000)}`;
+    if (!date || seen.has(k)) continue; // one line a close (it writes a row per field)
+    seen.add(k);
+    out.push({ at: r.changedAt, date, action: "DAY_CLOSE", detail: "Closed the day" });
+  }
+  return out;
 }
 
 // ---- AB-001: what one tick sends ----

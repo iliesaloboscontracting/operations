@@ -13,20 +13,20 @@ import { pushToUsers } from "../push";
 import { OWNER_EMAIL, isOwner } from "../owner";
 import {
   MARKER_KIND, SESSION_GAP_MS, SETTLE_MS, STRIP_LIST_MAX, STRIP_WINDOW_MS, alertText, alertsOffIn, firstName, listLine,
-  markerKey, markerKind, offHireEdits, planTick, projectEdits, stripText, summaryText, type DatedEdit, type Edit, type Group, type Marked,
+  markerKey, markerKind, contactEdits, dayCloseEdits, offHireEdits, planTick, projectEdits, stripText, summaryText, type DatedEdit, type Edit, type Group, type Marked,
 } from "./rules";
 
 export const alertsOff = () => alertsOffIn(process.env);
 
 // The coordinator logins (any, active or not - a change he made still counts), never the owner's own account.
 async function coordinators(ownerId: string) {
-  const rows = await prisma.user.findMany({ where: { role: "COORDINATOR" }, select: { id: true, name: true, email: true } });
+  const rows = await prisma.user.findMany({ where: { role: "COORDINATOR" }, select: { id: true, name: true, email: true, active: true } });
   return rows.filter((u) => u.id !== ownerId && !isOwner(u.email));
 }
 const activeOwner = () => prisma.user.findFirst({ where: { email: OWNER_EMAIL, active: true }, select: { id: true } });
 
 // His changes between two times, as dated lines: the board's history, his project saves and his off-hires (AB-002).
-async function changesOf(coords: { id: string; name: string }[], from: Date, to: Date, date?: string): Promise<(DatedEdit & { userId: string })[]> {
+async function changesOf(coords: { id: string; name: string; active: boolean }[], from: Date, to: Date, date?: string): Promise<(DatedEdit & { userId: string })[]> {
   const ids = coords.map((u) => u.id);
   const board = await prisma.boardEdit.findMany({
     where: { userId: { in: ids }, at: { gt: from, lte: to }, ...(date ? { date } : {}) },
@@ -41,13 +41,31 @@ async function changesOf(coords: { id: string; name: string }[], from: Date, to:
     const names = new Map((await prisma.project.findMany({ where: { id: { in: [...new Set(proj.map((r) => r.recordId))] } }, select: { id: true, name: true } })).map((p) => [p.id, p.name]));
     for (const u of coords) for (const e of projectEdits(proj.filter((r) => r.changedById === u.id), names)) out.push({ ...e, userId: u.id });
   }
+  // AB-009: his project-contact adds / changes and his day closes.
+  const contacts = await prisma.recordChange.findMany({
+    where: { model: "ProjectContact", changedById: { in: ids }, changedAt: { gt: from, lte: to } }, select: { recordId: true, changedAt: true, changedById: true }, take: 1000,
+  });
+  if (contacts.length) {
+    const rowsC = await prisma.projectContact.findMany({ where: { id: { in: [...new Set(contacts.map((r) => r.recordId))] } }, select: { id: true, projectId: true, project: { select: { name: true } } } });
+    const projectOf = new Map(rowsC.map((r) => [r.id, { projectId: r.projectId, name: r.project.name }]));
+    for (const u of coords) for (const e of contactEdits(contacts.filter((r) => r.changedById === u.id), projectOf)) out.push({ ...e, userId: u.id });
+  }
+  const closes = await prisma.recordChange.findMany({
+    where: { model: "DayClose", source: "Close day", changedById: { in: ids }, changedAt: { gt: from, lte: to } }, select: { recordId: true, changedAt: true, changedById: true }, take: 500,
+  });
+  if (closes.length) {
+    const dates = new Map((await prisma.dayClose.findMany({ where: { id: { in: [...new Set(closes.map((r) => r.recordId))] } }, select: { id: true, date: true } })).map((d) => [d.id, d.date]));
+    for (const u of coords) for (const e of dayCloseEdits(closes.filter((r) => r.changedById === u.id), dates)) out.push({ ...e, userId: u.id });
+  }
+  // AB-010: HireOffHireEvent keeps a name, not an id - matched against ACTIVE coordinator logins only.
+  const activeCoords = coords.filter((u) => u.active);
   const hire = await prisma.hireOffHireEvent.findMany({
-    where: { by: { in: coords.map((u) => u.name) }, at: { gt: from, lte: to } }, select: { resourceId: true, action: true, day: true, at: true, by: true }, orderBy: { at: "asc" }, take: 1000,
+    where: { by: { in: activeCoords.map((u) => u.name) }, at: { gt: from, lte: to } }, select: { resourceId: true, action: true, day: true, at: true, by: true }, orderBy: { at: "asc" }, take: 1000,
   });
   if (hire.length) {
     const items = new Map((await prisma.resource.findMany({ where: { id: { in: [...new Set(hire.map((r) => r.resourceId))] } }, select: { id: true, name: true, hireProject: { select: { name: true } } } }))
       .map((r) => [r.id, { name: r.name, site: r.hireProject?.name ?? null }]));
-    for (const u of coords) for (const e of offHireEdits(hire.filter((h) => h.by === u.name), items)) out.push({ ...e, userId: u.id });
+    for (const u of activeCoords) for (const e of offHireEdits(hire.filter((h) => h.by === u.name), items)) out.push({ ...e, userId: u.id });
   }
   return (date ? out.filter((e) => e.date === date) : out).sort((x, y) => x.at.getTime() - y.at.getTime());
 }

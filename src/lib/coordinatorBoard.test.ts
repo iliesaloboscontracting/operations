@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   ARCHIVE_REFUSED, BREAK_REFUSED, NOT_A_SITE_JOB, NOT_A_SITE_NAME, NOT_A_SITE_RENAME, PROJECT_ARCHIVED_REFUSED,
-  boardViewRole, coordinatorJobWrite, coordinatorProjectWrite, seesProjectMoney,
+  attachChangesHours, boardViewRole, coordinatorJobWrite, coordinatorProjectWrite, cutBoardReply, cutResourceForCoordinator, seesProjectMoney,
 } from "./coordinatorBoard";
 
 const stored = { name: "Smith St", archived: false, unpaidBreakMinutes: 30 };
@@ -40,9 +40,10 @@ test("the unpaid break changes hours: never his to change (the same value back i
   for (const v of [45, "45", 0, null, ""]) assert.deepEqual(err(coordinatorProjectWrite({ unpaidBreakMinutes: v }, stored)), { error: BREAK_REFUSED, status: 403 }, String(v));
   for (const v of [30, "30"]) assert.ok("body" in coordinatorProjectWrite({ unpaidBreakMinutes: v }, stored), String(v));
   for (const v of [null, "", undefined]) assert.ok("body" in coordinatorProjectWrite({ unpaidBreakMinutes: v }, { ...stored, unpaidBreakMinutes: null }), String(v));
-  // A new project: none, or refused.
-  assert.ok("body" in coordinatorProjectWrite({ name: "Coles", unpaidBreakMinutes: "" }, null));
-  assert.deepEqual(err(coordinatorProjectWrite({ name: "Coles", unpaidBreakMinutes: 30 }, null)), { error: BREAK_REFUSED, status: 403 });
+  // AB-006 (Ilies approved 10 Dec 2026): a new project takes the schema default 30 - absent or exactly 30, nothing else.
+  for (const v of [30, "30"]) assert.ok("body" in coordinatorProjectWrite({ name: "Coles", unpaidBreakMinutes: v }, null), String(v));
+  assert.ok("body" in coordinatorProjectWrite({ name: "Coles" }, null), "absent");
+  for (const v of [null, "", 45, "45", 0, "abc"]) assert.deepEqual(err(coordinatorProjectWrite({ name: "Coles", unpaidBreakMinutes: v }, null)), { error: BREAK_REFUSED, status: 403 }, String(v));
 });
 
 test("CL-006 kept: the Yard and test projects - never made, never renamed, nothing renamed into one", () => {
@@ -77,4 +78,28 @@ test("he sees the board and projects as a Manager - never as an Admin (pay field
   for (const r of ["ADMIN", "MANAGER", "VIEWER", "YARD", null, undefined]) assert.equal(boardViewRole(r), r);
   assert.ok(seesProjectMoney("COORDINATOR") && seesProjectMoney("MANAGER") && seesProjectMoney("ADMIN"));
   for (const r of ["VIEWER", "YARD", "DIRECTOR", "ACCOUNTS", "TIMESHEETS", null]) assert.equal(seesProjectMoney(r), false, String(r));
+});
+
+// AB-007 option B (Ilies approved 10 Dec 2026): an attach / merge that would change signed hours is a Manager's.
+test("AB-007: attaching a job with sign-ins is refused only when the break would change", () => {
+  assert.equal(attachChangesHours(2, null, 30), true, "loose job (no break) into a 30-minute project");
+  assert.equal(attachChangesHours(2, 30, 45), true);
+  assert.equal(attachChangesHours(2, 30, 30), false, "same break - hours unchanged");
+  assert.equal(attachChangesHours(2, null, 0), false, "no project and 0 are both no break");
+  assert.equal(attachChangesHours(2, 0, null), false);
+  assert.equal(attachChangesHours(0, null, 30), false, "no sign-ins - nothing to change");
+});
+
+// AB-008 (Ilies approved 10 Dec 2026): a Manager's resource shape for him, less contact details and free text.
+test("AB-008: phone, email, notes, tickets and agency come off every resource he gets; money stays", () => {
+  const res = () => ({ id: "r1", name: "Joe", phone: "0400", email: "j@x", notes: "n", tickets: "WC", agency: "Adv", dailyRateExGst: 500, hireRate: 90 });
+  const one = cutResourceForCoordinator(res());
+  assert.deepEqual(one, { id: "r1", name: "Joe", dailyRateExGst: 500, hireRate: 90 });
+  const jobs = [{ id: "j1", notes: "job notes stay", assignments: [{ id: "a1", resource: res() }, { id: "a2", resource: res() }] }];
+  cutBoardReply(jobs);
+  for (const a of jobs[0].assignments) assert.deepEqual(Object.keys(a.resource).sort(), ["dailyRateExGst", "hireRate", "id", "name"]);
+  assert.equal(jobs[0].notes, "job notes stay", "only resources are cut");
+  const reply = { assignment: { id: "a3", resource: res() } };
+  cutBoardReply(reply);
+  assert.ok(!("phone" in reply.assignment.resource) && !("agency" in reply.assignment.resource));
 });

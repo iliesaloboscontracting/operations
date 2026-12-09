@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { guardOrCoordinator, getCurrentUser } from "@/lib/auth";
 import { withErrorHandling } from "@/lib/apiHandler";
+import { coordinatorCut } from "@/lib/coordinatorView";
 import { cancelBoardJob, patchJob } from "@/lib/boardOps";
 import { prisma } from "@/lib/prisma";
 import { coordinatorJobWrite } from "@/lib/coordinatorBoard";
+import { coordinatorAttachProblem } from "@/lib/coordinatorAttach";
 
 // PATCH /api/jobs/:id -> update job fields. The work itself is lib/boardOps.ts patchJob (2 Dec 2026) - the same code a
 // confirmed board draft goes through (times and day brief).
@@ -28,8 +30,14 @@ export const PATCH = withErrorHandling(async (
     const ok = coordinatorJobWrite(body, stored);
     if ("error" in ok) return NextResponse.json({ error: ok.error }, { status: ok.status });
     body = ok.body;
+    // AB-007: attaching a job with sign-ins to a project with another unpaid break changes their hours - a Manager's.
+    if ("projectId" in body) {
+      const pid = typeof body.projectId === "string" && body.projectId ? body.projectId : null;
+      const problem = await coordinatorAttachProblem(params.id, pid);
+      if (problem) return NextResponse.json({ error: problem.error }, { status: problem.status });
+    }
   }
-  return patchJob(user, params.id, body);
+  return coordinatorCut(await patchJob(user, params.id, body), user?.role); // AB-008
 });
 
 // DELETE /api/jobs/:id { reason } -> CANCEL the job (keep forever, Ilies 10 Nov 2026): it is kept, hidden from the
@@ -46,5 +54,5 @@ export const DELETE = withErrorHandling(async (
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   const body = await req.json().catch(() => ({}));
-  return cancelBoardJob(user, params.id, body ?? {});
+  return coordinatorCut(await cancelBoardJob(user, params.id, body ?? {}), user?.role); // AB-008
 });

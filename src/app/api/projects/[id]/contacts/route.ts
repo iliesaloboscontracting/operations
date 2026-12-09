@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { guardOrCoordinator } from "@/lib/auth";
+import { getCurrentUser, guardOrCoordinator } from "@/lib/auth";
+import { recordChanges } from "@/lib/history/store";
 import { withErrorHandling } from "@/lib/apiHandler";
 import { pickContact } from "@/lib/pickContact";
 import { CONTACT_TEXT_KEYS, moneyError, moneyProblems } from "@/lib/projectFile";
@@ -25,8 +26,13 @@ export const POST = withErrorHandling(async (
   const project = await prisma.project.findUnique({ where: { id: params.id }, select: { id: true } });
   if (!project) return NextResponse.json({ error: "That project doesn't exist anymore." }, { status: 404 });
 
-  const contact = await prisma.projectContact.create({
-    data: { ...(data as { name: string }), projectId: params.id },
+  // AB-009 (10 Dec 2026): an added contact goes in the contact's history with who added it (the owner's alerts read it
+  // for the coordinator's adds) - in one transaction with the add.
+  const by = await getCurrentUser();
+  const contact = await prisma.$transaction(async (tx) => {
+    const row = await tx.projectContact.create({ data: { ...(data as { name: string }), projectId: params.id } });
+    await recordChanges(tx, "ProjectContact", row.id, null, row, { by, source: "Project contact (add)" }, ["name", "company", "role", "phone", "email", "visibleTo", "source"]);
+    return row;
   });
   return NextResponse.json(contact, { status: 201 });
 });

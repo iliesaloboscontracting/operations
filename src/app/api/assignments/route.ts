@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { guardOrCoordinator, getCurrentUser } from "@/lib/auth";
 import { withErrorHandling } from "@/lib/apiHandler";
+import { coordinatorCut } from "@/lib/coordinatorView";
 import { addAssignment } from "@/lib/boardOps";
 
 // POST /api/assignments -> drag a resource onto a job
@@ -15,5 +16,5 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
   if (denied) return denied;
   const user = await getCurrentUser();
   const body = await req.json();
-  return addAssignment(user, body);
+  return coordinatorCut(await addAssignment(user, body), user?.role); // AB-008
 });

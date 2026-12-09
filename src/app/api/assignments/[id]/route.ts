@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { guardOrCoordinator, getCurrentUser } from "@/lib/auth";
 import { withErrorHandling } from "@/lib/apiHandler";
+import { coordinatorCut } from "@/lib/coordinatorView";
 import { deleteAssignment, patchAssignment } from "@/lib/boardOps";
 
 // PATCH /api/assignments/:id
@@ -20,7 +21,7 @@ export const PATCH = withErrorHandling(async (
   if (denied) return denied;
   const user = await getCurrentUser();
   const body = await req.json();
-  return patchAssignment(user, params.id, body);
+  return coordinatorCut(await patchAssignment(user, params.id, body), user?.role); // AB-008
 });
 
 // DELETE /api/assignments/:id -> unassign (drag off / remove chip)
@@ -32,5 +33,5 @@ export const DELETE = withErrorHandling(async (
   const denied = await guardOrCoordinator("MANAGER");
   if (denied) return denied;
   const user = await getCurrentUser();
-  return deleteAssignment(user, params.id);
+  return coordinatorCut(await deleteAssignment(user, params.id), user?.role); // AB-008
 });

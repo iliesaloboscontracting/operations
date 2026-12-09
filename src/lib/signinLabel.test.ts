@@ -135,9 +135,9 @@ test("SR-010: a long hostile start time is read quickly (16 characters at most) 
     const code = ops.slice(ops.indexOf(`export async function ${fn}(`)).split(/\nexport /)[0];
     assert.match(code, /const timeProblem = timeTextProblem\(body[^)]*\);\r?\n  if \(timeProblem\) return NextResponse\.json\(\{ error: timeProblem \}, \{ status: 400 \}\);/, fn);
   }
-  // (6 Dec 2026 wrapped in boardReply for the coordinator; since 10 Dec 2026 he gets a Manager's reply - unwrapped again)
-  assert.match(readFileSync(new URL("../app/api/jobs/route.ts", import.meta.url), "utf8"), /return createJob\(user, body\);/);
-  assert.match(readFileSync(new URL("../app/api/jobs/[id]/route.ts", import.meta.url), "utf8"), /return patchJob\(user, params\.id, body\);/);
+  // (6 Dec 2026 wrapped in boardReply for the coordinator; 10 Dec 2026 a Manager's reply, less contact details - AB-008)
+  assert.match(readFileSync(new URL("../app/api/jobs/route.ts", import.meta.url), "utf8"), /return coordinatorCut\(await createJob\(user, body\), user\?\.role\);/);
+  assert.match(readFileSync(new URL("../app/api/jobs/[id]/route.ts", import.meta.url), "utf8"), /return coordinatorCut\(await patchJob\(user, params\.id, body\), user\?\.role\);/);
 });
 
 test("the noon rule is Sydney time across daylight saving (4 Oct 2026 on, 5 Apr 2026 off)", () => {

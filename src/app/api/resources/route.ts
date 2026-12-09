@@ -10,7 +10,7 @@ import { formOffHireDay, offHiresByStatus } from "@/lib/offHire/rules";
 import { recordOffHire } from "@/lib/offHire/store";
 import { todaySydney } from "@/lib/today";
 import { coordinatorHireWrite, toCoordinatorHire } from "@/lib/coordinatorHire";
-import { boardViewRole } from "@/lib/coordinatorBoard";
+import { boardViewRole, cutResourceForCoordinator } from "@/lib/coordinatorBoard";
 import { fullTimeInputError } from "@/lib/fullTime";
 import { duplicateNameMessage, sameNamePerson } from "@/lib/personNames";
 
@@ -47,6 +47,8 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
 
   if (hireShape) return NextResponse.json(resources.map(toCoordinatorHire));
   for (const r of resources) toPublicResource(r, boardViewRole(user?.role ?? null));
+  // AB-008 (10 Dec 2026): a Manager's shape for him, less phone, email, notes, tickets and agency.
+  if (coordinator) for (const r of resources) cutResourceForCoordinator(r);
 
   return NextResponse.json(resources);
 });

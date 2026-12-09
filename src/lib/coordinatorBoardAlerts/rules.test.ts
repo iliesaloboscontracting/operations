@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { assertNoMoney } from "../moneyGuard";
 import {
   BATCH_MS, LOOKBACK_MS, SESSION_GAP_MS, TICK_CAP, alertText, alertsOffIn, dayLabel, firstName, listLine, markerKey, markerKind,
-  offHireEdits, planAlert, planTick, projectEdits, siteOf, sinceFor, sitesText, stripText, summaryText, timeLabel, type Edit, type Marked,
+  contactEdits, dayCloseEdits, offHireEdits, planAlert, planTick, projectEdits, siteOf, sinceFor, sitesText, stripText, summaryText, timeLabel, type Edit, type Marked,
 } from "./rules";
 
 const T0 = new Date("2026-12-09T04:00:00.000Z"); // 3:00pm Sydney (AEDT, UTC+11)
@@ -150,4 +150,25 @@ test("AB-005: a strip line that still shows a $ says only what kind of change it
   const at = new Date("2026-12-09T04:40:00.000Z");
   assert.equal(listLine(e(at, "PROJECT_EDIT", "Site ＄ 4k: contract value")).startsWith("3:40pm"), true);
   for (const l of [listLine(e(at, "JOB_EDIT", "Myers: brief ＄450")), listLine(e(at, "PROJECT_EDIT", "﹩ site: name"))]) assert.ok(!/[$＄﹩]/.test(l) && assertNoMoney(l), l);
+});
+
+// AB-009 (Ilies approved 10 Dec 2026): his contact adds / changes and his day closes are lines too - names only.
+test("AB-009: contact changes as PROJECT_EDIT contacts lines, a day close under the closed day", () => {
+  const at = new Date("2026-12-09T23:30:00.250Z"); // 10:30am Thu 10 Dec Sydney
+  const contacts = contactEdits([
+    { recordId: "c1", changedAt: at }, { recordId: "c1", changedAt: new Date(at.getTime() + 200) }, // one add = several rows
+    { recordId: "c2", changedAt: new Date(at.getTime() + 60_000) },
+    { recordId: "gone", changedAt: at }, // a contact we can't find: no line
+  ], new Map([["c1", { projectId: "p1", name: "Myers" }], ["c2", { projectId: "p2", name: "Bravo" }]]));
+  assert.deepEqual(contacts.map((c) => [c.date, c.action, c.detail]), [["2026-12-10", "PROJECT_EDIT", "Myers: contacts"], ["2026-12-10", "PROJECT_EDIT", "Bravo: contacts"]]);
+  assert.equal(siteOf("PROJECT_EDIT", contacts[0].detail), "Myers");
+  const closes = dayCloseEdits([
+    { recordId: "d1", changedAt: at }, { recordId: "d1", changedAt: new Date(at.getTime() + 100) }, { recordId: "d1", changedAt: new Date(at.getTime() + 300) },
+    { recordId: "nope", changedAt: at },
+  ], new Map([["d1", "2026-12-08"]]));
+  assert.deepEqual(closes.map((c) => [c.date, c.action, c.detail]), [["2026-12-08", "DAY_CLOSE", "Closed the day"]], "one line a close, under the closed day");
+  assert.equal(siteOf("DAY_CLOSE", closes[0].detail), null);
+  assert.equal(listLine(closes[0] as Edit), "10:30am Closed the day");
+  const t = alertText("FIRST", "Alex Smith", "2026-12-08", closes as Edit[]);
+  assert.ok(t.title === "Alex is changing the board for Tue 8 Dec" && assertNoMoney(t.title + t.body), t.title);
 });

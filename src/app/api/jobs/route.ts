@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { guardOrCoordinator, getCurrentUser } from "@/lib/auth";
-import { boardViewRole, coordinatorJobWrite } from "@/lib/coordinatorBoard";
+import { boardViewRole, coordinatorJobWrite, cutBoardReply } from "@/lib/coordinatorBoard";
 import { withErrorHandling } from "@/lib/apiHandler";
+import { coordinatorCut } from "@/lib/coordinatorView";
 import { liveJobFields } from "@/lib/jobs";
 import { sanitizeJobs } from "@/lib/serializeResource";
 import { todaySydney } from "@/lib/today";
@@ -39,6 +40,7 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
   });
 
   sanitizeJobs(jobs, boardViewRole(user?.role ?? null));
+  if (user?.role === "COORDINATOR") cutBoardReply(jobs); // AB-008: no contact details / free text on his resources
 
   // Who signed in to fill each labour hire tile (lib/labourHireMatch.ts) -
   // names only, shown on the tile.
@@ -89,5 +91,5 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
     if ("error" in ok) return NextResponse.json({ error: ok.error }, { status: ok.status });
     body = ok.body;
   }
-  return createJob(user, body);
+  return coordinatorCut(await createJob(user, body), user?.role); // AB-008
 });

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { guardOrCoordinator, getCurrentUser } from "@/lib/auth";
-import { boardViewRole } from "@/lib/coordinatorBoard";
+import { boardViewRole, cutBoardReply } from "@/lib/coordinatorBoard";
 import { withErrorHandling } from "@/lib/apiHandler";
 import { liveJobFields } from "@/lib/jobs";
 import { sanitizeJobs } from "@/lib/serializeResource";
@@ -26,6 +26,7 @@ export const GET = withErrorHandling(async () => {
   });
 
   sanitizeJobs(jobs, boardViewRole(user?.role ?? null));
+  if (user?.role === "COORDINATOR") cutBoardReply(jobs); // AB-008: no contact details / free text on his resources
 
   const out = jobs.map(({ project, ...j }) => ({
     ...j,

@@ -9,7 +9,7 @@ import RegionalToggle from "@/components/RegionalToggle";
 import HistoryButton from "@/components/HistoryButton";
 import { useAuth } from "@/components/AuthProvider";
 import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
-import { PROJECT_FORM_FIELDS } from "@/lib/projectFormFields";
+import { projectFormFieldsFor } from "@/lib/projectFormFields";
 import { fmtDay } from "@/lib/dates";
 import { isOfficeContact } from "@/lib/resource";
 import {
@@ -524,7 +524,7 @@ export default function ProjectFilePage({ params: paramsP }: { params: Promise<{
 
   async function saveDetails(values: Record<string, any>) {
     if (!project) return;
-    const body = Object.fromEntries(PROJECT_FORM_FIELDS.map((f) => [f.key, values[f.key]]));
+    const body = Object.fromEntries(projectFormFieldsFor(coordinatorOnly).map((f) => [f.key, values[f.key]]));
     const res = await patchProject(project.id, body);
     if (!res.ok) throw new Error(await serverErrorMessage(res, "Save failed"));
     const saved = await res.json().catch(() => null);
@@ -701,7 +701,7 @@ export default function ProjectFilePage({ params: paramsP }: { params: Promise<{
       {editingDetails && (
         <FormModal
           title="Edit project details"
-          fields={PROJECT_FORM_FIELDS}
+          fields={projectFormFieldsFor(coordinatorOnly)}
           initial={project as any}
           onSave={saveDetails}
           onClose={() => setEditingDetails(false)}

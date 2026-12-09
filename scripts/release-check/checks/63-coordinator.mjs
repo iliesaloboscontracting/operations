@@ -65,10 +65,25 @@ export default {
     const keys = (rows) => [...new Set((Array.isArray(rows) ? rows : []).flatMap((r) => Object.keys(r ?? {})))].sort().join(",");
     const [mProj, cProj] = [await look("/api/projects", "MANAGER"), await look("/api/projects")];
     t.ok(keys(cProj.body) === keys(mProj.body) && /contractValue/.test(keys(cProj.body)), "projects: his list is a Manager's - contract values included", `${keys(cProj.body)} | ${keys(mProj.body)}`);
+    // AB-008 (Ilies approved 10 Dec 2026): a Manager's shape, less every resource's phone, email, notes, tickets and agency.
+    const CUT = ["phone", "email", "notes", "tickets", "agency"];
+    const cutRes = (r) => { if (r && typeof r === "object") for (const k of CUT) delete r[k]; return r; };
+    const cutDeep = (v) => { if (Array.isArray(v)) v.forEach(cutDeep); else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { if (k === "resource") cutRes(x); cutDeep(x); } return v; };
+    const resIn = (v, out = []) => { if (Array.isArray(v)) v.forEach((x) => resIn(x, out)); else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { if (k === "resource" && x && typeof x === "object") out.push(x); resIn(x, out); } return out; };
+    const noContact = (list) => list.length > 0 && list.every((r) => CUT.every((k) => !(k in r)));
     const [mPool, cPool] = [await look("/api/resources", "MANAGER"), await look("/api/resources")];
-    t.ok(cPool.text === mPool.text && cPool.text.length > 2, "board: his Yard pool is exactly a Manager's (rates included, no pay fields - an Admin's)");
+    t.ok(Array.isArray(mPool.body) && mPool.body.some((r) => "phone" in r), "board: a Manager's pool carries contact fields (so the cut below means something)");
+    t.ok(cPool.text.length > 2 && cPool.text === JSON.stringify((mPool.body ?? []).map(cutRes)), "board: his Yard pool is a Manager's (rates included, no pay fields) less contact details (AB-008)");
+    t.ok(noContact(Array.isArray(cPool.body) ? cPool.body : []), "AB-008: no phone / email / notes / tickets / agency in his /api/resources");
+    const cPeople = await look("/api/resources?type=PERSONNEL");
+    t.ok(noContact(Array.isArray(cPeople.body) ? cPeople.body : []), "AB-008: no phone / email / notes / tickets / agency in his /api/resources?type=PERSONNEL");
     const [mJobs, cJobs] = [await look(`/api/jobs?date=${q.date}`, "MANAGER"), await look(`/api/jobs?date=${q.date}`)];
-    t.ok(cJobs.text === mJobs.text, "board: today's jobs are exactly a Manager's");
+    t.ok(cJobs.text === JSON.stringify(cutDeep(mJobs.body)), "board: today's jobs are a Manager's less contact details (AB-008)");
+    const jobRes = resIn(cJobs.body);
+    t.ok(jobRes.length === 0 || noContact(jobRes), "AB-008: no phone / email / notes / tickets / agency on his /api/jobs allocations", `${jobRes.length} allocations`);
+    const cDone = await look("/api/jobs/completed");
+    const doneRes = resIn(cDone.body);
+    t.ok(doneRes.length === 0 || noContact(doneRes), "AB-008: none on /api/jobs/completed either", `${doneRes.length} allocations`);
     const st = (await read("/api/documents/status")).body;
     t.ok(st && st.canRefresh === false && st.unreadable === undefined, "documents: no Refresh now, no Admin detail");
     t.status(await send("POST", "/api/documents/refresh"), 403, "documents: Refresh now refused");
@@ -110,7 +125,19 @@ export default {
       t.status(np, 201, "projects: he adds one with a contract value, job and quote numbers (as a Manager)");
       const pid = np.body?.id;
       t.ok(np.body?.contractValue === 5000, "projects: his reply is a Manager's (the contract value shows)");
-      t.status(await send("POST", "/api/projects", { name: `RC coord break ${tag}`, unpaidBreakMinutes: 45 }), 403, "projects: an unpaid meal break refused (it changes people's hours)");
+      // AB-006 (Ilies approved 10 Dec 2026): a new project of his takes the default 30 - absent or exactly 30, nothing else.
+      for (const v of [45, null, ""]) t.status(await send("POST", "/api/projects", { name: `RC coord break ${tag}`, unpaidBreakMinutes: v }), 403, `projects: an unpaid meal break of ${JSON.stringify(v)} refused (it changes people's hours)`);
+      if (pid) t.ok((await c.db.project.findUnique({ where: { id: pid }, select: { unpaidBreakMinutes: true } }))?.unpaidBreakMinutes === 30, "AB-006: his project with no break sent has the default 30");
+      const p30 = await act("POST", "/api/projects", { name: `RC coord break30 ${tag}`, unpaidBreakMinutes: 30 });
+      t.status(p30, 201, "AB-006: a new project with exactly 30 is fine");
+      if (p30.body?.id) {
+        t.ok((await c.db.project.findUnique({ where: { id: p30.body.id }, select: { unpaidBreakMinutes: true } }))?.unpaidBreakMinutes === 30, "AB-006: stored as 30");
+        await c.patch(`/api/projects/${p30.body.id}`, "MANAGER", { archived: true });
+      }
+      const m45 = await c.post("/api/projects", "MANAGER", { name: `RC mgr break45 ${tag}`, unpaidBreakMinutes: 45 });
+      const m45b = await m45.json().catch(() => null);
+      t.status(m45, 201, "AB-006: a Manager adds a project with a 45-minute break (unchanged)");
+      if (m45b?.id) await c.patch(`/api/projects/${m45b.id}`, "MANAGER", { archived: true });
       t.status(await send("POST", "/api/projects", { name: `RC coord archived ${tag}`, archived: true }), 403, "projects: adding an archived project refused");
       if (pid) {
         const hist = await c.db.recordChange.findMany({ where: { model: "Project", recordId: pid }, select: { field: true, changedById: true, source: true } });
@@ -166,9 +193,22 @@ export default {
           const loose = await act("POST", "/api/jobs", { title: `RC loose ${tag}`, date: D, shift: "DAY", status: "ACTIVE", dateCheckNote: "release check" });
           if (t.status(loose, 201, "board: a loose job (no project)") && loose.body?.id)
             t.status(await act("POST", `/api/jobs/${loose.body.id}/merge-into`, { targetJobId: jid, reason: "Release check merge" }), 200, "board: he merges a loose job into its project's job");
+          // AB-007 option B (Ilies approved 10 Dec 2026): a loose job WITH sign-ins - its hours would take the project's break.
+          const loose3 = await act("POST", "/api/jobs", { title: `RC loose c ${tag}`, date: D, shift: "DAY", status: "ACTIVE", dateCheckNote: "release check" });
+          if (t.status(loose3, 201, "board: a loose job to sign someone in on") && loose3.body?.id) {
+            const sa = await c.db.siteAttendance.create({ data: { jobId: loose3.body.id, date: D, workerName: "RC Worker", company: "RC Hire", signInAt: new Date(`${D}T20:00:00.000Z`), signInMethod: "MANUAL", allocated: false } });
+            const MSG = "Sign-ins on this job - their hours would change; a Manager attaches it.";
+            const mr = await act("POST", `/api/jobs/${loose3.body.id}/merge-into`, { targetJobId: jid, reason: "Release check merge" });
+            t.ok(mr.status === 409 && mr.body?.error === MSG, "AB-007: his merge of a loose job with sign-ins is refused (409, the message)", JSON.stringify([mr.status, mr.body]));
+            const ar = await act("PATCH", `/api/jobs/${loose3.body.id}`, { projectId: pid });
+            t.ok(ar.status === 409 && ar.body?.error === MSG, "AB-007: his attach of a loose job with sign-ins is refused (409, the message)", JSON.stringify([ar.status, ar.body]));
+            t.ok((await c.db.siteAttendance.findUnique({ where: { id: sa.id }, select: { jobId: true } }))?.jobId === loose3.body.id, "AB-007: nothing moved");
+            t.status(await c.post(`/api/jobs/${loose3.body.id}/merge-into`, "MANAGER", { targetJobId: jid, reason: "Release check merge (Manager)" }), 200, "AB-007: a Manager merges it (unchanged)");
+            await c.db.siteAttendance.delete({ where: { id: sa.id } }); // the copy only - the job is cancelled below
+          }
           const loose2 = await act("POST", "/api/jobs", { title: `RC loose b ${tag}`, date: plusDays(43), shift: "NIGHT", status: "ACTIVE", dateCheckNote: "release check" });
           if (t.status(loose2, 201, "board: another loose job") && loose2.body?.id) {
-            t.status(await act("PATCH", `/api/jobs/${loose2.body.id}`, { projectId: pid }), 200, "board: he attaches it to a project");
+            t.status(await act("PATCH", `/api/jobs/${loose2.body.id}`, { projectId: pid }), 200, "board: he attaches it to a project (no sign-ins - AB-007 allows it)");
             t.status(await act("PATCH", `/api/jobs/${loose2.body.id}`, { status: "COMPLETED" }), 200, "board: marked Completed");
             t.status(await act("DELETE", `/api/jobs/${loose2.body.id}`, { reason: "Release check" }), 200, "board: he cancels a Completed job (kept, with the reason)");
           }
@@ -187,6 +227,11 @@ export default {
       let DC = plusDays(61);
       while ((await c.db.dayClose.findUnique({ where: { date: DC }, select: { status: true } }))?.status === "CLOSED") DC = plusDays(Number((Date.parse(DC) - Date.parse(c.today)) / 86_400_000) + 1);
       t.status(await act("POST", "/api/day-close", { date: DC, action: "close" }), 200, "Day Review: he closes a day");
+      // AB-009 (Ilies approved 10 Dec 2026): his day close is on the owner's strip under that day.
+      if (U.OWNER) {
+        const ds = await c.json(`/api/board/coordinator-changes?date=${DC}`, "OWNER");
+        t.ok(ds.status === 200 && (ds.body?.changes ?? []).some((r) => r.lines.some((l) => /Closed the day$/.test(l))), "AB-009: the owner's strip for that day shows his 'Closed the day'", JSON.stringify(ds.body)?.slice(0, 300));
+      }
       t.status(await send("POST", "/api/day-close", { date: DC, action: "reopen", reason: "rc" }), 403, "Day Review: re-opening a closed day refused (an Admin's)");
       t.status(await send("POST", "/api/jobs/clear", { date: DC }), 409, "clear: a closed day refused for him");
       t.status(await c.post("/api/day-close", "ADMIN", { date: DC, action: "reopen", reason: "Release check clean-up" }), 200, "an Admin re-opens it (clean-up)");
@@ -424,6 +469,8 @@ export default {
         const renameAt = new Date();
         const ap = await act("POST", "/api/projects", { name: `RC alert project ${tag}`, status: "ACTIVE" });
         t.status(ap, 201, "AB-002: the coordinator adds a project");
+        // AB-009: his contact add on a project counts too ("<project>: contacts" under today).
+        if (ap.body?.id) t.status(await act("POST", `/api/projects/${ap.body.id}/contacts`, { name: "RC Contact", company: "RC Builders", role: "Site manager" }), 201, "AB-009: the coordinator adds a project contact");
         const todayKey = `${U.COORDINATOR.id}|${c.today}`;
         const laterAll = tick(11);
         const later = mineOnly(laterAll);
@@ -441,6 +488,8 @@ export default {
         const ps = await c.json(`/api/board/coordinator-changes?date=${c.today}`, "OWNER");
         t.ok(ps.status === 200 && (ps.body?.changes ?? []).some((r) => r.lines.some((l) => l.includes(`RC alert project ${tag}`))) && noMoney(JSON.stringify(ps.body ?? {})), "AB-002: today's strip lists his project change, money-free", JSON.stringify(ps.body)?.slice(0, 300));
         t.ok(/no-store/.test((await c.get(`/api/board/coordinator-changes?date=${c.today}`, "OWNER")).headers.get("cache-control") ?? ""), "AB-005: the strip is never cached (no-store)");
+        t.ok((ps.body?.changes ?? []).some((r) => r.lines.some((l) => l.endsWith(`RC alert project ${tag}: contacts`))), "AB-009: today's strip lists his contact add ('<project>: contacts' - no contact details)", JSON.stringify(ps.body)?.slice(0, 400));
+        t.ok(!JSON.stringify(ps.body ?? {}).includes("RC Contact"), "AB-009: the contact's own details are not on the strip");
         if (ap.body?.id) t.status(await c.patch(`/api/projects/${ap.body.id}`, "MANAGER", { archived: true }), 200, "a Manager archives the test project (clean-up)");
         t.ok(later.every((x) => noMoney(x.title + x.body)), "batching: the alert's words carry no dollar figure");
         const after = await markers(U.COORDINATOR.id);

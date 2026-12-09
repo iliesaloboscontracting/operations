@@ -10,7 +10,8 @@
 //    and the Yard / test projects keep their names;
 //  - never archiving (or un-archiving) a project, and an archived project stays a Manager's (403);
 //  - never the project's unpaid meal break - it changes people's hours (sign-in hours are worked out with it): a change
-//    is 403, the same value sent back is fine.
+//    is 403, the same value sent back is fine. AB-006 (Ilies approved 10 Dec 2026): a NEW project is compared with the
+//    schema default 30 - absent or exactly 30 is fine, null / "" / anything else 403.
 // The walls kept elsewhere (each route's own guard): the day sheet and its email list, Day Review hours, sign-ins and
 // their times, timesheets, travel, the registers (rates, pay), deleting / archiving, re-opening a closed day, the board
 // assistant and the Operations Assistant.
@@ -29,6 +30,8 @@ export const NOT_A_SITE_JOB = "That name is kept for the Yard or a test job - us
 
 export type StoredProject = { name: unknown; archived?: unknown; unpaidBreakMinutes?: unknown };
 
+// AB-006: a new project's break is the schema default (prisma/schema.prisma Project.unpaidBreakMinutes @default(30)).
+export const NEW_PROJECT_BREAK = 30;
 // The unpaid break as the project rules read it (lib/pickProject.ts): blank / null = none, else a number.
 const breakOf = (v: unknown): number | null => (v === "" || v === null || v === undefined ? null : Number(v));
 
@@ -41,7 +44,7 @@ export function coordinatorProjectWrite(body: unknown, existing: StoredProject |
   // The same value sent back (the project form sends every field) is not an archive.
   if ("archived" in b && b.archived !== (existing ? existing.archived === true : false)) return { error: ARCHIVE_REFUSED, status: 403 };
   if ("unpaidBreakMinutes" in b) {
-    const was = existing ? breakOf(existing.unpaidBreakMinutes) : null;
+    const was = existing ? breakOf(existing.unpaidBreakMinutes) : NEW_PROJECT_BREAK;
     const now = breakOf(b.unpaidBreakMinutes);
     if (now !== was) return { error: BREAK_REFUSED, status: 403 };
   }
@@ -76,3 +79,33 @@ export function boardViewRole<R extends string | null | undefined>(role: R): R |
   return role === "COORDINATOR" ? "MANAGER" : role;
 }
 export const seesProjectMoney = (role: string | null | undefined) => role === "ADMIN" || role === "MANAGER" || role === "COORDINATOR";
+
+// AB-007 option B (Ilies approved 10 Dec 2026): a job's sign-in hours take its project's unpaid break (no project = none -
+// lib/dayHoursStore.ts breakOf), so attaching a job to a project or merging it into a project's job can change hours
+// already signed. For the coordinator only: refused (409) when the job has sign-ins (not removed) and the break would
+// differ. Managers unchanged.
+export const ATTACH_HOURS_REFUSED = "Sign-ins on this job - their hours would change; a Manager attaches it.";
+const effectiveBreak = (v: number | null | undefined) => v ?? 0;
+export function attachChangesHours(signIns: number, currentBreak: number | null | undefined, newBreak: number | null | undefined): boolean {
+  return signIns > 0 && effectiveBreak(currentBreak) !== effectiveBreak(newBreak);
+}
+
+// AB-008 (Ilies approved 10 Dec 2026): the board and project replies are a Manager's for him (money included), but a
+// person's contact details and the free-text fields stay off: phone, email, notes, tickets, agency are taken off every
+// resource he gets in those replies (the pool, the jobs' allocations, the Completed page, the board's write replies).
+// The Hire page's own shape (lib/coordinatorHire.ts, type=HIRE) is unchanged - he works hire there.
+export const COORDINATOR_RESOURCE_CUT = ["phone", "email", "notes", "tickets", "agency"] as const;
+export function cutResourceForCoordinator<T>(r: T): T {
+  if (r && typeof r === "object" && !Array.isArray(r)) for (const k of COORDINATOR_RESOURCE_CUT) delete (r as Record<string, unknown>)[k];
+  return r;
+}
+// Any reply shape: every object under a `resource` key (a job's allocations, an allocation reply) is cut. Mutates.
+export function cutBoardReply<T>(v: T, depth = 0): T {
+  if (depth > 8 || !v || typeof v !== "object") return v;
+  if (Array.isArray(v)) { for (const x of v) cutBoardReply(x, depth + 1); return v; }
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    if (k === "resource") cutResourceForCoordinator(x);
+    cutBoardReply(x, depth + 1);
+  }
+  return v;
+}

@@ -29,3 +29,9 @@ export const PROJECT_FORM_FIELDS: FieldDef[] = [
   { key: "unpaidBreakMinutes", label: "Unpaid meal break (minutes)", type: "number", placeholder: "30" },
   { key: "notes", label: "Notes (internal)", type: "textarea" },
 ];
+
+// AB-006 (Ilies approved 10 Dec 2026): the unpaid meal break changes people's hours, so the coordinator's project forms
+// leave it out - a new project of his takes the schema's 30 minutes, an existing one keeps its own (the server refuses
+// any other value from him: lib/coordinatorBoard.ts coordinatorProjectWrite).
+export const projectFormFieldsFor = (coordinator: boolean): FieldDef[] =>
+  coordinator ? PROJECT_FORM_FIELDS.filter((f) => f.key !== "unpaidBreakMinutes") : PROJECT_FORM_FIELDS;
