@@ -475,7 +475,12 @@ business, without becoming unnecessarily complicated.
   Supplier invoices (`InvoicedCost`) are entered on Tracking → project →
   "Add invoice" (Manager+, `/api/invoiced-costs`, rules in
   `src/lib/invoicedCosts.ts`; since 24 Oct 2026 — before that only by
-  approved scripts). A plant-hire invoice linked to a hire-register item and
+  approved scripts). Categories: PLANT_HIRE, LABOUR_HIRE, TIP_FEES, MATERIALS and
+  SUBCONTRACT (10 Dec 2026, Ilies: "add a subcontractor category" - its own
+  "Subcontractors" line on Tracking, the job page, the cost chart and the
+  Directors' trend). Tip invoices match site dockets whose number carries the
+  weighbridge ticket suffix (BMW...-1, ...-MET.0, WB.../1 - `docketBase` in
+  `lib/receipts/tipCosts.ts`). A plant-hire invoice linked to a hire-register item and
   period takes those days out of the item's estimate (`hireEstimate`), so
   invoice and estimate are never both counted.
   **Upload limits** (2 Nov 2026, Ilies: "yes queue those two"; `src/lib/uploadLimits.ts`): Next cuts any request body
@@ -650,6 +655,15 @@ business, without becoming unnecessarily complicated.
   Directors see commercial kinds only. Undo = a new proposal. A supervisor's
   hire-check "still needed until about <date>" makes a System proposal.
   Kill switch `CONTROLLED_CHANGES=off`.
+  **Contract values come from what's in writing** (10 Dec 2026, Ilies: "let's not put this before the directors
+  ... it's just time consuming ... all of the values are going to come from what's in writing via email,
+  subcontractor agreements and etc."): contract values are no longer proposed to the directors. They are set
+  straight on the project from written client evidence only - a contract / subcontract, letter of award or intent,
+  signed quote, the builder's payment schedule or approved claim, or the client's written approval of a variation
+  (approved variations only; unapproved / disputed ones are named in the note, never added). The project's
+  contract value note cites the document, sender and date; every change goes in the change log. Nothing firm in
+  writing = leave it and tell Ilies. The PROJECT_CONTRACT_VALUE proposal kind and its DIRECTOR approvers stay in
+  the code (unused for now).
   **Admin kinds** (live 29 Oct 2026, Ilies "option 2"; `adminRules.ts`, `adminStore.ts`,
   design `docs/lci/ADMIN-CHANGE-KINDS-DESIGN.md`): TIP_RATE_ADD / RETIRE,
   INVOICED_COST_REMOVE, RESOURCE_RATE, RESOURCE_ENGAGEMENT, WORKER_TICKET, COMPLIANCE_DOC -
