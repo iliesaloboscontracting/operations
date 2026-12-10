@@ -29,6 +29,7 @@ export const COST_CATEGORIES = [
   { key: "labourHire", label: "Labour hire", color: "#ec4899" },
   { key: "tipFees", label: "Tip fees", color: "#06b6d4" },
   { key: "materials", label: "Materials", color: "#8b5cf6" },
+  { key: "subcontract", label: "Subcontractors", color: "#64748b" },
   { key: "ownCrew", label: "Own crew", color: "#ef4444" },
 ] as const;
 

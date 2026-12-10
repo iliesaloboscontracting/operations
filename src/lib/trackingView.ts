@@ -14,6 +14,7 @@ export const CAT_LABELS: { key: CostCatKey; label: string }[] = [
   { key: "trucks", label: "Trucks" },
   { key: "tipFees", label: "Tip fees" },
   { key: "materials", label: "Materials" },
+  { key: "subcontract", label: "Subcontractors" },
 ];
 export function categoryRows(cat: Partial<Record<CostCatKey, number>>) {
   return CAT_LABELS.map((c) => ({ key: c.key, label: c.label, amount: cat[c.key] ?? 0 }))

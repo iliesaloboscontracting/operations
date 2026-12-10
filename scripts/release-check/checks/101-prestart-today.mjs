@@ -253,7 +253,7 @@ export default {
       t.ok(!block("DIRECTORS").includes("PRESTARTS_HREF") && !block("ACCOUNTS").includes("PRESTARTS_HREF"), "the Directors and Accounts screens don't");
       t.ok(/i\.href !== PRESTARTS_HREF/.test(nav) && /\|\| canEdit\)/.test(nav), "on the Operations screen it's in the Managers / Admins-only list (a Viewer never sees it)");
       t.ok(/q\.get\("tab"\) === "checks"/.test(faults) && /q\.get\("date"\)/.test(faults) && /tab: "faults" \| "checks"/.test(faults), "the Faults page honours ?tab=checks and ?date= (Faults stays the default)");
-      t.ok(/<PrestartToday enabled=\{canEdit\} \/>/.test(board), "the board shows the card to Managers and Admins only");
+      t.ok(/<PrestartToday enabled=\{canEdit(?:Board)?\} \/>/.test(board), "the board shows the card to Managers and Admins only (canEditBoard - plus the coordinator's board since 10 Dec)");
     }
     const page = await c.text(`/faults?tab=checks&date=${c.today}`, "ADMIN");
     t.ok(page.status === 200, "/faults?tab=checks loads for an Admin", page.status);

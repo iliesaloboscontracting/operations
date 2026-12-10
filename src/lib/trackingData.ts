@@ -16,7 +16,7 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 
 // Invoice category -> the page's cost category (same mapping as the chart).
 const INVOICE_CAT: Record<string, CostCatKey> = {
-  LABOUR_HIRE: "labourHire", PLANT_HIRE: "hire", TIP_FEES: "tipFees", MATERIALS: "materials",
+  LABOUR_HIRE: "labourHire", PLANT_HIRE: "hire", TIP_FEES: "tipFees", MATERIALS: "materials", SUBCONTRACT: "subcontract",
 };
 
 // Job health against the contract value (redesign, 24 Oct 2026). Thresholds
