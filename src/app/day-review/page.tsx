@@ -11,6 +11,7 @@ import { DayReviewDTO, DayReviewJobDTO, DayReviewRowDTO, ResourceDTO, SignInSumm
 import { ChevronDown, ChevronRight, Lock, NotebookPen, Plus, TriangleAlert, Unlock, X } from "lucide-react";
 import SiteLogPanel from "@/components/dayReview/SiteLogPanel";
 import RecostDays from "@/components/dayReview/RecostDays";
+import ReopenDays from "@/components/dayReview/ReopenDays";
 import type { DayReviewLogSummaryDTO, DayReviewSiteLogsDTO } from "@/lib/dailyLog/types";
 import type { DayDocketsDTO } from "@/lib/receipts/indicatorStore";
 
@@ -398,7 +399,12 @@ export default function DayReviewPage() {
           onChange={(e) => setDate(e.target.value)}
           className="rounded-md border border-edge bg-panel2 px-2 py-1 text-sm text-gray-200"
         />
-        {isAdmin && <RecostDays defaultTo={date} onDone={load} />}
+        {isAdmin && (
+          <div className="flex flex-wrap items-start gap-2">
+            <RecostDays defaultTo={date} onDone={load} />
+            <ReopenDays onDone={load} />
+          </div>
+        )}
       </div>
 
       {data && (
