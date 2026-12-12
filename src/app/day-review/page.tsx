@@ -421,7 +421,7 @@ export default function DayReviewPage() {
             <div className="text-[11px] text-gray-500">
               {closed
                 ? `Closed by ${data.dayClose.closedBy ?? "—"}${data.dayClose.reopenedAt ? ` · last re-opened by ${data.dayClose.reopenedBy}: "${data.dayClose.reopenReason}"` : ""}`
-                : "Still editable - close it once the day's actuals are locked in"}
+                : `Still editable - close it once the day's actuals are locked in${data.dayClose.reopenedAt ? ` · re-opened by ${data.dayClose.reopenedBy} ${new Date(data.dayClose.reopenedAt).toLocaleString("en-AU", { timeZone: "Australia/Sydney", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })}: "${data.dayClose.reopenReason}"` : ""}`}
             </div>
           </div>
           {(data.uncostedCount > 0 || data.unconfirmedCount > 0) && (

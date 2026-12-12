@@ -22,10 +22,11 @@ test("a link's list only keeps real days, once each, in order, capped", () => {
   assert.equal(reopenDatesFromLink(many).length, REOPEN_MAX_DAYS);
 });
 
-test("one copy of the rule: both routes go through lib/dayReopen, and several days are Admin only", () => {
+test("one copy of the rule: both routes go through lib/dayReopen; several days are an Admin's, or Operations AI's on Ilies's word", () => {
   const several = readFileSync("src/app/api/day-close/reopen/route.ts", "utf8"), one = readFileSync("src/app/api/day-close/route.ts", "utf8");
   assert.match(one, /reopenDay\(tx, date, reason, user\)/);
   assert.doesNotMatch(one, /supersedeDayCosts/);
-  assert.ok(several.indexOf('guard("ADMIN")') > 0 && several.indexOf('guard("ADMIN")') < several.indexOf("req.json()"), "refused before the body is read");
-  assert.match(several, /user\.role !== "ADMIN"/);
+  const wall = several.indexOf('user.role !== "ADMIN" && !agent');
+  assert.ok(wall > several.indexOf('guard("MANAGER")') && wall < several.indexOf("req.json()"), "refused before the body is read");
+  assert.match(one, /user\?\.role !== "ADMIN"/); // the single-day button stays an Admin's
 });
