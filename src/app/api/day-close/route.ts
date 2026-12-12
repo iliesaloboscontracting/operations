@@ -5,6 +5,7 @@ import { withErrorHandling } from "@/lib/apiHandler";
 import { dayFingerprint, planDayCosts, writeDayCosts } from "@/lib/dayClose";
 import { reopenDay } from "@/lib/dayReopen";
 import { recordChanges, writeLock } from "@/lib/history/store";
+import { isAgentLogin } from "@/lib/people/agent";
 
 // GET /api/day-close?date=YYYY-MM-DD -> that date's close status (OPEN if no row)
 export const GET = withErrorHandling(async (req: NextRequest) => {
@@ -35,7 +36,8 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
   }
 
   if (action === "reopen") {
-    if (user?.role !== "ADMIN") {
+    // Operations AI never uses this button, whatever its role: /api/day-close/reopen, on Ilies's word (AR-005).
+    if (user?.role !== "ADMIN" || isAgentLogin(user.email)) {
       return NextResponse.json({ error: "Only an Admin can re-open a closed day" }, { status: 403 });
     }
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
