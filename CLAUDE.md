@@ -506,6 +506,11 @@ business, without becoming unnecessarily complicated.
   labour hire, booked board days, hire to its finish) - not a cost-to-complete.
   Its maths lives in `src/lib/trackingData.ts` (`loadTracking()`), shared
   with the Directors overview - `/api/tracking` is a thin wrapper.
+- **Re-open several days** (12 Dec 2026, Ilies: "yes build it and deploy once it passes"; `src/lib/dayReopen.ts`,
+  `reopenInput.ts`): Day Review, beside re-cost - an **Admin** (never a Manager, the coordinator or Operations AI) picks
+  up to 31 closed days, gives one reason and re-opens them all or none (`POST /api/day-close/reopen`); each day keeps the
+  same record as a single re-open. `/day-review?reopen=2026-11-03,2026-11-04` pre-fills the days - it never re-opens by
+  itself. Release check `126-reopen-days`. Security findings RD-001..RD-007 (Low / Info) wait on Ilies.
 - **Director Insights** (`/directors`, Phase 1, 2026-10-24; plan and KPI
   dictionary in `director-insights-plan/`): a company overview for the
   directors - needs-attention list, cost vs contract value, workload, crew
