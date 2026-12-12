@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { guardOrCoordinator, getCurrentUser } from "@/lib/auth";
 import { withErrorHandling } from "@/lib/apiHandler";
-import { dayFingerprint, planDayCosts, supersedeDayCosts, writeDayCosts } from "@/lib/dayClose";
+import { dayFingerprint, planDayCosts, writeDayCosts } from "@/lib/dayClose";
+import { reopenDay } from "@/lib/dayReopen";
 import { recordChanges, writeLock } from "@/lib/history/store";
 
 // GET /api/day-close?date=YYYY-MM-DD -> that date's close status (OPEN if no row)
@@ -44,15 +45,7 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
     // ledger is marked superseded (kept, never deleted) so the date goes back to live costing - one transaction.
     const close = await prisma.$transaction(async (tx) => {
       await writeLock(tx);
-      const before = await tx.dayClose.findUnique({ where: { date } });
-      const row = await tx.dayClose.upsert({
-        where: { date },
-        create: { date, status: "OPEN", reopenedBy: user.name, reopenedAt: new Date(), reopenReason: reason },
-        update: { status: "OPEN", reopenedBy: user.name, reopenedAt: new Date(), reopenReason: reason },
-      });
-      await recordChanges(tx, "DayClose", row.id, before, row, { by: user, source: "Re-open day", reason }, ["status", "reopenedBy", "reopenedAt", "reopenReason"]);
-      await supersedeDayCosts(tx, date, `Re-opened by ${user.name}`);
-      return row;
+      return reopenDay(tx, date, reason, user); // lib/dayReopen.ts - "Re-open several days" runs the same
     });
     return NextResponse.json(close);
   }
