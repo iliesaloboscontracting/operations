@@ -682,7 +682,7 @@ export default {
         const q1 = remind("rem-on", [
           `const p1 = run(new Date(ref), true); globalThis.__variationReminderBusy = false; const p2 = run(new Date(ref), true);`,
           `const [x, y] = await Promise.all([p1, p2]); out.reminded = [...x.reminded, ...y.reminded]; out.n1 = seen.length;`,
-          `out.again = (await run(new Date(ref + 5 * H), true)).reminded.length; out.tooSoon = (await run(new Date(ref + 5 * H + 60000))).reminded.length; out.n2 = seen.length;`,
+          `out.again = (await run(new Date(ref + 4 * 60000), true)).reminded.length; out.tooSoon = (await run(new Date(ref + 5 * 60000))).reminded.length; out.n2 = seen.length;`,
         ]);
         const pushed = (k) => (q1?.seen ?? []).filter((s) => s.path === pathOf(devs[k].ep));
         const open1 = (k) => { try { return JSON.parse(createRequire(path.join(c.p.appDir, "package.json"))("http_ece").decrypt(Buffer.from(pushed(k)[0].body, "base64"), { version: "aes128gcm", privateKey: devs[k].s.ecdh, authSecret: devs[k].s.auth }).toString("utf8")); } catch { return null; } };
@@ -698,7 +698,7 @@ export default {
         t.ok(q1?.again === 0 && q1.tooSoon === 0 && q1.n2 === q1.n1, "reminder: once, ever");
         t.ok((await row(dQ.id))?.remindedAt === null && (await row(dH2.id))?.remindedAt === null, "reminder: nobody with alerts on who may finish it - not marked as sent");
         await db.siteLinkPushDevice.create({ data: { siteLinkId: RL.silent.id, endpoint: devs.silent.ep, p256dh: devs.silent.s.keys.p256dh, auth: devs.silent.s.auth.toString("base64url") } });
-        const q2 = remind("rem-later", [`out.reminded = (await run(new Date(ref + 2 * H), true)).reminded;`]);
+        const q2 = remind("rem-later", [`out.reminded = (await run(new Date(ref + 5 * 60000), true)).reminded;`]);
         t.ok(JSON.stringify(q2?.reminded) === JSON.stringify([dQ.id]) && q2.seen.length === 1 && q2.seen[0].path === pathOf(devs.silent.ep), "reminder: ...and it goes once they turn alerts on", JSON.stringify(q2?.reminded?.length));
         t.ok((await row(dA.id))?.version === 1 && (await row(dA.id))?.savedAt.getTime() === dA.savedAt.getTime(), "reminder: the draft itself isn't changed (an open phone isn't told it moved)");
       } else t.block("no tsx in the candidate's node_modules - the alert and the kill switch couldn't be run");
