@@ -160,8 +160,9 @@ export default function VariationDocketPage({ params: paramsP }: { params: Promi
           <StatusPanel d={d} onChanged={load} />
           <div className="rounded-xl border border-edge bg-panel p-4 text-xs text-gray-400">
             <p>Sent {when(d.signedAt)} from {d.linkKind === "HANDOVER" ? "a hand-over link" : "the supervisor's link"} by {d.lobosName}.</p>
-            {/* On the screen only, never printed (VDR-005). */}
+            {/* On the screen only, never printed (VDR-005, VDR-007). */}
             {d.draftStartedBy && <p className="mt-1">The draft was started by {d.draftStartedBy}.</p>}
+            {d.jobNote && <p className="mt-1 text-amber-300">{d.jobNote}</p>}
             <p className="mt-1">A signed docket can&apos;t be changed. A correction comes in as a new docket that says which one it replaces.</p>
             {d.replacesId && <p className="mt-1"><Link className="text-brand-300 hover:underline" href={`/variations/${d.replacesId}`}>Open {d.replaces}</Link></p>}
             {/* VD-001: every correction of this docket, oldest first. */}

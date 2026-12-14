@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, PenLine } from "lucide-react";
 import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
 import { hoursText, itemQty, tickLabel } from "@/lib/variations/rules";
-import type { OfficeDraftDTO, OfficeDraftListDTO, OfficeDraftRowDTO } from "@/lib/variations/draftRules";
+import { JOB_CANCELLED, type OfficeDraftDTO, type OfficeDraftListDTO, type OfficeDraftRowDTO } from "@/lib/variations/draftRules";
 
 const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`).toLocaleDateString("en-AU", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short", year: "numeric" });
 const when = (iso: string) => new Date(iso).toLocaleString("en-AU", { timeZone: "Australia/Sydney", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
@@ -95,6 +95,7 @@ function ReadDraft({ id }: { id: string }) {
   const line = (label: string, value: string | null) => (value ? <><dt className="text-gray-500">{label}</dt><dd className="whitespace-pre-wrap break-words text-gray-200">{value}</dd></> : null);
   return (
     <div className="space-y-3 bg-panel2/40 px-4 pb-4 pt-3 text-sm">
+      {d.jobCancelled && <p className="text-amber-300">{JOB_CANCELLED} The docket can still be signed and sent.</p>}
       <dl className="grid grid-cols-[6.5rem_1fr] gap-y-1">
         {line("Job #", d.job.jobNo)}{line("Address", d.job.address)}{line("Client", d.job.client)}
         {line("For", d.ticks.map(tickLabel).join(", "))}{line("Other", d.otherText)}

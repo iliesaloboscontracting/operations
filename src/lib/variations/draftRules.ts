@@ -30,6 +30,7 @@ export const DRAFT_CHANGED = "This draft was changed on another phone - open it 
 export const DRAFT_GONE = "That draft isn't on this link.";
 export const DRAFT_DISCARDED = "This draft was discarded.";
 export const draftSent = (number: string | null) => (number ? `This draft has already been sent - it's ${number}.` : "This draft has already been sent.");
+export const JOB_CANCELLED = "This job was cancelled.";
 export const DRAFT_JOB_FIXED = "This draft stays on its own job now. Start a new docket for a different job.";
 export const DRAFT_NOT_ALLOWED = "That job isn't one you can start a docket for today.";
 export const DRAFT_TOO_BIG = "That's too much for one draft - shorten it, or call the office.";
@@ -186,7 +187,7 @@ export type DraftSavedDTO = { id: string; version: number; savedAt: string };
 export type DraftOpenDTO = DraftSavedDTO & {
   job: LinkJobDTO; jobLocked: boolean; // locked: the job is outside the days a docket can be started for - it can't be switched
   startedBy: string | null; // another person's (a hand-over's) - else null
-  startedAt: string; content: DraftContent;
+  startedAt: string; jobCancelled: boolean; content: DraftContent; // jobCancelled: it can still be signed and sent (VDR-007)
 };
 export const personLabel = (name: string) => linkLabel(name, "the stand-in");
 
@@ -207,7 +208,7 @@ export type OfficeDraftRowDTO = {
 };
 export type OfficeDraftListDTO = { rows: OfficeDraftRowDTO[]; total: number; next: string | null };
 export type OfficeDraftDTO = OfficeDraftRowDTO & Omit<DraftContent, "v" | "photoIds" | "replaces" | "tasks"> & {
-  job: LinkJobDTO; photos: number; replaces: string | null; hours: number; tasks: (DraftTask & { hoursCalc: number | null; edited: boolean })[];
+  job: LinkJobDTO; jobCancelled: boolean; photos: number; replaces: string | null; hours: number; tasks: (DraftTask & { hoursCalc: number | null; edited: boolean })[];
 };
 
 // ---------- the reminder ----------

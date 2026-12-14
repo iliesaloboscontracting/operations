@@ -15,13 +15,28 @@ import { prisma } from "../prisma";
 import { liveLinks } from "../pushLinks";
 import type { ResolvedLink } from "../siteLinks";
 import { docketNo } from "./rules";
-import { DRAFT_CHANGED, DRAFT_DISCARDED, DRAFT_GONE, DRAFT_JOB_FIXED, DRAFT_LIMITS, DRAFT_NOT_ALLOWED, DRAFT_PHOTO_GONE, backupsFor, cursorOf, draftSent, draftSummary, formKeyOf, isDraftId, parseCursor, personLabel, readDraft, type DraftListDTO } from "./draftRules";
+import { DRAFT_CHANGED, DRAFT_DISCARDED, DRAFT_GONE, DRAFT_JOB_FIXED, DRAFT_LIMITS, DRAFT_NOT_ALLOWED, DRAFT_PHOTO_GONE, JOB_CANCELLED, backupsFor, cursorOf, draftSent, draftSummary, formKeyOf, isDraftId, parseCursor, personLabel, readDraft, type DraftListDTO } from "./draftRules";
 import { linkLabel } from "../dailyLog/money";
 
 export type Draft = NonNullable<Awaited<ReturnType<typeof prisma.variationDraft.findFirst>>>;
 // conflict: someone changed it since this phone opened it. sent: it's already a docket (its number).
 export type DraftFail = { error: string; status: number; conflict?: true; sent?: string };
-export type DocketJob = { id: string; projectId: string | null; day: string; night: boolean; projectName: string; jobNo: string | null; address: string | null; client: string | null };
+export type DocketJob = { cancelled?: boolean; id: string; projectId: string | null; day: string; night: boolean; projectName: string; jobNo: string | null; address: string | null; client: string | null };
+
+// A job as it is now. One merged into its project's job (lib/jobMerge.ts cancels it and keeps where it went) -> that job.
+const JOB_NOW = { id: true, projectId: true, title: true, client: true, siteAddress: true, siteCode: true, cancelledAt: true, mergedIntoId: true } as const;
+async function jobNow(id: string) {
+  const job = await prisma.job.findUnique({ where: { id }, select: JOB_NOW });
+  const into = job?.cancelledAt && job.mergedIntoId ? await prisma.job.findUnique({ where: { id: job.mergedIntoId }, select: JOB_NOW }) : null;
+  return into ?? job;
+}
+// For the office's docket page: "This job was cancelled.", or which job it was merged into. null = neither.
+export async function jobNote(jobId: string): Promise<string | null> {
+  const job = await prisma.job.findUnique({ where: { id: jobId }, select: { cancelledAt: true, mergedIntoId: true } });
+  if (!job?.cancelledAt) return null;
+  const into = job.mergedIntoId ? await prisma.job.findUnique({ where: { id: job.mergedIntoId }, select: { title: true, project: { select: { name: true } } } }) : null;
+  return into ? `This job was merged into ${linkLabel(into.project?.name ?? into.title, "the project")}'s job for that day.` : JOB_CANCELLED;
+}
 
 async function withSupervisorLink(ids: string[], now: Date): Promise<string[]> {
   if (!ids.length) return [];
@@ -33,8 +48,8 @@ export async function draftWhere(link: ResolvedLink, now = new Date()): Promise<
   const me = link.person.id;
   if (!me) return { id: "-" };
   if (link.kind === "HANDOVER") {
-    const job = await prisma.job.findUnique({ where: { id: link.jobId ?? "-" }, select: { projectId: true } });
-    return { resourceId: me, linkKind: "HANDOVER", OR: [{ jobId: link.jobId ?? "-" }, ...(job?.projectId ? [{ projectId: job.projectId }] : [])] };
+    const job = await jobNow(link.jobId ?? "-");
+    return { resourceId: me, linkKind: "HANDOVER", OR: [{ jobId: { in: [link.jobId ?? "-", job?.id ?? "-"] } }, ...(job?.projectId ? [{ projectId: job.projectId }] : [])] };
   }
   if (link.kind !== "SUPERVISOR") return { id: "-" };
   const backup = { linkKind: "HANDOVER", backupIds: { contains: JSON.stringify(me) } };
@@ -89,13 +104,14 @@ export async function draftToChange(link: ResolvedLink, id: unknown, seen: { ver
 }
 
 // The draft's own job, whenever it's finished: the day it was filled in for never moves; the project's details are
-// today's (as on any docket), or the ones kept on the draft when the job or project can't be read any more.
+// today's (as on any docket), or the ones kept on the draft when the job or project can't be read any more. A job cancelled
+// since still counts (the work was done) and says so; one merged into its project's job -> that job (VDR-007).
 export async function draftJob(d: Draft): Promise<DocketJob> {
-  const job = await prisma.job.findUnique({ where: { id: d.jobId }, select: { projectId: true, title: true, client: true, siteAddress: true, siteCode: true } });
+  const job = await jobNow(d.jobId);
   const projectId = job?.projectId ?? d.projectId;
   const p = projectId ? await prisma.project.findUnique({ where: { id: projectId }, select: { name: true, client: true, address: true, jobNo: true } }) : null;
   return {
-    id: d.jobId, projectId, day: d.day, night: d.night,
+    id: job?.id ?? d.jobId, projectId, day: d.day, night: d.night, cancelled: !!job?.cancelledAt,
     projectName: p?.name ?? job?.title ?? d.projectName, jobNo: p?.jobNo ?? job?.siteCode ?? d.jobNo, address: p?.address ?? job?.siteAddress ?? d.address, client: p?.client ?? job?.client ?? d.client,
   };
 }
@@ -103,8 +119,9 @@ export async function draftJob(d: Draft): Promise<DocketJob> {
 // The job a save or a send is for. `allowed` = the jobs this link may start a docket on now (store.ts variationJobs).
 // A draft keeps its own job on any later day; it can move to another only while its own is still one of those.
 export async function jobForDraft(draft: Draft | null, jobId: unknown, allowed: DocketJob[]): Promise<DocketJob | DraftFail> {
-  if (draft && jobId === draft.jobId) return draftJob(draft);
-  if (draft && !allowed.some((j) => j.id === draft.jobId)) return { error: DRAFT_JOB_FIXED, status: 403 };
+  const own = draft ? await draftJob(draft) : null;
+  if (own && (jobId === draft!.jobId || jobId === own.id)) return own; // the phone may still have the job it was merged from
+  if (own && !allowed.some((j) => j.id === own.id)) return { error: DRAFT_JOB_FIXED, status: 403 };
   return allowed.find((j) => j.id === jobId) ?? { error: DRAFT_NOT_ALLOWED, status: 403 };
 }
 
@@ -114,7 +131,8 @@ export async function jobForDraft(draft: Draft | null, jobId: unknown, allowed: 
 export async function draftPhotoProblem(ids: string[], jobId: string, link: ResolvedLink, draft: Draft | null): Promise<DraftFail | null> {
   if (!ids.length) return null;
   const onDraft = draft ? readDraft(draft.content).photoIds : [];
-  const rows = await prisma.mediaObject.findMany({ where: { id: { in: ids }, area: "VARIATION", state: "READY", kind: "PHOTO", jobId }, select: { id: true, siteLinkId: true } });
+  const from = await prisma.job.findMany({ where: { mergedIntoId: jobId }, select: { id: true } }); // a photo taken before the jobs were merged
+  const rows = await prisma.mediaObject.findMany({ where: { id: { in: ids }, area: "VARIATION", state: "READY", kind: "PHOTO", jobId: { in: [jobId, ...from.map((j) => j.id)] } }, select: { id: true, siteLinkId: true } });
   const mine = new Set((await prisma.siteLink.findMany({ where: { id: { in: rows.map((r) => r.siteLinkId).filter((x): x is string => !!x) }, resourceId: link.person.id ?? "-" }, select: { id: true } })).map((l) => l.id));
   const ok = ids.every((id) => { const r = rows.find((x) => x.id === id); return !!r && (onDraft.includes(id) || (!!r.siteLinkId && mine.has(r.siteLinkId))); });
   return ok ? null : { error: DRAFT_PHOTO_GONE, status: 400 };

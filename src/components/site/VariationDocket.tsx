@@ -7,7 +7,7 @@ import SignaturePad from "./SignaturePad";
 import VariationDrafts from "./VariationDrafts";
 import { serverErrorMessage } from "@/lib/apiFetch";
 import { mediaIdOf, mediaRef } from "@/lib/media/rules";
-import { tidyHidden, type DraftOpenDTO } from "@/lib/variations/draftRules";
+import { JOB_CANCELLED, tidyHidden, type DraftOpenDTO } from "@/lib/variations/draftRules";
 import { ASK_CHANGE, signedMark } from "@/lib/variations/signedMark";
 import { LIMITS, LOADS, MATERIAL_SUGGESTIONS, TICKS, UNITS, docketNo, hoursText, itemQty, spanHours, taskHours, tickLabel, type LinkDocketDTO, type LinkViewDTO } from "@/lib/variations/rules";
 
@@ -345,6 +345,7 @@ function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onS
 
       <section className={card}>
         <h2 className={h2}>1. The job</h2>
+        {draft?.jobCancelled && <p className="mb-2 text-sm text-amber-300">{JOB_CANCELLED} You can still get this signed and send it.</p>}
         {draft?.jobLocked && <p className="mb-2 text-xs text-gray-500">This draft stays on this job. The docket keeps the day of the work.</p>}
         {jobs.length > 1 && (
           <select className={input} aria-label="Which job?" value={jobId} onChange={(e) => { setJobId(e.target.value); setPhotos([]); setReplaces(""); }}>

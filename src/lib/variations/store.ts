@@ -22,7 +22,7 @@ import {
   replaceRefusal, signedAlert, statusChange, totalHours, variationItemMode, variationsOn, type LinkDocketDTO, type LinkJobDTO, type LinkViewDTO, type OfficeDetailDTO, type OfficeRowDTO, type Status,
 } from "./rules";
 import { startedEarlier } from "./draftRules";
-import { closedReason, draftForSend, draftList, draftPhotoProblem, jobForDraft } from "./draftAccess";
+import { closedReason, draftForSend, draftList, draftPhotoProblem, jobForDraft, jobNote } from "./draftAccess";
 import { SIGNED_CHANGED, signedMark } from "./signedMark";
 import { IDENTICAL_SIGNATURES, identicalSignatures, parseSignature } from "./signature";
 
@@ -324,10 +324,11 @@ export async function officeDetail(id: string, who: Who): Promise<OfficeDetailDT
     },
   });
   if (!d) return null;
-  const [events, repl, by, draft] = await Promise.all([
+  const [events, repl, by, draft, jobSays] = await Promise.all([
     prisma.variationStatusEvent.findMany({ where: { docketId: id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
     numbersOf([d.replacesId]), correctionsOf([id]),
     prisma.variationDraft.findUnique({ where: { docketId: id }, select: { createdAt: true, resourceId: true, personName: true } }),
+    jobNote(d.jobId),
   ]);
   const status = currentStatus(events);
   const agent = isAgent(who);
@@ -336,7 +337,7 @@ export async function officeDetail(id: string, who: Who): Promise<OfficeDetailDT
     jobId: d.jobId, address: d.address, otherText: d.otherText, note: d.note, customerPosition: d.customerPosition,
     lobosName: d.lobosName, lobosPosition: d.lobosPosition, signedAt: d.signedAt.toISOString(), linkKind: d.linkKind,
     draftStartedAt: draft && startedEarlier(sydneyDay(draft.createdAt), sydneyDay(d.signedAt)) ? draft.createdAt.toISOString() : null,
-    draftStartedBy: draft && draft.resourceId !== d.resourceId ? draft.personName : null,
+    draftStartedBy: draft && draft.resourceId !== d.resourceId ? draft.personName : null, jobNote: jobSays,
     replacesId: d.replacesId, corrections: by.get(id) ?? [],
     taskRows: d.tasks.map((t) => ({ ...t, edited: t.hours != null && t.hoursCalc != null && Math.abs(t.hours - t.hoursCalc) > 0.001 })),
     itemRows: d.items,

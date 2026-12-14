@@ -46,9 +46,10 @@ export async function officeDraft(id: unknown, now = new Date()): Promise<{ draf
   if (!d) return { error: DRAFT_GONE_OFFICE, status: 404 };
   if (d.status !== "OPEN") return closedReason(d);
   const { photoIds, replaces, v: _v, tasks, ...words } = readDraft(d.content);
+  const job = await draftJob(d);
   return {
     draft: {
-      ...row(d, now), job: linkJob(await draftJob(d)), ...words, photos: photoIds.length, replaces: replaces === null ? null : docketNo(replaces),
+      ...row(d, now), job: linkJob(job), jobCancelled: !!job.cancelled, ...words, photos: photoIds.length, replaces: replaces === null ? null : docketNo(replaces),
       tasks: tasks.map((t) => { const hoursCalc = taskHours(t); return { ...t, hours: t.hours ?? hoursCalc, hoursCalc, edited: t.hours !== null && t.hours !== hoursCalc }; }),
       hours: r2(tasks.reduce((a, t) => a + (t.hours ?? taskHours(t) ?? 0), 0)),
     },

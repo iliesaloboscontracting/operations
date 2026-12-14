@@ -93,7 +93,7 @@ export async function openDraft(link: ResolvedLink, id: string, now = new Date()
   return {
     draft: {
       id: d.id, version: d.version, savedAt: d.savedAt.toISOString(), startedAt: d.createdAt.toISOString(),
-      job: linkJob(job), jobLocked: !allowed.some((j) => j.id === d.jobId),
+      job: linkJob(job), jobLocked: !allowed.some((j) => j.id === job.id), jobCancelled: !!job.cancelled,
       startedBy: d.resourceId === link.person.id ? null : personLabel(d.personName), content: readDraft(d.content),
     },
   };

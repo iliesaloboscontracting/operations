@@ -341,6 +341,7 @@ model Job {
   cancelledBy   String?
   cancelledById String?
   cancelReason  String?
+  mergedIntoId  String? // cancelled by a merge (lib/jobMerge.ts): the project's job it went into - a variation docket draft follows it there (VDR-007)
   sortOrder   Int          @default(0)
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
