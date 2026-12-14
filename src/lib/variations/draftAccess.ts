@@ -6,8 +6,9 @@
 //   SUPERVISOR link -> every open draft of its person, on any job; and a draft a stand-in started on a hand-over link
 //                      when this person is its back-up (draftRules.ts backupsFor: whoever handed over, else that job's
 //                      supervisors), that hand-over link has ended, and the stand-in has no live SUPERVISOR link of their own.
-//   HANDOVER link   -> its person's drafts on its own job's project only (the supervisor who made that link could open
-//                      it too, so it never shows the stand-in's drafts from other sites).
+//   HANDOVER link   -> its person's drafts that were started on a hand-over link, on its own job's project only (whoever made
+//                      that link could open it too, so it never shows the stand-in's own drafts - from their supervisor
+//                      link, VDR-001 - or from other sites).
 //   DRIVER, POSTER, OFFICE, the yard -> never (resolveVariationLink). Anything else is a 404.
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../prisma";
@@ -33,7 +34,7 @@ export async function draftWhere(link: ResolvedLink, now = new Date()): Promise<
   if (!me) return { id: "-" };
   if (link.kind === "HANDOVER") {
     const job = await prisma.job.findUnique({ where: { id: link.jobId ?? "-" }, select: { projectId: true } });
-    return { resourceId: me, OR: [{ jobId: link.jobId ?? "-" }, ...(job?.projectId ? [{ projectId: job.projectId }] : [])] };
+    return { resourceId: me, linkKind: "HANDOVER", OR: [{ jobId: link.jobId ?? "-" }, ...(job?.projectId ? [{ projectId: job.projectId }] : [])] };
   }
   if (link.kind !== "SUPERVISOR") return { id: "-" };
   const backup = { linkKind: "HANDOVER", backupIds: { contains: JSON.stringify(me) } };
