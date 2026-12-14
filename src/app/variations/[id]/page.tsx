@@ -148,6 +148,9 @@ export default function VariationDocketPage({ params: paramsP }: { params: Promi
             <SignOff title="Lobos sign-off" name={d.lobosName} position={d.lobosPosition} date={sydDay(d.signedAt)} img={d.signatures.lobos ? `${base}/signature/lobos` : null} hidden={d.filesHidden} />
           </section>
 
+          {/* Filled in as a draft on an earlier day, signed later (Ilies, 14 Dec 2026). */}
+          {d.filledInAt && <p className="vd-block mb-4 text-sm"><span className="font-semibold">Filled in {sydDay(d.filledInAt)}, signed {sydDay(d.signedAt)}.</span></p>}
+
           <footer className="vd-block border-t border-gray-400 pt-2 text-center text-[11px] text-gray-600">
             {LOBOS.name} · ABN {LOBOS.abn} · {LOBOS.address}
           </footer>

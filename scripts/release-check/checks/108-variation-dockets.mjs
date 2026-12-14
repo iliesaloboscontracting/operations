@@ -32,7 +32,12 @@
 //   the dockets (the store, run in the tsx child); VD-004 a signature with an injected tEXt chunk or the same image
 //   twice is refused, the signature route sends a sandboxing CSP; VD-006 an expired hand-over link 404 on GET, POST and
 //   a photo start, TIMESHEETS / ACCOUNTS / DIRECTOR / YARD 403 on the photo route, a status POST from another site 403.
-// WRITES on the test copy: made-up people, two projects with a job today each, links of every kind, dockets (kept -
+//  (12) Drafts (Ilies, 14 Dec 2026: "allow unlimited amount of drafts"): only the job needed, reopened as filled in, a
+//       signature never stored, saving over a newer copy 409, a $ / hidden character / too much refused with the saved
+//       copy unchanged, another person 404, 66 for one person all listed, sent once however many taps (one transaction,
+//       the others told the number), discarded ones kept, finished ten days later on a Completed project from the
+//       person's other link with its photos, a stand-in's draft to whoever handed over once that link ends, 503 when off.
+// WRITES on the test copy: made-up people, two projects with a job today each, links of every kind, drafts and dockets (kept -
 // they're append-only), status events, a docket photo, test phone-alert devices. Links revoked and people switched off
 // at the end.
 import { execFileSync } from "node:child_process";
@@ -68,7 +73,7 @@ const netLines = (c) => { try { return readFileSync(c.p.netLog, "utf8").split("\
 
 export default {
   id: "variation-dockets",
-  title: "Variation / day dockets: SUPERVISOR + own-job HANDOVER links only, signed before Send, no $ anywhere, numbered safely, never edited, office matrix, coordinator status, photos, alert to coordinator + owner only, kill switch, no outbound",
+  title: "Variation / day dockets: SUPERVISOR + own-job HANDOVER links only, signed before Send, no $ anywhere, numbered safely, never edited, office matrix, coordinator status, photos, alert to coordinator + owner only, drafts (unlimited, no signature kept, one docket each), kill switch, no outbound",
   writes: true, timeoutMs: 420_000,
   applies: (c) => c.hasPath("src/lib/variations/rules.ts") || "needs lib/variations/rules.ts",
   async run(t, c) {
@@ -305,11 +310,193 @@ export default {
         t.status((await call("GET", L.sup2, `/variation/media/${up.id}`)).status, 404, "another link can't read it back");
       } else t.note(`docket photos couldn't start (${up.start}) - the media bucket isn't set up on this run`);
 
+      // ---- (12) drafts (Ilies, 14 Dec 2026: "allow drafts ... incase the buiklder is unavailable.. allow unlimited amount of drafts") ----
+      const CHANGED = "This draft was changed on another phone - open it again.";
+      const draftAll = () => db.variationDraft.count();
+      const save = (link, body, id) => call("POST", link, `/variation/drafts${id ? `/${id}` : ""}`, body);
+      const openD = (link, id) => call("GET", link, `/variation/drafts/${id}`);
+      const listD = async (link, q = "") => (await call("GET", link, `/variation/drafts${q}`)).body;
+      const row = (id) => db.variationDraft.findUnique({ where: { id: id ?? "-" } });
+      const fill = (x = {}) => { const { customerSignature: _c, lobosSignature: _l, ...rest } = base(x); return rest; };
+      const pushNet = netLines(c);
+      const events0 = await db.variationStatusEvent.count();
+      // who may
+      const nd0 = await draftAll();
+      for (const [name, link] of [["driver", L.driver], ["poster", L.poster], ["office", L.office], ["switched-off", L.off], ["expired hand-over", L.expired], ["made-up", fake]]) {
+        t.status((await save(link, { jobId: J.id })).status, 404, `drafts: saving one on a ${name} link`);
+        t.status((await call("GET", link, "/variation/drafts")).status, 404, `drafts: the list on a ${name} link`);
+      }
+      const yardOwner = await db.user.findUnique({ where: { id: c.users.YARD.id }, select: { role: true } });
+      if (yardOwner?.role === "YARD") {
+        const yl = await makeLink(db, "OFFICE", null); made.links.push(yl.id); // the yard's shared link: an OFFICE link with no person
+        t.status((await save(yl, { jobId: J.id })).status, 404, "drafts: the yard's shared link");
+      }
+      t.status((await save(L.sup, {})).status, 400, "drafts: no job picked");
+      t.status((await save(L.sup, { jobId: J2.id })).status, 403, "drafts: a new one on another supervisor's job");
+      t.ok((await draftAll()) === nd0, "drafts: nothing saved by any of those");
+      // an incomplete save, reopened
+      const docs0 = await dockets();
+      const formKey = `rc-form-${tag}-0000000001`;
+      const s1 = await save(L.sup, { jobId: J.id, formKey, tasks: [{ description: `RC half done ${tag}`, start: "07:00" }], customerSignature: PNG, lobosSignature: CHROME_PNG });
+      t.status(s1.status, 201, "drafts: saved with just the job and half a task");
+      const id = s1.body?.draft?.id;
+      const s1b = await save(L.sup, { jobId: J.id, formKey, tasks: [{ description: `RC half done ${tag}`, start: "07:00" }] });
+      t.ok(s1b.status === 201 && s1b.body?.draft?.id === id && (await draftAll()) === nd0 + 1, "drafts: the same first save twice (a lost reply) is one draft", `${s1b.status}`);
+      const raw1 = await row(id);
+      t.ok(!!raw1 && !/iVBOR|base64|signature/i.test(JSON.stringify(raw1)), "drafts: a signature sent with a draft is never stored");
+      t.ok(raw1?.resourceId === S.id && raw1.status === "OPEN" && raw1.docketId === null && raw1.day === c.today, "drafts: it's the person's, open, on the job's day, no docket");
+      const o1 = (await openD(L.sup, id)).body?.draft;
+      t.ok(o1?.content?.tasks?.[0]?.start === "07:00" && o1.content.tasks[0].finish === null && o1.jobLocked === false && o1.job?.projectName === P.name, "drafts: it reopens with what was filled in", JSON.stringify(o1?.content?.tasks));
+      t.ok((await listD(L.sup)).rows?.[0]?.id === id && (await call("GET", L.sup, "/variation")).body?.drafts?.rows?.[0]?.id === id, "drafts: newest first on the docket screen");
+      const hdr = await c.get(`/api/site/${L.sup.secret}/variation/drafts/${id}`, null);
+      t.ok(/no-store/.test(hdr.headers.get("cache-control") ?? ""), "drafts: replies are never cached");
+      // edit, conflict
+      const s2 = await save(L.sup, { ...fill(), version: o1?.version }, id);
+      t.status(s2.status, 200, "drafts: changed and saved again");
+      const stale = await save(L.sup3, { ...fill({ note: "from the other phone" }), version: o1?.version }, id);
+      t.ok(stale.status === 409 && stale.body?.conflict === true && stale.body.error === CHANGED, "drafts: saving over a newer copy", `${stale.status} ${stale.body?.error}`);
+      t.ok((await openD(L.sup, id)).body?.draft?.content?.note === "", "drafts: ...and the newer copy is untouched");
+      const v2 = s2.body?.draft?.version;
+      const both = await Promise.all([save(L.sup, { ...fill({ note: "A" }), version: v2 }, id), save(L.sup3, { ...fill({ note: "B" }), version: v2 }, id)]);
+      t.ok(both.map((r) => r.status).sort().join() === "200,409", "drafts: two phones saving at once - one saves, one is told", both.map((r) => r.status).join());
+      const k2 = `rc-form-${tag}-0000000002`;
+      const v3 = (await row(id))?.version;
+      await save(L.sup, { ...fill({ note: "lost reply" }), version: v3, formKey: k2 }, id);
+      t.status((await save(L.sup, { ...fill({ note: "lost reply, then more" }), version: v3, formKey: k2 }, id)).status, 200, "drafts: the same form saving again after a lost reply isn't a conflict");
+      // refused, nothing changed
+      const keep = JSON.stringify(await row(id));
+      const vNow = (await row(id))?.version;
+      for (const [name, x] of [["a $ figure in the note", { note: "agreed $450" }], ["a money phrase in a task", { tasks: [{ description: "Extra wall 1200 dollars" }] }], ["a hidden character", { customerName: "Sam\u202eClient" }], ["a note that's too long", { note: "x".repeat(1001) }], ["31 load rows", { items: Array(31).fill({ quantity: 1 }) }]]) {
+        const r = await save(L.sup, { ...fill(x), version: vNow }, id);
+        t.ok(r.status === 400 && typeof r.body?.error === "string", `drafts: ${name} is refused`, `${r.status} ${r.body?.error}`);
+      }
+      t.status((await save(L.sup, { ...fill({ note: "x".repeat(200_000) }), version: vNow }, id)).status, 413, "drafts: a body over the limit");
+      t.ok(JSON.stringify(await row(id)) === keep, "drafts: the saved copy is the same after every refused save");
+      for (const m of ["PATCH", "PUT", "DELETE"]) t.status((await call(m, L.sup, `/variation/drafts/${id}`, {})).status, 405, `drafts: ${m}`);
+      // another person's
+      for (const [name, link] of [["another supervisor", L.sup2], ["a stand-in on the same job", L.handover]]) {
+        t.status((await openD(link, id)).status, 404, `drafts: ${name} opening it`);
+        t.status((await save(link, { ...fill(), version: vNow }, id)).status, 404, `drafts: ${name} saving it`);
+        t.status((await call("POST", link, `/variation/drafts/${id}/discard`, { version: vNow })).status, 404, `drafts: ${name} discarding it`);
+        t.status((await send(link, base({ draftId: id, draftVersion: vNow }))).status, 404, `drafts: ${name} sending it`);
+        t.ok(!(await listD(link)).rows?.some((r) => r.id === id), `drafts: not on ${name}'s list`);
+      }
+      t.ok((await listD(L.sup3)).rows?.some((r) => r.id === id), "drafts: on the same person's other link");
+      // sending
+      t.status((await send(L.sup, base({ draftId: id, draftVersion: vNow, customerSignature: null }))).status, 400, "drafts: sending without the client's signature");
+      t.status((await send(L.sup, base({ draftId: id, draftVersion: vNow, lobosSignature: PNG }))).status, 400, "drafts: sending with the same signature twice");
+      t.status((await send(L.sup, base({ draftId: id, draftVersion: vNow - 1 }))).status, 409, "drafts: sending an older copy");
+      t.ok(JSON.stringify(await row(id)) === keep && (await dockets()) === docs0, "drafts: a refused send leaves the draft as it was, no docket");
+      const twice = await Promise.all([send(L.sup, base({ draftId: id, draftVersion: vNow })), send(L.sup3, base({ draftId: id, draftVersion: vNow })), send(L.sup, base({ draftId: id, draftVersion: vNow }))]);
+      const won = twice.find((r) => r.status === 201);
+      const lostOnes = twice.filter((r) => r.status === 409);
+      t.ok(!!won && lostOnes.length === 2 && (await dockets()) === docs0 + 1, "drafts: sent three times at once makes one docket", twice.map((r) => r.status).join());
+      t.ok(lostOnes.every((r) => r.body?.sent === won?.body?.docket?.number), "drafts: ...the others are told its number", JSON.stringify(lostOnes.map((r) => r.body)));
+      const sentRow = await row(id);
+      t.ok(sentRow?.status === "SENT" && sentRow.docketId === won?.body?.docket?.id && !!sentRow.closedAt, "drafts: marked sent and linked to the docket");
+      const again = await openD(L.sup, id);
+      t.ok(again.status === 409 && again.body?.sent === won?.body?.docket?.number && !(await listD(L.sup)).rows?.some((r) => r.id === id), "drafts: off the list; opening it says it's sent");
+      t.status((await save(L.sup, { ...fill(), version: sentRow?.version }, id)).status, 409, "drafts: a sent one can't be changed");
+      const same = (await c.json(`/api/variations/${won?.body?.docket?.id}`, "MANAGER")).body?.docket;
+      t.ok(same?.filledInAt === null && same?.signatures?.customer && same?.signatures?.lobos, "drafts: started and signed the same day - no \"Filled in\" line", JSON.stringify(same?.filledInAt));
+      // a first save whose reply was lost, then sent straight away: that draft is closed too
+      const k3 = `rc-form-${tag}-0000000003`;
+      const s3 = await save(L.sup, { ...fill(), formKey: k3 });
+      const x3 = await send(L.sup, base({ formKey: k3 }));
+      t.ok(x3.status === 201 && (await row(s3.body?.draft?.id))?.docketId === x3.body?.docket?.id, "drafts: a draft the phone never heard about is closed by its docket");
+      // discard
+      const s4 = await save(L.sup, fill());
+      const d4 = s4.body?.draft?.id;
+      t.status((await call("POST", L.sup, `/variation/drafts/${d4}/discard`, { version: 99 })).status, 409, "drafts: discarding an older copy");
+      t.status((await call("POST", L.sup, `/variation/drafts/${d4}/discard`, { version: 1 })).status, 200, "drafts: discarded");
+      const r4 = await row(d4);
+      t.ok(r4?.status === "DISCARDED" && r4.content.includes("RC extra partition wall") && !(await listD(L.sup)).rows?.some((r) => r.id === d4), "drafts: off the list, the row and its words kept");
+      t.status((await send(L.sup, base({ draftId: d4, draftVersion: 1 }))).status, 409, "drafts: a discarded one can't be sent");
+      // no limit on how many, and the list is never cut short quietly
+      const tmpl = await row(d4);
+      const { id: _i, formKey: _f, ...copy } = tmpl ?? {};
+      const start = Date.now() - 100 * 60_000;
+      for (let i = 0; i < 65; i++) await db.variationDraft.create({ data: { ...copy, status: "OPEN", closedAt: null, version: 1, savedAt: new Date(start + i * 1000) } });
+      const s66 = await save(L.sup, fill());
+      t.status(s66.status, 201, "drafts: the 66th open draft for one person saves like the first");
+      const open66 = await db.variationDraft.findMany({ where: { resourceId: S.id, status: "OPEN" }, orderBy: [{ savedAt: "desc" }, { id: "desc" }], select: { id: true } });
+      const got = []; let next = ""; let pages = 0; let total = 0;
+      do { const p = await listD(L.sup, next ? `?before=${next}` : ""); got.push(...(p.rows ?? []).map((r) => r.id)); total = p.total; next = p.next; pages += 1; } while (next && pages < 10);
+      t.ok(open66.length === 66 && total === 66 && pages === 4 && JSON.stringify(got) === JSON.stringify(open66.map((r) => r.id)), "drafts: all 66 listed, newest first, 20 at a time, with the total said", `${got.length} of ${total} in ${pages} pages`);
+      // finishing later: the job is 10 days old and its project Completed
+      const P5 = await db.project.create({ data: { name: `RC Var later job ${tag}`, status: "ACTIVE", client: "RC Client" } }); made.projects.push(P5.id);
+      const J5 = await db.job.create({ data: { projectId: P5.id, title: P5.name, date: day, shift: "DAY", status: "ACTIVE", startTime: "7am", endTime: "3:30pm" } });
+      await db.assignment.create({ data: { jobId: J5.id, resourceId: S.id, role: "Supervisor" } });
+      const sw = await save(L.sup, fill());
+      t.status((await save(L.sup, { ...fill({ jobId: J5.id }), version: 1 }, sw.body?.draft?.id)).status, 200, "drafts: in the window it can move to another of the person's jobs");
+      const late = sw.body?.draft?.id;
+      const upL = await upload(L.sup, J5.id);
+      const photoL = upL.ref ? [upL.id] : [];
+      if (photoL.length) {
+        t.status((await save(L.sup, { ...fill({ jobId: J5.id, photoIds: photoL }), version: 2 }, late)).status, 200, "drafts: a photo on the draft");
+        t.status((await call("GET", L.sup3, `/variation/media/${upL.id}?draft=${late}`)).status, 302, "drafts: the same person's other link shows its photo");
+        t.status((await call("GET", L.sup2, `/variation/media/${upL.id}?draft=${late}`)).status, 404, "drafts: another person's link doesn't");
+      }
+      const old = new Date(day.getTime() - 10 * 86_400_000), oldDay = old.toISOString().slice(0, 10);
+      await db.job.update({ where: { id: J5.id }, data: { date: old } });
+      await db.project.update({ where: { id: P5.id }, data: { status: "COMPLETED" } });
+      await db.variationDraft.update({ where: { id: late }, data: { day: oldDay, createdAt: new Date(Date.now() - 10 * 86_400_000) } });
+      t.ok(!(await call("GET", L.sup3, "/variation")).body?.jobs?.some((j) => j.id === J5.id), "drafts: that job is no longer offered for a new docket");
+      t.status((await save(L.sup3, fill({ jobId: J5.id }))).status, 403, "drafts: nor for a new draft");
+      t.status((await send(L.sup3, base({ jobId: J5.id }))).status, 403, "drafts: nor for an ordinary docket");
+      const ol = (await openD(L.sup3, late)).body?.draft;
+      t.ok(ol?.jobLocked === true && ol.job?.day === oldDay && ol.content?.photoIds?.length === photoL.length, "drafts: ten days on it still opens, on its own job and day", JSON.stringify({ l: ol?.jobLocked, d: ol?.job?.day === oldDay }));
+      t.status((await save(L.sup3, { ...fill(), version: ol?.version }, late)).status, 403, "drafts: its job can't be switched any more");
+      const sv = await save(L.sup3, { ...fill({ jobId: J5.id, photoIds: photoL, note: "finished later" }), version: ol?.version }, late);
+      t.status(sv.status, 200, "drafts: changed on the later day, from the person's other link");
+      let photosNow = photoL;
+      if (photoL.length) {
+        t.status((await op(L.sup3, "start", { jobId: J5.id, kind: "PHOTO", mime: "image/jpeg", size: 1000 })).status, 403, "drafts: a photo for an old job with no draft");
+        t.status((await op(L.sup2, "start", { jobId: J5.id, draftId: late, kind: "PHOTO", mime: "image/jpeg", size: 1000 })).status, 404, "drafts: ...or with another person's draft");
+        const bytes = jpeg(30_000);
+        const st = await op(L.sup3, "start", { area: "VARIATION", jobId: J5.id, draftId: late, kind: "PHOTO", mime: "image/jpeg", size: bytes.length });
+        t.status(st.status, 201, "drafts: a photo added on the later day");
+        if (st.status === 201) { await put(st.body.put.url, bytes, st.body.put.contentType); if ((await op(L.sup3, "complete", { mediaId: st.body.mediaId })).status === 200) photosNow = [...photoL, st.body.mediaId]; }
+        const theirs = await upload(L.sup2, J2.id);
+        t.status((await send(L.sup3, base({ jobId: J5.id, draftId: late, draftVersion: sv.body?.draft?.version, photoIds: [theirs.id] }))).status, 400, "drafts: another person's photo on it");
+      }
+      const t0 = Date.now();
+      const sl = await send(L.sup3, base({ jobId: J5.id, draftId: late, draftVersion: sv.body?.draft?.version, photoIds: photosNow }));
+      t.status(sl.status, 201, "drafts: signed and sent ten days later, project Completed");
+      const dl = await db.variationDocket.findUnique({ where: { id: sl.body?.docket?.id ?? "-" } });
+      t.ok(dl?.day === oldDay && dl.signedAt.getTime() >= t0 - 1000 && dl.projectId === P5.id && JSON.parse(dl.photoIds).length === photosNow.length, "drafts: the docket keeps the job's day; the signing time is when they signed");
+      const ofl = (await c.json(`/api/variations/${dl?.id}`, "MANAGER")).body?.docket;
+      t.ok(!!ofl?.filledInAt && ofl.filledInAt < ofl.signedAt, "drafts: the office sees when it was filled in and when it was signed");
+      t.ok(/Filled in \{sydDay\(d\.filledInAt\)\}, signed \{sydDay\(d\.signedAt\)\}/.test(readFileSync(path.join(c.p.appDir, "src/app/variations/[id]/page.tsx"), "utf8")), "drafts: ...on the page and the print (source)");
+      // a stand-in's hand-over link
+      await db.siteLink.update({ where: { id: L.handover.id }, data: { createdBy: `${S.name} (site)` } });
+      const hs = await save(L.handover, fill({ note: "from the stand-in" }));
+      t.status(hs.status, 201, "drafts: the stand-in saves one on the hand-over link");
+      const hid = hs.body?.draft?.id;
+      t.ok((await listD(L.handover)).rows?.some((r) => r.id === hid) && (await openD(L.sup, hid)).status === 404, "drafts: while that link works it's the stand-in's only");
+      await db.siteLink.update({ where: { id: L.handover.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+      const hsup = (await listD(L.sup)).rows?.find((r) => r.id === hid);
+      t.ok(hsup?.startedBy === H.name && (await openD(L.sup, hid)).status === 200, "drafts: once it ends, whoever handed over can finish it (named)", JSON.stringify(hsup?.startedBy === H.name));
+      t.status((await openD(L.sup2, hid)).status, 404, "drafts: ...nobody else");
+      const hl = await makeLink(db, "SUPERVISOR", H.id); made.links.push(hl.id);
+      t.ok((await openD(hl, hid)).status === 200 && (await openD(L.sup, hid)).status === 404, "drafts: with a supervisor link of their own it's back to the stand-in only");
+      await db.siteLink.update({ where: { id: hl.id }, data: { revokedAt: new Date() } });
+      const hx2 = await send(L.sup, base({ draftId: hid, draftVersion: 1 }));
+      t.ok(hx2.status === 201 && (await db.variationDocket.findUnique({ where: { id: hx2.body?.docket?.id ?? "-" } }))?.resourceId === S.id, "drafts: sent by the supervisor, in the supervisor's name");
+      // no side effects
+      t.ok((await db.variationStatusEvent.count()) === events0 && netLines(c) === pushNet, "drafts: no office to-do, no outbound call");
+
       // ---- (8) the day's cap ----
       let ok3 = 0, last = 0;
       for (let i = 0; i < 31; i++) { const r = await send(L.sup3, base({ tasks: [{ description: `RC cap ${i}` }] })); last = r.status; if (r.status === 201) ok3 += 1; else break; }
       t.ok(ok3 === 30 && last === 429, "30 dockets a day on one link; the 31st 429", `${ok3} then ${last}`);
       t.ok((await db.variationDocket.count({ where: { siteLinkId: L.sup3.id } })) === 30, "nothing saved for the 31st");
+      const capD = await save(L.sup3, fill());
+      t.status(capD.status, 201, "drafts: a draft can still be saved when the day's 30 are sent");
+      t.ok((await send(L.sup3, base({ draftId: capD.body?.draft?.id, draftVersion: 1 }))).status === 429 && (await row(capD.body?.draft?.id))?.status === "OPEN", "drafts: sending it that day 429, the draft stays");
+      const burst = [];
+      for (let i = 0; i < 61; i++) burst.push((await save(L.sup2, {})).status);
+      t.ok(burst.filter((s) => s === 400).length <= 60 && burst[60] === 429, "drafts: more than 60 saves in a minute is slowed down (429)", String(burst[60]));
 
       // ---- (9) the alert ----
       const sub = () => { const ecdh = createECDH("prime256v1"); ecdh.generateKeys(); return { ecdh, auth: randomBytes(16), keys: { p256dh: ecdh.getPublicKey().toString("base64url") } }; };
@@ -363,6 +550,9 @@ export default {
           `const v = await import(${JSON.stringify(fileUrl("src/app/api/site/[token]/variation/route.ts"))});`,
           `const m = await import(${JSON.stringify(fileUrl("src/app/api/site/[token]/variation/media/[op]/route.ts"))});`,
           `const h = await import(${JSON.stringify(fileUrl("src/app/api/site/[token]/route.ts"))});`,
+          `const dr = await import(${JSON.stringify(fileUrl("src/app/api/site/[token]/variation/drafts/route.ts"))}); const di = await import(${JSON.stringify(fileUrl("src/app/api/site/[token]/variation/drafts/[id]/route.ts"))}); const dd = await import(${JSON.stringify(fileUrl("src/app/api/site/[token]/variation/drafts/[id]/discard/route.ts"))});`,
+          `const dctx = { params: Promise.resolve({ token: ${JSON.stringify(L.sup.secret)}, id: ${JSON.stringify(s66.body?.draft?.id ?? "-")} }) }; const post = () => new Request("http://x/", { method: "POST", body: "{}" });`,
+          `const drafts = [await dr.GET(new Request("http://x/"), ctx), await dr.POST(post(), ctx), await di.GET(new Request("http://x/"), dctx), await di.POST(post(), dctx), await dd.POST(post(), dctx)].map((r) => r.status);`,
           `const g = await v.GET(new Request("http://x/"), ctx); const p = await v.POST(new Request("http://x/", { method: "POST", body: "{}" }), ctx);`,
           `const ms = await m.POST(new Request("http://x/", { method: "POST", body: "{}" }), { params: Promise.resolve({ token: ${JSON.stringify(L.sup.secret)}, op: "start" }) });`,
           `const home = await (await h.GET(new Request("http://x/"), ctx)).json();`,
@@ -370,9 +560,10 @@ export default {
           `const st = await import(${JSON.stringify(fileUrl("src/lib/variations/store.ts"))});`,
           `const list = await st.officeList({}); const card = await st.toPriceCard(); const one = await st.officeDetail(${JSON.stringify(id1)}, { id: "x", name: "RC", role: "MANAGER", email: "rc@release-check.test" });`,
           `const office = { list: list.rows.some((r) => r.id === ${JSON.stringify(id1)}), card: typeof card.count === "number", one: one?.id === ${JSON.stringify(id1)} };`,
-          `console.log("RESULT " + JSON.stringify({ g: g.status, gBody: await g.json(), p: p.status, ms: ms.status, homeHas: "variations" in home, homePerson: home.person, office })); process.exit(0);`,
+          `console.log("RESULT " + JSON.stringify({ g: g.status, gBody: await g.json(), p: p.status, ms: ms.status, homeHas: "variations" in home, homePerson: home.person, office, drafts })); process.exit(0);`,
         ]);
         t.ok(k?.g === 503 && k?.p === 503 && k?.ms === 503 && /switched off/.test(k?.gBody?.error ?? ""), "VARIATION_DOCKETS=off: the link routes 503 with plain words", JSON.stringify(k));
+        t.ok(k?.drafts?.length === 5 && k.drafts.every((s) => s === 503) && (await row(s66.body?.draft?.id))?.status === "OPEN", "VARIATION_DOCKETS=off: every draft route 503, the drafts kept", JSON.stringify(k?.drafts));
         t.ok(k?.homePerson === S.name && k?.homeHas === false, "...and the link's home has no Variation docket tile");
         t.ok(k?.office?.list === true && k.office.card === true && k.office.one === true, "VD-003: with the switch off the office still reads the dockets (list, card, docket) - 200", JSON.stringify(k?.office));
         const offSrc = ["src/app/api/variations/route.ts", "src/app/api/variations/[id]/route.ts", "src/app/api/variations/[id]/status/route.ts"].map((rel) => { try { return readFileSync(path.join(c.p.appDir, rel), "utf8"); } catch { return "variationsOn"; } });

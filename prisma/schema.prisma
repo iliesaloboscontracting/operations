@@ -3192,6 +3192,44 @@ model VariationStatusEvent {
   @@index([createdAt])
 }
 
+// A variation docket that isn't signed yet (Ilies, 14 Dec 2026: "allow drafts varitation dockets to be filled out incase
+// the buiklder is unavailable.. allow unlimited amount of drafts") - src/lib/variations/draft*.ts. A working paper: it is
+// changed in place (each save adds 1 to `version`; a save, a send or a discard names the version it saw). It belongs to
+// the person (resourceId), not to the link. Never deleted: SENT (docketId = the docket it became, set in the same
+// transaction) and DISCARDED rows stay forever. No docket number, no signature and no amount is ever kept here. Plain ids.
+model VariationDraft {
+  id          String    @id @default(cuid())
+  resourceId  String // whose draft it is (the link's person when it was started)
+  personName  String
+  siteLinkId  String // the link it was started on
+  linkKind    String // SUPERVISOR | HANDOVER
+  backupIds   String    @default("[]") // started on a hand-over link: JSON list of who may finish it once that link has ended, if its person has no live SUPERVISOR link
+  jobId       String
+  projectId   String?
+  day         String // YYYY-MM-DD - the job's date (the docket's Date, whenever it is sent)
+  night       Boolean   @default(false)
+  // The project details when the job was picked (used if the job or project can't be read any more).
+  projectName String
+  jobNo       String?
+  address     String?
+  client      String?
+  content     String // JSON (draftRules.ts DraftContent): ticks, rows, note, photo ids, names - never a signature
+  formKey     String?   @unique // the phone's own mark for the form that started it: a first save sent twice (a lost reply) is one draft, not two
+  savedKey    String? // the mark of the form that saved it last: that form may save again even if it never heard the new version
+  version     Int       @default(1)
+  status      String    @default("OPEN") // OPEN | SENT | DISCARDED
+  docketId    String?   @unique // SENT: the docket it became
+  savedById   String // who saved it last (the link's person)
+  savedBy     String
+  savedLinkId String
+  savedAt     DateTime  @default(now())
+  closedAt    DateTime? // when it was sent or discarded
+  createdAt   DateTime  @default(now())
+
+  @@index([resourceId, status, savedAt])
+  @@index([status, linkKind])
+}
+
 // Site documents (Ilies approved 25 Nov 2026: "yes build it, deploy once it passes") - src/lib/siteDocs/. Everything
 // runs on the supervisor's link (SUPERVISOR, or a HANDOVER link on its own job): plans & drawings (read only), the
 // SWMS with crew sign-on, the daily pre-start meeting, the weekly toolbox talk and the incident report. Crew sign on

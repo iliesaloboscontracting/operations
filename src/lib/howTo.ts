@@ -144,6 +144,19 @@ const DAILY_LOG: HowToSection = {
   after: "Don't say prices or dollar amounts. No log or no before/after photos by 7pm and you'll get a reminder. \"How to use the daily log\" under the button has the full steps.",
 };
 
+// Variation dockets and their drafts (Ilies, 14 Dec 2026: "allow drafts ... incase the buiklder is unavailable").
+const VARIATION_DOCKET: HowToSection = {
+  title: "Variation docket",
+  intro: "Extra work the client asked for. You fill it in, the client signs on your phone, then you sign. You can start one for a job from today or the two days before.",
+  steps: [
+    { lead: "Client is there:", text: "tap Variation docket, then New docket. Fill it in, hand them the phone to check and sign, sign it yourself, then Send to the office. No prices." },
+    { lead: "Client isn't there:", text: "tap Save draft. You only need to pick the job - fill in the rest now or later. Save as many drafts as you like." },
+    { lead: "Finish a draft later, on any day:", text: "tap it under Drafts. Everything you filled in is there, photos too. Check it, get the client to sign, sign it yourself, then Send to the office." },
+    { lead: "Signatures aren't saved in a draft.", text: "You both sign when it's finished." },
+    { lead: "Don't need one any more?", text: "Tap Discard draft." },
+  ],
+};
+
 const APPROVE_HOURS: HowToSection = {
   title: "Approve hours",
   numbered: true,
@@ -200,9 +213,9 @@ const REMINDERS: HowToSection = {
 export const SUPERVISOR_GUIDE: HowToGuide = {
   id: "supervisor",
   title: "How to use - supervisors",
-  sub: "Crew sign-in, hours, the daily log, requests, hire, receipts and bins",
+  sub: "Crew sign-in, hours, the daily log, variation dockets, requests, hire, receipts and bins",
   rule: "Save this link on your home screen and don't share it - it's yours. Questions from the office show at the top - answer them there.",
-  sections: [SIGN_IN_CREW, POSTER_CONFIRM, HAND_OVER, APPROVE_HOURS, DAILY_LOG, REQUESTS, HIRE_CHECK, RECEIPTS_BINS, MESSAGES, TOOLS, REMINDERS, REGIONAL_LINK,
+  sections: [SIGN_IN_CREW, POSTER_CONFIRM, HAND_OVER, APPROVE_HOURS, DAILY_LOG, VARIATION_DOCKET, REQUESTS, HIRE_CHECK, RECEIPTS_BINS, MESSAGES, TOOLS, REMINDERS, REGIONAL_LINK,
     { title: "If something goes wrong", steps: [
       { lead: "A wrong time, a missed sign-out or the wrong person?", text: "Only the office can fix a time - tell them." },
       { lead: "Link not working?", text: "Ask the office for a new one." },
@@ -216,7 +229,9 @@ export const HANDOVER_GUIDE: HowToGuide = {
   title: "How to use - running sign-in today",
   sub: "This link only works today",
   rule: "You're running sign-in for this job today. The link stops working tonight - don't share it.",
-  sections: [SIGN_IN_CREW, POSTER_CONFIRM, DAILY_LOG, REQUESTS, HIRE_CHECK,
+  sections: [SIGN_IN_CREW, POSTER_CONFIRM, DAILY_LOG,
+    { ...VARIATION_DOCKET, after: "This link ends tonight. A draft you save goes to your own supervisor link if you have one - if not, to the supervisor who handed over, to finish." },
+    REQUESTS, HIRE_CHECK,
     { title: "If something goes wrong", steps: [
       { lead: "A wrong time or a missed sign-out?", text: "Only the office can fix a time - tell them or the supervisor." },
       { lead: "Anything else:", text: "call the office." },
