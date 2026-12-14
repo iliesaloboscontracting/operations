@@ -45,6 +45,12 @@
 //  (15) The reminder (a tsx child, fake clock, stub push host): 3 full days after the last save, once, one push a person,
 //       the supervisor's links first and a hand-over link only for what it can open, never DRIVER / OFFICE, nothing before
 //       7am or from 5pm, nobody with alerts on = not marked, two runs at once = one push, both kill switches.
+//  (16) Security fixes (Ilies approved VDR-001..VDR-009, 14 Dec 2026: "yes approve all of them"): VDR-001 a hand-over link
+//       never reaches the same person's supervisor-link drafts; VDR-002 who may finish a stand-in's draft goes with its job;
+//       VDR-003 one form (formKey, unique) is one docket and someone else's key tells nothing; VDR-004 the owner told once
+//       over 100 new drafts a day, 429 over 500; VDR-005 "Draft started ..., signed ..." and who started it, screen only;
+//       VDR-006 a discarded draft found by key only -> a new key; VDR-007 a cancelled job says so, a merged one is followed;
+//       VDR-008 unsaved typing kept by person id; VDR-009 the docket screen's read limit.
 // WRITES on the test copy: made-up people, two projects with a job today each, links of every kind, drafts and dockets (kept -
 // they're append-only), status events, a docket photo, test phone-alert devices. Links revoked and people switched off
 // at the end.
@@ -83,7 +89,7 @@ const netLines = (c) => { try { return readFileSync(c.p.netLog, "utf8").split("\
 export default {
   id: "variation-dockets",
   title: "Variation / day dockets: SUPERVISOR + own-job HANDOVER links only, signed before Send, no $ anywhere, numbered safely, never edited, office matrix, coordinator status, photos, alert to coordinator + owner only, drafts (unlimited, no signature kept, one docket each), kill switch, no outbound",
-  writes: true, timeoutMs: 420_000,
+  writes: true, timeoutMs: 600_000,
   applies: (c) => c.hasPath("src/lib/variations/rules.ts") || "needs lib/variations/rules.ts",
   async run(t, c) {
     const db = c.db;
@@ -438,7 +444,7 @@ export default {
       t.ok(again.status === 409 && again.body?.sent === won?.body?.docket?.number && !(await listD(L.sup)).rows?.some((r) => r.id === id), "drafts: off the list; opening it says it's sent");
       t.status((await save(L.sup, { ...fill(), version: sentRow?.version }, id)).status, 409, "drafts: a sent one can't be changed");
       const same = (await c.json(`/api/variations/${won?.body?.docket?.id}`, "MANAGER")).body?.docket;
-      t.ok(same?.filledInAt === null && same?.signatures?.customer && same?.signatures?.lobos, "drafts: started and signed the same day - no \"Filled in\" line", JSON.stringify(same?.filledInAt));
+      t.ok(same?.draftStartedAt === null && same?.draftStartedBy === null && same?.signatures?.customer && same?.signatures?.lobos, "drafts: started and signed the same day by one person - no \"Draft started\" line", JSON.stringify(same?.draftStartedAt));
       // a first save whose reply was lost, then sent straight away: that draft is closed too
       const k3 = `rc-form-${tag}-0000000003`;
       const s3 = await save(L.sup, { ...fill(), formKey: k3 });
@@ -506,8 +512,11 @@ export default {
       const dl = await db.variationDocket.findUnique({ where: { id: sl.body?.docket?.id ?? "-" } });
       t.ok(dl?.day === oldDay && dl.signedAt.getTime() >= t0 - 1000 && dl.projectId === P5.id && JSON.parse(dl.photoIds).length === photosNow.length, "drafts: the docket keeps the job's day; the signing time is when they signed");
       const ofl = (await c.json(`/api/variations/${dl?.id}`, "MANAGER")).body?.docket;
-      t.ok(!!ofl?.filledInAt && ofl.filledInAt < ofl.signedAt, "drafts: the office sees when it was filled in and when it was signed");
-      t.ok(/Filled in \{sydDay\(d\.filledInAt\)\}, signed \{sydDay\(d\.signedAt\)\}/.test(readFileSync(path.join(c.p.appDir, "src/app/variations/[id]/page.tsx"), "utf8")), "drafts: ...on the page and the print (source)");
+      t.ok(!!ofl?.draftStartedAt && ofl.draftStartedAt < ofl.signedAt && ofl.draftStartedBy === null, "drafts: the office sees when it was started and when it was signed");
+      const page = readFileSync(path.join(c.p.appDir, "src/app/variations/[id]/page.tsx"), "utf8");
+      const [print, aside] = [page.slice(page.indexOf('<article id="variation-docket"'), page.indexOf("</article>")), page.slice(page.indexOf("<aside"), page.indexOf("</aside>"))];
+      t.ok(/Draft started \{sydDay\(d\.draftStartedAt\)\}, signed \{sydDay\(d\.signedAt\)\}/.test(print) && !/Filled in /.test(page), "VDR-005: \"Draft started <date>, signed <date>\" on the page and the print (source)");
+      t.ok(/draftStartedBy/.test(aside) && /jobNote/.test(aside) && !/draftStartedBy|jobNote/.test(print), "VDR-005 / VDR-007: who started it and the job note are beside it, never printed (source)");
       // a stand-in's hand-over link
       await db.siteLink.update({ where: { id: L.handover.id }, data: { createdBy: `${S.name} (site)` } });
       const hs = await save(L.handover, fill({ note: "from the stand-in" }));
@@ -558,6 +567,141 @@ export default {
       t.status(await c.get(`${DR}/${d4}`, "OWNER"), 409, "unsigned drafts: one discarded since says so");
       t.status(await c.get(`${DR}/nope0000000000`, "OWNER"), 404, "unsigned drafts: a made-up one");
       await db.variationDraft.update({ where: { id: rawD.id }, data: { status: "DISCARDED", closedAt: new Date() } });
+
+      // ---- (16) security fixes VDR-001..VDR-009 (Ilies approved 14 Dec 2026: "yes approve all of them") ----
+      const V = await mk("RC Var fix V"), W = await mk("RC Var fix W"), F = await mk("RC Var fix F");
+      const looseP = async (name, people, extra = {}) => {
+        const p = extra.loose ? null : await db.project.create({ data: { name: `RC Var ${name} ${tag}`, status: "ACTIVE" } }); if (p) made.projects.push(p.id);
+        const j = await db.job.create({ data: { projectId: p?.id ?? null, title: `RC Var ${name} ${tag}`, date: day, shift: "DAY", status: "ACTIVE", startTime: "7am", endTime: "3:30pm" } });
+        for (const r of people) await db.assignment.create({ data: { jobId: j.id, resourceId: r.id, role: "Supervisor" } });
+        return { p, j };
+      };
+      for (const r of [V, W, F]) await db.assignment.create({ data: { jobId: J.id, resourceId: r.id, role: "Supervisor" } });
+      const VL = { sup: await makeLink(db, "SUPERVISOR", V.id), sup2: await makeLink(db, "SUPERVISOR", V.id), hand: await makeLink(db, "HANDOVER", V.id, { jobId: J.id, expiresAt: later }), w: await makeLink(db, "SUPERVISOR", W.id), f: await makeLink(db, "SUPERVISOR", F.id) };
+      for (const l of Object.values(VL)) made.links.push(l.id);
+      const key = (n) => `rc-fix-${tag}-000000000${n}`;
+      const V2J = await looseP("fix second job", [V]);
+
+      // VDR-001: a hand-over link never shows the same person's drafts from their own supervisor link
+      const upV = await upload(VL.sup, J.id);
+      const pv = upV.ref ? [upV.id] : [];
+      const own = (await save(VL.sup, fill({ note: "from my own link", photoIds: pv }))).body?.draft;
+      t.ok(!!own && !(await listD(VL.hand)).rows?.some((r) => r.id === own.id) && (await call("GET", VL.hand, "/variation")).body?.drafts?.total === 0, "VDR-001: not on the person's hand-over link's list");
+      t.status((await openD(VL.hand, own?.id)).status, 404, "VDR-001: opening it there");
+      t.status((await save(VL.hand, { ...fill(), version: 1 }, own?.id)).status, 404, "VDR-001: saving it there");
+      t.status((await call("POST", VL.hand, `/variation/drafts/${own?.id}/discard`, { version: 1 })).status, 404, "VDR-001: discarding it there");
+      t.status((await send(VL.hand, base({ draftId: own?.id, draftVersion: 1 }))).status, 404, "VDR-001: sending it there");
+      if (pv.length) {
+        t.status((await call("GET", VL.hand, `/variation/media/${pv[0]}?draft=${own?.id}`)).status, 404, "VDR-001: its photo there");
+        t.status((await call("GET", VL.sup2, `/variation/media/${pv[0]}?draft=${own?.id}`)).status, 302, "VDR-001: ...still on their other supervisor link");
+      } else t.note("VDR-001: the photo part wasn't run - no media bucket on this run");
+      const hd = (await save(VL.hand, fill({ note: "from the hand-over" }))).body?.draft;
+      t.ok((await listD(VL.hand)).rows?.map((r) => r.id).join() === hd?.id && (await openD(VL.hand, hd?.id)).status === 200 && (await save(VL.hand, { ...fill(), version: 1 }, hd?.id)).status === 200, "VDR-001: a stand-in's own hand-over draft still lists, opens and saves there");
+      t.ok((await openD(VL.sup, hd?.id)).status === 200 && (await openD(VL.sup, own?.id)).status === 200, "VDR-001: both are on their supervisor link");
+
+      // VDR-002: who may finish it goes with the job
+      await db.assignment.create({ data: { jobId: V2J.j.id, resourceId: W.id, role: "Supervisor" } });
+      const V3J = await looseP("fix third job", [W]);
+      const bk = async (id) => JSON.parse((await row(id))?.backupIds ?? "null");
+      t.ok((await bk(hd?.id))?.includes(W.id), "VDR-002: saved again on the same job, the people who may finish it stay", JSON.stringify((await bk(hd?.id))?.length));
+      const mv = await save(VL.sup, { ...fill({ jobId: V2J.j.id }), version: 2 }, hd?.id);
+      t.ok(mv.status === 200 && JSON.stringify(await bk(hd?.id)) === "[]", "VDR-002: moved to another job on a supervisor link - nobody left over from the old job", `${mv.status} ${JSON.stringify(await bk(hd?.id))}`);
+      const hd2 = (await save(VL.hand, fill())).body?.draft, hd3 = (await save(VL.hand, fill())).body?.draft;
+      await db.siteLink.updateMany({ where: { id: { in: [VL.hand.id, VL.sup.id, VL.sup2.id] } }, data: { expiresAt: new Date(Date.now() - 1000), revokedAt: new Date() } });
+      t.status((await openD(VL.w, hd?.id)).status, 404, "VDR-002: ...so the old job's back-up can't open it once the stand-in's links end");
+      t.ok((await openD(VL.w, hd2?.id)).status === 200 && (await save(VL.w, { ...fill(), version: 1 }, hd2?.id)).status === 200 && (await openD(L.sup2, hd2?.id)).status === 404, "VDR-002: on the same job the back-up still finishes it, nobody else");
+      t.ok((await save(VL.w, { ...fill({ jobId: V3J.j.id }), version: 1 }, hd3?.id)).status === 200 && JSON.stringify(await bk(hd3?.id)) === JSON.stringify([W.id]) && (await openD(VL.w, hd3?.id)).status === 200, "VDR-002: the back-up moving it to their own job keeps it, only them");
+      const sentB = await send(VL.w, base({ draftId: hd2?.id, draftVersion: 2 }));
+      t.status(sentB.status, 201, "VDR-002: ...and sends it");
+
+      // VDR-005: who started it, on the office's screen
+      const byV = (await c.json(`/api/variations/${sentB.body?.docket?.id}`, "MANAGER")).body?.docket;
+      t.ok(byV?.draftStartedBy === V.name && byV.lobosName === W.name && byV.draftStartedAt === null, "VDR-005: the office sees who started the draft when someone else signed", JSON.stringify({ d: byV?.draftStartedAt }));
+
+      // VDR-003: one form is one docket, however often it arrives
+      const w3 = await makeLink(db, "SUPERVISOR", W.id); made.links.push(w3.id);
+      const docsOf = async (formKey) => { const f = await db.variationDocketForm.findUnique({ where: { formKey } }); return f ? db.variationDocket.count({ where: { id: f.docketId } }) : 0; };
+      const dn = await dockets(), drn = await draftAll();
+      const f1 = await send(VL.w, base({ formKey: key(1) }));
+      const f2 = await send(VL.w, base({ formKey: key(1), note: "sent again" }));
+      const f3 = await send(w3, base({ formKey: key(1) }));
+      const num = f1.body?.docket?.number;
+      t.ok(f1.status === 201 && f2.status === 409 && f2.body?.sent === num && f3.status === 409 && f3.body?.sent === num && (await dockets()) === dn + 1, "VDR-003: the same Send again after a lost reply is told the number - one docket", [f1, f2, f3].map((r) => r.status).join());
+      const lateSave = await save(VL.w, { ...fill(), formKey: key(1) });
+      t.ok(lateSave.status === 409 && lateSave.body?.sent === num && (await draftAll()) === drn, "VDR-003: a Save of it afterwards is told the same, no draft left behind", String(lateSave.status));
+      const dk0 = await dockets();
+      const many = await Promise.all([1, 2, 3, 4].map(() => send(VL.w, base({ formKey: key(2) }))));
+      t.ok(many.filter((r) => r.status === 201).length === 1 && many.filter((r) => r.status === 409 && r.body?.sent).length === 3 && (await docsOf(key(2))) === 1 && (await dockets()) === dk0 + 1, "VDR-003: four taps at once make one docket", many.map((r) => r.status).join());
+      const notMine = await send(L.sup2, base({ jobId: J2.id, formKey: key(1) })), otherS = await save(L.sup2, { ...fill({ jobId: J2.id }), formKey: key(1) });
+      t.ok([notMine, otherS].every((r) => r.status === 409 && r.body?.newKey === true && !r.body.sent && !/V-\d/.test(r.text)), "VDR-003: someone else's key tells them nothing about a docket", `${notMine.status} ${otherS.status}`);
+      for (let i = 3; i < 7; i++) {
+        const [a, b] = await Promise.all([save(VL.w, { ...fill(), formKey: key(i) }), send(VL.w, base({ formKey: key(i) }))]);
+        const left = await db.variationDraft.findUnique({ where: { formKey: key(i) } });
+        const docs = await docsOf(key(i));
+        t.ok(docs === 1 ? left?.status !== "OPEN" : docs === 0 && b.status === 409 && left?.status === "OPEN", `VDR-003: a Save and a Send of one form at once never leave both (${i - 2})`, `${a.status} ${b.status} ${left?.status ?? "no draft"} ${docs}`);
+      }
+      const plain = await send(VL.w, base());
+      t.ok(plain.status === 201 && (await db.variationDocketForm.count({ where: { docketId: plain.body?.docket?.id ?? "-" } })) === 0, "VDR-003: a docket with no key still sends");
+
+      // VDR-006: a form whose draft was discarded somewhere else
+      const g1 = (await save(VL.w, { ...fill(), formKey: key(7) })).body?.draft;
+      await call("POST", w3, `/variation/drafts/${g1?.id}/discard`, { version: 1 });
+      const dk = await dockets(), g2 = await save(VL.w, { ...fill(), formKey: key(7) }), g3 = await send(VL.w, base({ formKey: key(7) }));
+      t.ok([g2, g3].every((r) => r.status === 409 && r.body?.newKey === true) && (await dockets()) === dk && (await row(g1?.id))?.status === "DISCARDED", "VDR-006: by key only, a discarded draft asks the phone for a new key", `${g2.status} ${g3.status}`);
+      t.ok((await save(VL.w, { ...fill(), formKey: key(8) })).status === 201 && (await send(VL.w, base({ formKey: key(9) }))).status === 201, "VDR-006: with a new key it saves and sends as new");
+      const byId = await send(VL.w, base({ draftId: g1?.id, draftVersion: 1, formKey: `${key(7)}b` }));
+      t.ok(byId.status === 409 && !byId.body?.newKey, "VDR-006: opened by its id, a discarded one still can't be sent");
+      const form = readFileSync(path.join(c.p.appDir, "src/components/site/VariationDocket.tsx"), "utf8");
+      t.ok(/if \(j\.newKey && !again\) \{ const fresh = newKey\(\); setFormKey\(fresh\); return post\(what, url, \{ \.\.\.body, formKey: fresh \}, true\); \}/.test(form), "VDR-006: the phone does it by itself, once, with the form as it is (source)");
+
+      // VDR-007: a job cancelled or merged since
+      const C1 = await looseP("fix cancelled", [W]);
+      const cd = (await save(VL.w, fill({ jobId: C1.j.id }))).body?.draft;
+      t.ok((await openD(VL.w, cd?.id)).body?.draft?.jobCancelled === false, "VDR-007: nothing said while the job is on");
+      await db.job.update({ where: { id: C1.j.id }, data: { status: "CANCELLED", cancelledAt: new Date(), cancelReason: "RC" } });
+      t.ok((await openD(VL.w, cd?.id)).body?.draft?.jobCancelled === true && (await c.json(`${DR}/${cd?.id}`, "OWNER")).body?.draft?.jobCancelled === true, "VDR-007: the phone and the unsigned list say the job was cancelled");
+      const cs = await send(VL.w, base({ jobId: C1.j.id, draftId: cd?.id, draftVersion: 1 }));
+      t.ok(cs.status === 201 && (await c.json(`/api/variations/${cs.body?.docket?.id}`, "MANAGER")).body?.docket?.jobNote === "This job was cancelled.", "VDR-007: it still sends, and the office docket says so", String(cs.status));
+      t.ok((await c.json(`/api/variations/${plain.body?.docket?.id}`, "MANAGER")).body?.docket?.jobNote === null, "VDR-007: nothing on an ordinary docket");
+      const M1 = await looseP("fix loose", [W], { loose: true }), M2 = await looseP("fix target", []);
+      const upM = await upload(VL.w, M1.j.id), pm = upM.ref ? [upM.id] : [];
+      const md = (await save(VL.w, fill({ jobId: M1.j.id, photoIds: pm }))).body?.draft, early = await send(VL.w, base({ jobId: M1.j.id }));
+      t.status(await c.req("POST", `/api/jobs/${M1.j.id}/merge-into`, "MANAGER", { targetJobId: M2.j.id, reason: "RC same job" }), 200, "VDR-007: (a Manager merges the job into its project's)");
+      const mo = (await openD(VL.w, md?.id)).body?.draft;
+      t.ok(mo?.job?.id === M2.j.id && mo.job.projectName === M2.p.name && mo.jobCancelled === false, "VDR-007: a draft on a merged job follows it to the project's job", JSON.stringify({ c: mo?.jobCancelled }));
+      const ms = await send(VL.w, base({ jobId: M1.j.id, draftId: md?.id, draftVersion: 1, photoIds: pm }));
+      const mr = await db.variationDocket.findUnique({ where: { id: ms.body?.docket?.id ?? "-" } });
+      t.ok(ms.status === 201 && mr?.jobId === M2.j.id && mr.projectId === M2.p.id && JSON.parse(mr.photoIds).length === pm.length, "VDR-007: ...and is sent on it from a phone that still had the old one, photo kept", `${ms.status} ${ms.body?.error ?? ""}`);
+      t.ok((await c.json(`/api/variations/${early.body?.docket?.id}`, "MANAGER")).body?.docket?.jobNote === `This job was merged into ${M2.p.name}'s job for that day.`, "VDR-007: a docket sent before the merge says where the job went");
+
+      // VDR-004: told over 100 a day, stopped at 500
+      const many4 = (n, at = new Date()) => db.variationDraft.createMany({ data: Array.from({ length: n }, () => ({ ...copy, resourceId: F.id, personName: F.name, siteLinkId: VL.f.id, linkKind: "SUPERVISOR", backupIds: "[]", status: "OPEN", closedAt: null, docketId: null, version: 1, savedAt: at, createdAt: at })) });
+      const told = () => db.photoCapNotice.count({ where: { resourceId: F.id, cap: "VARIATION_DRAFTS" } });
+      await many4(50, new Date(Date.now() - 2 * 86_400_000)); // another day's never count
+      await many4(99);
+      const n100 = (await save(VL.f, fill())).status; await new Promise((r) => setTimeout(r, 500)); const at100 = await told();
+      const e1 = await save(VL.f, fill());
+      for (let i = 0; i < 20 && !(await told()); i++) await new Promise((r) => setTimeout(r, 100));
+      const n102 = (await save(VL.f, fill())).status; await new Promise((r) => setTimeout(r, 300));
+      t.ok(n100 === 201 && at100 === 0 && e1.status === 201 && n102 === 201 && (await told()) === 1, "VDR-004: the 100th draft of a day tells nobody; the 101st marks the owner's one alert", `${n100} ${at100} ${e1.status} ${n102}`);
+      await many4(397);
+      const d500 = await save(VL.f, fill()), d501 = await save(VL.f, fill());
+      const inDay = await db.variationDraft.count({ where: { resourceId: F.id, createdAt: { gte: new Date(Date.now() - 12 * 3_600_000) } } });
+      t.ok(d500.status === 201 && d501.status === 429 && inDay === 500 && /500 new drafts today/.test(d501.body?.error ?? ""), "VDR-004: the 500th saves, the 501st 429 in plain words, nothing kept", `${d500.status} ${d501.status} ${inDay}`);
+      t.ok((await save(VL.f, { ...fill({ note: "still fine" }), version: 1 }, e1.body?.draft?.id)).status === 200 && (await send(VL.f, base({ draftId: e1.body?.draft?.id, draftVersion: 2 }))).status === 201 && (await send(VL.f, base())).status === 201, "VDR-004: saving and sending a draft, and an ordinary docket, aren't affected");
+      t.ok((await listD(VL.f)).total === 549, "VDR-004: and all of them are still listed");
+      await db.variationDraft.updateMany({ where: { resourceId: F.id, status: "OPEN" }, data: { status: "DISCARDED", closedAt: new Date() } });
+
+      // VDR-008: whose unsaved typing it is
+      const [wv, s2v] = [(await call("GET", VL.w, "/variation")).body, (await call("GET", L.sup2, "/variation")).body];
+      t.ok(wv?.personId === W.id && s2v?.personId === S2.id, "VDR-008: the phone gets the person's id, not only a name");
+      t.ok(!/who: view\.lobosName|keptForm\(v\.lobosName\)/.test(form) && /who: view\.personId/.test(form) && /const show = \(o: Open\) => \{ forgetOthers\(view\.personId\);/.test(form), "VDR-008: unsaved typing is kept by that id and goes when someone else opens a form (source)");
+
+      // VDR-009: the docket screen has the drafts' read limit
+      const reads = [];
+      for (let i = 0; i < 121; i++) reads.push((await call("GET", VL.f, "/variation")).status);
+      t.ok(reads[0] === 200 && reads[60] === 200 && reads[120] === 429, "VDR-009: more than 120 reads in a minute is slowed down (429)", `${reads[0]} ${reads[60]} ${reads[120]}`);
+      t.status((await call("GET", VL.w, "/variation")).status, 200, "VDR-009: ...nobody else is");
 
       // ---- (8) the day's cap ----
       let ok3 = 0, last = 0;
@@ -615,6 +759,26 @@ export default {
         catch (e) { t.note(`couldn't decrypt the stubbed push: ${String(e?.message ?? e).slice(0, 120)}`); }
         t.ok(payload?.title === "Variation docket signed" && payload?.url === `/variations/${id1}` && payload?.body === `Variation ${num1} signed - ${P.name} (${S.name})`, "the alert's words and where it opens", JSON.stringify(payload));
         t.ok(!!payload && noMoney(JSON.stringify(payload)), "no money in the alert");
+
+        // ---- (16) VDR-004: the owner's one alert a day ----
+        const flood = runChild("flood", [
+          `import https from "node:https";`, `import { EventEmitter } from "node:events";`, `import { createRequire } from "node:module";`,
+          `const req = createRequire(${JSON.stringify(path.join(c.p.appDir, "package.json"))});`,
+          `const keys = req("web-push").generateVAPIDKeys(); process.env.VAPID_PUBLIC_KEY = keys.publicKey; process.env.VAPID_PRIVATE_KEY = keys.privateKey; process.env.VAPID_SUBJECT = "mailto:release-check@example.test";`,
+          `const seen = [];`,
+          `https.request = (opts, cb) => { const r = new EventEmitter(); const chunks = []; r.write = (b) => { chunks.push(Buffer.from(b)); return true; }; r.destroy = () => {}; r.setTimeout = () => r;`,
+          `  r.end = () => { seen.push({ host: opts.hostname, path: opts.path, body: Buffer.concat(chunks).toString("base64") }); const res = new EventEmitter(); res.statusCode = 201; res.headers = {}; cb(res); process.nextTick(() => res.emit("end")); }; return r; };`,
+          `const { tellOwnerManyDrafts: tell } = await import(${JSON.stringify(fileUrl("src/lib/variations/draftWatch.ts"))}); const who = { id: ${JSON.stringify(V.id)}, name: ${JSON.stringify(V.name)} };`,
+          `const a = await Promise.all([tell(who), tell(who)]); const n1 = seen.length; const b = await tell(who); const n2 = seen.length; const next = await tell(who, new Date(Date.now() + 25 * 3600000));`,
+          `console.log("RESULT " + JSON.stringify({ a, b, n1, n2, next, seen })); process.exit(0);`,
+        ]);
+        const owners = new Set((await db.pushDevice.findMany({ where: { user: { email: c.users.OWNER.email } }, select: { endpoint: true } })).map((d) => { try { const u = new URL(d.endpoint); return `${u.hostname}${u.pathname}`; } catch { return ""; } }));
+        const toOwner = (flood?.seen ?? []).filter((s) => s.path === pathOf(owEp));
+        t.ok(flood?.a?.filter(Boolean).length === 1 && flood.b === false && flood.n2 === flood.n1 && flood.next === true && toOwner.length === 2, "VDR-004: one alert a person a day, even asked twice at once; the next day again", JSON.stringify(flood && { a: flood.a, b: flood.b, n: [flood.n1, flood.n2], o: toOwner.length }));
+        t.ok(!!flood?.seen.length && flood.seen.every((s) => owners.has(`${s.host}${s.path}`)), "VDR-004: the owner's phones only");
+        let fp = null;
+        try { fp = JSON.parse(createRequire(path.join(c.p.appDir, "package.json"))("http_ece").decrypt(Buffer.from(toOwner[0].body, "base64"), { version: "aes128gcm", privateKey: ow.ecdh, authSecret: ow.auth }).toString("utf8")); } catch { /* the check below says so */ }
+        t.ok(fp?.body === `${V.name} has started more than 100 drafts today.` && fp.url === "/variations#unsigned-drafts" && noMoney(JSON.stringify(fp)), "VDR-004: its words - a name and a count, no amount", JSON.stringify(fp));
 
         // ---- (10) the kill switch ----
         const k = runChild("off", [
