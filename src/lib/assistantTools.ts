@@ -147,7 +147,10 @@ function textForModel(x: unknown, key?: string): unknown {
   return x;
 }
 // FT-001 (Ilies, 22 Nov 2026, "approve b"): who is full-time is for the board's colours only - never sent to the model.
-export const RESOURCE_FIELDS_NOT_FOR_MODEL = ["notes", "fullTime"] as const;
+// SEC-VDR-A (Ilies approved 14 Dec 2026): a person's or a hire company's phone and email, and a person's tickets, never go
+// to the AI provider either. `agency` stays - it's the company's name, which "what's on hire" needs; the register keeps no
+// other agency contact field (its notes are dropped above).
+export const RESOURCE_FIELDS_NOT_FOR_MODEL = ["notes", "fullTime", "phone", "email", "tickets"] as const;
 function resourceForModel(r: unknown): unknown {
   if (!r || typeof r !== "object") return textForModel(r);
   const out = toPublicResource({ ...(r as Record<string, unknown>) }, "VIEWER");

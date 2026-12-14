@@ -2,7 +2,7 @@
 // carries the notes or contract value notes - free text that can hold rates and prices.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { jobsForModel, projectsForModel, resourcesForModel, runTool, trackingForModel } from "./assistantTools";
+import { ASSISTANT_TOOLS, jobsForModel, projectsForModel, resourcesForModel, runTool, trackingForModel } from "./assistantTools";
 
 test("get_projects: notes and contract value notes are dropped, everything else kept", () => {
   const reply = [
@@ -188,6 +188,28 @@ test("get_projects: anything that isn't a list passes through untouched", () => 
   const err = { error: "Forbidden" };
   assert.equal(projectsForModel(err), err);
   assert.equal(projectsForModel(null), null);
+});
+
+test("SEC-VDR-A: no phone, email or tickets reach the model (get_jobs / get_resources, via runTool too); the agency's name stays", async () => {
+  const person = { id: "r1", name: "Alex", type: "PERSONNEL", role: "Operator", agency: null, phone: "0400 000 111", email: "alex@example.test", tickets: "HRWL CV 12345" };
+  const hire = { id: "r2", name: "20t excavator", type: "HIRE", agency: "Coates", phone: "02 9000 0000", email: "hire@example.test", tickets: null, onHireDate: "2026-11-01" };
+  const jobs = [{ id: "j1", title: "Site", assignments: [person, hire].map((resource, i) => ({ id: `a${i}`, role: null, resource })) }];
+  const clean = (x: unknown) => {
+    const s = JSON.stringify(x);
+    for (const bad of ["0400", "9000 0000", "example.test", "HRWL", "\"phone\"", "\"email\"", "\"tickets\""]) assert.ok(!s.includes(bad), bad);
+    assert.ok(s.includes("Alex") && s.includes("Coates"));
+  };
+  clean(resourcesForModel([person, hire]));
+  clean(jobsForModel(jobs));
+  assert.equal(person.phone, "0400 000 111"); // the route's own reply isn't changed
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (url: string) => new Response(JSON.stringify(String(url).includes("/api/jobs") ? jobs : [person, hire]), { status: 200 })) as typeof fetch;
+  try {
+    clean((await runTool("get_resources", {}, "http://localhost", null)).data);
+    clean((await runTool("get_jobs", { date: "2026-12-14" }, "http://localhost", null)).data);
+  } finally { globalThis.fetch = real; }
+  // Nothing tells a Manager the assistant can answer with them.
+  assert.ok(!/phone|e-?mail|ticket|licen[cs]e|contact/i.test(ASSISTANT_TOOLS.filter((x) => x.name !== "search_documents").map((x) => x.description).join(" ")));
 });
 
 test("FT-001: who is full-time never reaches the model (get_jobs / get_resources, via runTool too)", async () => {
