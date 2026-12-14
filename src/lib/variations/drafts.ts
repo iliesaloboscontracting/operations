@@ -11,6 +11,7 @@ import { isUniqueClash, linkMayFill } from "./rules";
 import { DRAFT_DAY_FULL, DRAFT_GONE, DRAFT_LIMITS, formKeyOf, parseDraft, personLabel, readDraft, type DraftContent, type DraftOpenDTO, type DraftSavedDTO } from "./draftRules";
 import { backupsForLink, closedReason, draftJob, draftOfForm, draftPhotoProblem, draftToChange, findDraft, jobForDraft, sentWithKey, type DocketJob, type Draft, type DraftFail } from "./draftAccess";
 import { dayStart, linkJob, variationJobs } from "./store";
+import { serial } from "./serial";
 import { tellOwnerManyDrafts } from "./draftWatch";
 import { OLD_PAGE, signedMark } from "./signedMark";
 
@@ -34,7 +35,8 @@ async function check(link: ResolvedLink, draft: Draft | null, body: Record<strin
 // "Save draft" on a new docket. Only on a job the link may start a docket for now. formKey: the phone's own mark for
 // this form - the same save arriving twice (the first reply was lost) saves the draft it already made, and one that was
 // already SENT is told its docket's number (VDR-003: looked up again after the row is written, in the same transaction, so a
-// Send and a late Save of one form can't both stand). VDR-004: 500 new ones a person a Sydney day, counted in the database.
+// Send and a late Save of one form can't both stand). VDR-010: the write waits its turn with the sends (serial.ts) - only the
+// write, so nothing here calls serial() from inside it. VDR-004: 500 new ones a person a Sydney day, counted in the database.
 class NotStarted extends Error { constructor(public fail: DraftFail) { super("not started"); } }
 export async function startDraft(link: ResolvedLink, body: Record<string, unknown>, now = new Date()): Promise<Saved | DraftFail> {
   if (!linkMayFill(link)) return NO;
@@ -49,7 +51,7 @@ export async function startDraft(link: ResolvedLink, body: Record<string, unknow
   if ("error" in c) return c;
   const backupIds = await backupsForLink(link, now);
   try {
-    const { row, today } = await prisma.$transaction(async (tx) => {
+    const { row, today } = await serial(() => prisma.$transaction(async (tx) => {
       const row = await tx.variationDraft.create({
         data: {
           resourceId: link.person.id!, personName: link.person.name.slice(0, 80), siteLinkId: link.id, linkKind: link.kind, backupIds: JSON.stringify(backupIds),
@@ -62,7 +64,7 @@ export async function startDraft(link: ResolvedLink, body: Record<string, unknow
       const today = await tx.variationDraft.count({ where: { resourceId: link.person.id!, createdAt: { gte: dayStart(now) } } });
       if (today > DRAFT_LIMITS.startedPerDay) throw new NotStarted({ error: DRAFT_DAY_FULL, status: 429 });
       return { row, today };
-    });
+    }));
     // Never holds up (or fails) the save.
     if (today > DRAFT_LIMITS.tellOwnerOver) void tellOwnerManyDrafts({ id: link.person.id!, name: link.person.name }, now).catch(() => undefined);
     return saved(row.id, row.version, now);

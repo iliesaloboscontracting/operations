@@ -24,6 +24,7 @@ import {
 import { formKeyOf, startedEarlier } from "./draftRules";
 import { closedReason, draftForSend, draftList, draftPhotoProblem, jobForDraft, jobNote, sentWithKey } from "./draftAccess";
 import { SIGNED_CHANGED, signedMark } from "./signedMark";
+import { serial } from "./serial";
 import { IDENTICAL_SIGNATURES, identicalSignatures, parseSignature } from "./signature";
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
@@ -35,14 +36,8 @@ const dayText = (day: string) => new Date(`${day}T00:00:00.000Z`).toLocaleDateSt
 const jsonList = (s: string | null | undefined): string[] => { try { const v = JSON.parse(s ?? "[]"); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []; } catch { return []; } };
 type Fail = { error: string; status: number; conflict?: true; sent?: string; resign?: true; newKey?: true };
 
-// One send (and one office status change) at a time on this server: the day's cap, the number and the status are each
-// checked and written together. The unique docket number is the backstop across processes.
-const shared = globalThis as unknown as { __variationChain?: Promise<unknown> };
-function serial<T>(f: () => Promise<T>): Promise<T> {
-  const run = (shared.__variationChain ?? Promise.resolve()).then(f, f);
-  shared.__variationChain = run.catch(() => undefined);
-  return run;
-}
+// One send (and one office status change) at a time on this server (serial.ts): the day's cap, the number and the status are
+// each checked and written together. The unique docket number is the backstop across processes.
 
 // ---------- the link ----------
 

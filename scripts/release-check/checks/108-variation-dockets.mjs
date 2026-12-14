@@ -50,7 +50,8 @@
 //       VDR-003 one form (formKey, unique) is one docket and someone else's key tells nothing; VDR-004 the owner told once
 //       over 100 new drafts a day, 429 over 500; VDR-005 "Draft started ..., signed ..." and who started it, screen only;
 //       VDR-006 a discarded draft found by key only -> a new key; VDR-007 a cancelled job says so, a merged one is followed;
-//       VDR-008 unsaved typing kept by person id; VDR-009 the docket screen's read limit.
+//       VDR-008 unsaved typing kept by person id; VDR-009 the docket screen's read limit; VDR-010 twelve drafts started at once all
+//       save, once each; VDR-011 a Send over 1 MB, or an old page's over 128 KB, 413.
 // WRITES on the test copy: made-up people, two projects with a job today each, links of every kind, drafts and dockets (kept -
 // they're append-only), status events, a docket photo, test phone-alert devices. Links revoked and people switched off
 // at the end.
@@ -690,7 +691,24 @@ export default {
       t.ok(d500.status === 201 && d501.status === 429 && inDay === 500 && /500 new drafts today/.test(d501.body?.error ?? ""), "VDR-004: the 500th saves, the 501st 429 in plain words, nothing kept", `${d500.status} ${d501.status} ${inDay}`);
       t.ok((await save(VL.f, { ...fill({ note: "still fine" }), version: 1 }, e1.body?.draft?.id)).status === 200 && (await send(VL.f, base({ draftId: e1.body?.draft?.id, draftVersion: 2 }))).status === 201 && (await send(VL.f, base())).status === 201, "VDR-004: saving and sending a draft, and an ordinary docket, aren't affected");
       t.ok((await listD(VL.f)).total === 549, "VDR-004: and all of them are still listed");
+      // VDR-010: twelve at once wait their turn (serial.ts) - none times out, none doubles, and the day's stop still holds
+      const full12 = await Promise.all(Array.from({ length: 12 }, () => save(VL.f, fill())));
+      t.ok(full12.every((r) => r.status === 429) && (await db.variationDraft.count({ where: { resourceId: F.id, createdAt: { gte: new Date(Date.now() - 12 * 3_600_000) } } })) === 500, "VDR-010: twelve more at once on a full day: all 429, still 500", full12.map((r) => r.status).join());
       await db.variationDraft.updateMany({ where: { resourceId: F.id, status: "OPEN" }, data: { status: "DISCARDED", closedAt: new Date() } });
+      const burst = await Promise.all(Array.from({ length: 12 }, (_, i) => save(VL.w, fill({ jobId: M2.j.id, note: `RC burst ${i} ${tag}` }))));
+      const burstIds = burst.map((r) => r.body?.draft?.id).filter(Boolean);
+      t.ok(burst.every((r) => r.status === 201) && new Set(burstIds).size === 12 && (await db.variationDraft.count({ where: { content: { contains: "RC burst" }, resourceId: W.id } })) === 12, "VDR-010: twelve drafts started at once are all saved, once each", burst.map((r) => r.status).join());
+      const [d6, s6] = [await Promise.all(Array.from({ length: 6 }, (_, i) => save(VL.w, fill({ jobId: M2.j.id, note: `RC burst mixed ${i} ${tag}` })))), await send(VL.w, base({ jobId: M2.j.id }))];
+      t.ok(d6.every((r) => r.status === 201) && s6.status === 201, "VDR-010: ...and a docket still sends after them", `${d6.map((r) => r.status).join()} ${s6.status}`);
+      await db.variationDraft.updateMany({ where: { resourceId: W.id, status: "OPEN", content: { contains: "RC burst" } }, data: { status: "DISCARDED", closedAt: new Date() } });
+
+      // VDR-011: a Send is never read past 1 MB; what an old page leaves behind is held to a draft's own 128 KB
+      const [nd11, nr11] = [await dockets(), await db.variationDraft.count()];
+      const big1 = await send(VL.w, base({ jobId: M2.j.id, extra: "x".repeat(1_100_000) }));
+      const big2 = await send(VL.w, { ...base({ jobId: M2.j.id, extra: "x".repeat(200_000) }), signedMark: undefined });
+      t.ok(big1.status === 413 && /too big to send/.test(big1.body?.error ?? ""), "VDR-011: a Send over 1 MB: 413 in plain words", String(big1.status));
+      t.ok(big2.status === 413 && /too much for one draft/.test(big2.body?.error ?? ""), "VDR-011: an old page's Send over a draft's limit: 413", String(big2.status));
+      t.ok((await dockets()) === nd11 && (await db.variationDraft.count()) === nr11, "VDR-011: ...and nothing saved by either");
 
       // VDR-008: whose unsaved typing it is
       const [wv, s2v] = [(await call("GET", VL.w, "/variation")).body, (await call("GET", L.sup2, "/variation")).body];
