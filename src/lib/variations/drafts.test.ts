@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { LIMITS, MONEY_REFUSED, linkSafe, parseDocket } from "./rules";
-import { DRAFT_CHANGED, DRAFT_LIMITS, backupsFor, cursorOf, draftSent, draftSummary, filledInEarlier, formKeyOf, parseCursor, parseDraft, readDraft, tidyHidden, type DraftContent } from "./draftRules";
+import { DRAFT_CHANGED, DRAFT_LIMITS, backupsFor, cursorOf, draftSent, draftSummary, formKeyOf, startedEarlier, parseCursor, parseDraft, readDraft, tidyHidden, type DraftContent } from "./draftRules";
 import { startDraft } from "./drafts";
 import type { ResolvedLink } from "../siteLinks";
 
@@ -105,8 +105,8 @@ test("the list's cursor, the form's key, the office's line", () => {
   for (const bad of [null, "", "1_2", "x_abcdefghijkl", "1765681200123_ABC; DROP"]) assert.equal(parseCursor(bad), null);
   assert.equal(formKeyOf("2f1c7c1e-1111-4222-8333-444455556666"), "2f1c7c1e-1111-4222-8333-444455556666");
   for (const bad of [null, 5, "short", "x".repeat(65), "has space in it here"]) assert.equal(formKeyOf(bad), null);
-  assert.equal(filledInEarlier("2026-12-14", "2026-12-16"), true);
-  assert.equal(filledInEarlier("2026-12-14", "2026-12-14"), false);
+  assert.equal(startedEarlier("2026-12-14", "2026-12-16"), true);
+  assert.equal(startedEarlier("2026-12-14", "2026-12-14"), false);
   assert.equal(draftSent("V-0012"), "This draft has already been sent - it's V-0012.");
   assert.equal(DRAFT_CHANGED, "This draft was changed on another phone - open it again.");
 });

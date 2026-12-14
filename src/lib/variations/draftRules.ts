@@ -232,5 +232,5 @@ export function reminderAlert(due: { projectName: string; day: string }[]): Draf
   return assertNoMoney(JSON.stringify(m)) && !hasMoney(m.body) ? m : msg("A variation docket still needs the client's signature.");
 }
 
-// "Filled in 14/12/2026, signed 16/12/2026" - only when the draft was started on an earlier day than it was signed.
-export const filledInEarlier = (startedDay: string, signedDay: string) => startedDay < signedDay;
+// "Draft started 14/12/2026, signed 16/12/2026" - only when the draft was started on an earlier day than it was signed.
+export const startedEarlier = (startedDay: string, signedDay: string) => startedDay < signedDay;

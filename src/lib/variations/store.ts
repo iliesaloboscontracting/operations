@@ -21,7 +21,7 @@ import {
   AGENT_NO_STATUS, LIMITS, STATUS_LABEL, alertRecipients, allocateNumber, currentStatus, docketNo, isAgentEmail, isStatus, linkMayFill, mayReadVariations, parseDocket,
   replaceRefusal, signedAlert, statusChange, totalHours, variationItemMode, variationsOn, type LinkDocketDTO, type LinkJobDTO, type LinkViewDTO, type OfficeDetailDTO, type OfficeRowDTO, type Status,
 } from "./rules";
-import { filledInEarlier } from "./draftRules";
+import { startedEarlier } from "./draftRules";
 import { closedReason, draftForSend, draftList, draftPhotoProblem, jobForDraft } from "./draftAccess";
 import { SIGNED_CHANGED, signedMark } from "./signedMark";
 import { IDENTICAL_SIGNATURES, identicalSignatures, parseSignature } from "./signature";
@@ -317,7 +317,7 @@ export async function officeDetail(id: string, who: Who): Promise<OfficeDetailDT
   const d = await prisma.variationDocket.findUnique({
     where: { id },
     select: {
-      ...OFFICE_ROW, jobId: true, address: true, otherText: true, note: true, customerPosition: true, lobosPosition: true, signedAt: true, linkKind: true,
+      ...OFFICE_ROW, jobId: true, resourceId: true, address: true, otherText: true, note: true, customerPosition: true, lobosPosition: true, signedAt: true, linkKind: true,
       tasks: { select: { n: true, description: true, men: true, start: true, finish: true, hours: true, hoursCalc: true }, orderBy: { n: "asc" } },
       items: { select: { n: true, quantity: true, unit: true, type: true, comment: true }, orderBy: { n: "asc" } },
       signatures: { select: { role: true } },
@@ -327,7 +327,7 @@ export async function officeDetail(id: string, who: Who): Promise<OfficeDetailDT
   const [events, repl, by, draft] = await Promise.all([
     prisma.variationStatusEvent.findMany({ where: { docketId: id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
     numbersOf([d.replacesId]), correctionsOf([id]),
-    prisma.variationDraft.findUnique({ where: { docketId: id }, select: { createdAt: true } }),
+    prisma.variationDraft.findUnique({ where: { docketId: id }, select: { createdAt: true, resourceId: true, personName: true } }),
   ]);
   const status = currentStatus(events);
   const agent = isAgent(who);
@@ -335,7 +335,8 @@ export async function officeDetail(id: string, who: Who): Promise<OfficeDetailDT
     ...officeRow(d, status, repl, by),
     jobId: d.jobId, address: d.address, otherText: d.otherText, note: d.note, customerPosition: d.customerPosition,
     lobosName: d.lobosName, lobosPosition: d.lobosPosition, signedAt: d.signedAt.toISOString(), linkKind: d.linkKind,
-    filledInAt: draft && filledInEarlier(sydneyDay(draft.createdAt), sydneyDay(d.signedAt)) ? draft.createdAt.toISOString() : null,
+    draftStartedAt: draft && startedEarlier(sydneyDay(draft.createdAt), sydneyDay(d.signedAt)) ? draft.createdAt.toISOString() : null,
+    draftStartedBy: draft && draft.resourceId !== d.resourceId ? draft.personName : null,
     replacesId: d.replacesId, corrections: by.get(id) ?? [],
     taskRows: d.tasks.map((t) => ({ ...t, edited: t.hours != null && t.hoursCalc != null && Math.abs(t.hours - t.hoursCalc) > 0.001 })),
     itemRows: d.items,

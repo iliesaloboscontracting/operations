@@ -358,8 +358,9 @@ export type OfficeRowDTO = {
 };
 export type OfficeDetailDTO = OfficeRowDTO & {
   jobId: string; address: string | null; otherText: string | null; note: string | null; customerPosition: string | null;
-  lobosName: string; lobosPosition: string | null; signedAt: string; filledInAt: string | null; linkKind: string; replacesId: string | null;
-  // filledInAt: it came from a draft started on an earlier day than it was signed (14 Dec 2026) - else null
+  lobosName: string; lobosPosition: string | null; signedAt: string; draftStartedAt: string | null; draftStartedBy: string | null; linkKind: string; replacesId: string | null;
+  // draftStartedAt: it came from a draft started on an earlier day than it was signed (14 Dec 2026) - else null. draftStartedBy:
+  // who started it, when that isn't who signed (screen only).
   corrections: { id: string; number: string }[]; // every docket that replaces this one, oldest first (VD-001)
   taskRows: { n: number; description: string; men: number | null; start: string | null; finish: string | null; hours: number | null; hoursCalc: number | null; edited: boolean }[];
   itemRows: { n: number; quantity: number | null; unit: string; type: string; comment: string | null }[];
