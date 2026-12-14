@@ -99,6 +99,7 @@ export async function mergeLooseJob(sourceId: string, targetId: string, who: { i
 
       // The loose job is cancelled - kept, with the reason (its leftover duplicate allocations go into the snapshot).
       await cancelJobInTx(tx, fresh as Job, who, why, "Merged into the project's job");
+      await tx.job.update({ where: { id: sourceId }, data: { mergedIntoId: targetId } }); // where it went (VDR-007) - the cancel above is its history
       return { assignments, signIns: signIns.length, dayReview };
     });
   } catch (e) {

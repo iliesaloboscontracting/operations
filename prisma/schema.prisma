@@ -341,6 +341,7 @@ model Job {
   cancelledBy   String?
   cancelledById String?
   cancelReason  String?
+  mergedIntoId  String? // cancelled by a merge (lib/jobMerge.ts): the project's job it went into - a variation docket draft follows it there (VDR-007)
   sortOrder   Int          @default(0)
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
@@ -2767,8 +2768,8 @@ model AssetFaultEvent {
 // restart and two uploads at once. Append-only.
 model PhotoCapNotice {
   id         String   @id @default(cuid())
-  resourceId String // the machine, or "*" for the all-day ceiling
-  cap        String // WALKAROUND | FAULT | ALL
+  resourceId String // the machine, or "*" for the all-day ceiling; VARIATION_DRAFTS: the person
+  cap        String // WALKAROUND | FAULT | ALL | VARIATION_DRAFTS (more than 100 drafts started that day - the owner told once)
   day        String // YYYY-MM-DD, Sydney
   at         DateTime @default(now())
 
@@ -3190,6 +3191,54 @@ model VariationStatusEvent {
 
   @@index([docketId, createdAt])
   @@index([createdAt])
+}
+
+// Which form on a phone a docket was sent from (VDR-003, 14 Dec 2026): the same Send twice (the first reply was lost) is one
+// docket. Written with the docket, never changed. Its own table, so adding it changes nothing that's already there.
+model VariationDocketForm {
+  formKey   String   @id // the phone's own random mark for that form
+  docketId  String   @unique
+  createdAt DateTime @default(now())
+}
+
+// A variation docket that isn't signed yet (Ilies, 14 Dec 2026: "allow drafts varitation dockets to be filled out incase
+// the buiklder is unavailable.. allow unlimited amount of drafts") - src/lib/variations/draft*.ts. A working paper: it is
+// changed in place (each save adds 1 to `version`; a save, a send or a discard names the version it saw). It belongs to
+// the person (resourceId), not to the link. Never deleted: SENT (docketId = the docket it became, set in the same
+// transaction) and DISCARDED rows stay forever. No docket number, no signature and no amount is ever kept here. Plain ids.
+model VariationDraft {
+  id          String    @id @default(cuid())
+  resourceId  String // whose draft it is (the link's person when it was started)
+  personName  String
+  siteLinkId  String // the link it was started on
+  linkKind    String // SUPERVISOR | HANDOVER
+  backupIds   String    @default("[]") // started on a hand-over link: JSON list of who may finish it once that link has ended, if its person has no live SUPERVISOR link
+  jobId       String
+  projectId   String?
+  day         String // YYYY-MM-DD - the job's date (the docket's Date, whenever it is sent)
+  night       Boolean   @default(false)
+  // The project details when the job was picked (used if the job or project can't be read any more).
+  projectName String
+  jobNo       String?
+  address     String?
+  client      String?
+  content     String // JSON (draftRules.ts DraftContent): ticks, rows, note, photo ids, names - never a signature
+  formKey     String?   @unique // the phone's own mark for the form that started it: a first save sent twice (a lost reply) is one draft, not two
+  savedKey    String? // the mark of the form that saved it last: that form may save again even if it never heard the new version
+  version     Int       @default(1)
+  status      String    @default("OPEN") // OPEN | SENT | DISCARDED
+  docketId    String?   @unique // SENT: the docket it became
+  savedById   String // who saved it last (the link's person)
+  savedBy     String
+  savedLinkId String
+  savedAt     DateTime  @default(now())
+  closedAt    DateTime? // when it was sent or discarded
+  remindedAt  DateTime? // the one reminder to get it signed (3 days after the last save): set before it goes, so it can't go twice. null = none yet
+  createdAt   DateTime  @default(now())
+
+  @@index([resourceId, status, savedAt])
+  @@index([status, linkKind])
+  @@index([status, createdAt])
 }
 
 // Site documents (Ilies approved 25 Nov 2026: "yes build it, deploy once it passes") - src/lib/siteDocs/. Everything

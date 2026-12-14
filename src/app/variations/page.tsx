@@ -12,13 +12,15 @@ import { useAuth } from "@/components/AuthProvider";
 import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
 import { tickLabel, type OfficeRowDTO } from "@/lib/variations/rules";
 import { STATUS_TONE } from "@/components/variations/statusTone";
+import UnsignedDrafts from "@/components/variations/UnsignedDrafts";
+import { isOwner } from "@/lib/owner";
 
 type Data = { rows: OfficeRowDTO[]; projects: { id: string; label: string }[]; statuses: { key: string; label: string }[] };
 const select = "rounded-lg border border-edge bg-panel2 px-2.5 py-1.5 text-xs text-gray-200";
 const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`).toLocaleDateString("en-AU", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short", year: "numeric" });
 
 export default function VariationsPage() {
-  const { canEdit, coordinatorOnly, loading } = useAuth();
+  const { user, canEdit, coordinatorOnly, loading } = useAuth();
   const [f, setF] = useState<{ projectId?: string; status?: string } | null>(null);
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -39,6 +41,8 @@ export default function VariationsPage() {
   if (!canEdit && !coordinatorOnly) return <PageShell title="Variations"><p className="text-sm text-gray-500">Managers, Admins and the project coordinator only.</p></PageShell>;
   return (
     <PageShell title="Variations" subtitle="Variation / day dockets signed by the client on the supervisor's phone. Open one to print it or save it as a PDF and email it to the client.">
+      {/* Ilies, 14 Dec 2026: the owner and the coordinator only - the API refuses everyone else too. */}
+      {(isOwner(user?.email) || coordinatorOnly) && <UnsignedDrafts />}
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <select className={select} value={ff.projectId ?? ""} onChange={(e) => setF((x) => ({ ...(x ?? {}), projectId: e.target.value || undefined }))} aria-label="Job">
           <option value="">All jobs</option>{data?.projects.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}

@@ -13,6 +13,7 @@ export async function register() {
     const { remindAtFinish } = await import("./lib/signOutReminders");
     const { alertShiftStart } = await import("./lib/shiftStartAlert");
     const { swmsSignTick } = await import("./lib/siteDocs/signoffStore");
+    const { remindUnsignedDrafts } = await import("./lib/variations/draftReminder");
     const { recordWeeklySnapshot } = await import("./lib/insights/snapshot");
     const { runFindings } = await import("./lib/findings/store");
     const { nightlyXeroSync } = await import("./lib/xero/live/service");
@@ -53,6 +54,9 @@ export async function register() {
       // haven't signed its current SWMS - the owner, that day's supervisors and the person's own link, once per person +
       // version + window (every 5 min at most). SWMS_SIGN_ALERTS=off stops it.
       swmsSignTick().catch((e) => console.error("swms sign alerts", e instanceof Error ? e.message : "failed"));
+      // Variation docket drafts (Ilies, 14 Dec 2026): 3 days after the last save with no client's signature, one reminder to
+      // whoever can finish it, 7am to 5pm (every 5 min at most). VARIATION_DRAFT_REMINDER=off stops it.
+      remindUnsignedDrafts().catch((e) => console.error("variation draft reminders", e instanceof Error ? e.name : "failed"));
       // Supervisors on the Daily log (every one with DAILY_LOG_PILOT_LINKS=all): no log by 19:00 (Task K). Off when it's empty.
       remindDailyLogs().catch((e) => console.error("daily log reminder check", e));
       // Controlled changes (LCI phase 4): proposals not decided in time expire. Nothing is pushed.

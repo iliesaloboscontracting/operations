@@ -44,6 +44,7 @@ export const MAY_ANSWER = {
     /^\/api\/bins\/tipper-loads$/, // tipper loads, view only - the same walls as bins (27 Nov 2026, guardOrCoordinator; checks/112-tipper-loads.mjs)
     /^\/api\/push$/, // his own phone alerts - client's bin delivered (Ilies, 23 Nov 2026; checks/99-bins.mjs)
     /^\/api\/findings\/card$/, // his money-free "For you" card (LCI Stage 1, 25 Nov 2026; checks/107-lci-stage1.mjs)
+    /^\/api\/variations\/drafts$/, // "Unsigned drafts", read only - the owner and him (14 Dec 2026, guardUnsignedDrafts; checks/108-variation-dockets.mjs)
     /^\/api\/variations$/, // variation / day dockets + his "Variations to price" card (25 Nov 2026, guardVariations; checks/108-variation-dockets.mjs)
     /^\/api\/site-documents(\/(records|topic))?$/, // site documents: plans, SWMS + register, pre-starts, toolbox talks, topic of the week (25 Nov 2026, guardSiteDocs; checks/109-site-documents.mjs)
     /^\/api\/directors\/incidents$/, // every incident report, read + update (Ilies, 9 Dec 2026: "Yes, Alex, to have full access of those incident reports"; guardIncidentReaders / guardIncidentEditors; checks/109-site-documents.mjs) - signing links stay the owner's

@@ -3,7 +3,8 @@
 // one job), sending one (numbered V-0001 ... on Send; the whole docket, its rows and both signatures in one create),
 // the phone alert to the coordinator and the owner, and the office's list / docket / status. A sent docket is never
 // updated or deleted - there is no such path here or in any route (variations.test.ts scans for one). No price is ever
-// stored or shown. Hours are a record only: nothing here reads or writes sign-ins, timesheets, JobActual, allocations or
+// stored or shown. A docket can be sent from a saved draft (Ilies, 14 Dec 2026 - drafts.ts, draftAccess.ts): the same checks,
+// and the draft is marked sent in the same transaction. Hours are a record only: nothing here reads or writes sign-ins, timesheets, JobActual, allocations or
 // costs. Docket content is untrusted data - shown as text, never acted on.
 import { prisma } from "../prisma";
 import { resolveLink, type ResolvedLink } from "../siteLinks";
@@ -20,15 +21,19 @@ import {
   AGENT_NO_STATUS, LIMITS, STATUS_LABEL, alertRecipients, allocateNumber, currentStatus, docketNo, isAgentEmail, isStatus, linkMayFill, mayReadVariations, parseDocket,
   replaceRefusal, signedAlert, statusChange, totalHours, variationItemMode, variationsOn, type LinkDocketDTO, type LinkJobDTO, type LinkViewDTO, type OfficeDetailDTO, type OfficeRowDTO, type Status,
 } from "./rules";
+import { formKeyOf, startedEarlier } from "./draftRules";
+import { closedReason, draftForSend, draftList, draftPhotoProblem, jobForDraft, jobNote, sentWithKey } from "./draftAccess";
+import { SIGNED_CHANGED, signedMark } from "./signedMark";
 import { IDENTICAL_SIGNATURES, identicalSignatures, parseSignature } from "./signature";
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
-const sydneyDay = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney" }).format(d);
+export const sydneyDay = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney" }).format(d);
 const addDays = (day: string, n: number) => { const d = new Date(`${day}T00:00:00.000Z`); d.setUTCDate(d.getUTCDate() + n); return isoDay(d); };
 const sydneyMidnight = (day: string) => fromSydneyLocal(`${day}T00:00`) ?? new Date(`${day}T00:00:00.000Z`);
+export const dayStart = (now: Date) => sydneyMidnight(sydneyDay(now)); // when today began, in Sydney
 const dayText = (day: string) => new Date(`${day}T00:00:00.000Z`).toLocaleDateString("en-AU", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" });
 const jsonList = (s: string | null | undefined): string[] => { try { const v = JSON.parse(s ?? "[]"); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []; } catch { return []; } };
-type Fail = { error: string; status: number };
+type Fail = { error: string; status: number; conflict?: true; sent?: string; resign?: true; newKey?: true };
 
 // One send (and one office status change) at a time on this server: the day's cap, the number and the status are each
 // checked and written together. The unique docket number is the backstop across processes.
@@ -71,7 +76,7 @@ export async function variationJobs(link: ResolvedLink, now = new Date()) {
 }
 type VJob = Awaited<ReturnType<typeof variationJobs>>[number];
 
-const linkJob = (j: VJob): LinkJobDTO => ({
+export const linkJob = (j: VJob): LinkJobDTO => ({
   id: j.id, day: j.day, night: j.night,
   label: `${linkLabel(j.projectName, "Job")}${j.night ? " (night)" : ""} · ${dayText(j.day)}`,
   projectName: linkLabel(j.projectName, "Job"), jobNo: j.jobNo ? linkLabel(j.jobNo, "") || null : null,
@@ -107,24 +112,34 @@ async function numbersOf(ids: (string | null)[]): Promise<Map<string, string>> {
 
 // GET on the link: the jobs, who signs for Lobos, its own sent dockets, and whether photos can go (the media bucket).
 export async function linkView(link: ResolvedLink, now = new Date()): Promise<LinkViewDTO> {
-  const [jobs, sent, sentToday] = await Promise.all([
+  const [jobs, drafts, sent, sentToday] = await Promise.all([
     variationJobs(link, now),
+    draftList(link, null, now),
     linkDockets(link, now),
     prisma.variationDocket.count({ where: { siteLinkId: link.id, createdAt: { gte: sydneyMidnight(sydneyDay(now)) } } }),
   ]);
   return {
-    on: true, jobs: jobs.map(linkJob), lobosName: link.person.name, sent, sentToday, perDay: LIMITS.perLinkDay,
+    on: true, jobs: jobs.map(linkJob), personId: link.person.id ?? link.id, lobosName: link.person.name, drafts, sent, sentToday, perDay: LIMITS.perLinkDay,
     media: mediaOn() ? { on: true, kinds: ["PHOTO"], photoMaxBytes: MEDIA_LIMITS.photoMaxBytes } : { on: false },
     limits: { tasks: LIMITS.tasks, items: LIMITS.items, photos: LIMITS.photos },
     itemMode: variationItemMode(),
   };
 }
 
+class DraftMoved extends Error {}
+
 // POST on the link: Send. Checked in full first (parseDocket, both signatures' bytes, the job is one of this link's
 // now, the photos are this link's READY docket photos for that job, the docket it replaces is on the same job / project),
-// then - one at a time - the day's cap, the number and the one create.
+// then - one at a time - the day's cap, the number and the one create. With draftId + draftVersion it's a saved draft being
+// finished: on its own job whatever the day (draftAccess.ts jobForDraft), with that draft's photos, and only if it's still
+// open and still the version the client was shown - the docket and "sent" are written together, so one draft is one
+// docket. Any refusal leaves the draft as it was. The same form sent twice (the first reply was lost) is one docket: its mark
+// (formKey) is written with the docket (VariationDocketForm, unique), and the second is told the number (VDR-003).
 export async function sendDocket(link: ResolvedLink, body: Record<string, unknown>, now = new Date()): Promise<{ docket: LinkDocketDTO } | Fail> {
   if (!linkMayFill(link)) return { error: "This link can't send variation dockets.", status: 403 };
+  const formKey = formKeyOf(body.formKey);
+  const already = await sentWithKey(link, formKey);
+  if (already) return already;
   const p = parseDocket(body);
   if ("error" in p) return { error: p.error, status: 400 };
   const cust = parseSignature(p.customerSignature, "client");
@@ -132,8 +147,14 @@ export async function sendDocket(link: ResolvedLink, body: Record<string, unknow
   const lobos = parseSignature(p.lobosSignature, "Lobos");
   if ("error" in lobos) return { error: lobos.error, status: 400 };
   if (identicalSignatures(cust, lobos)) return { error: IDENTICAL_SIGNATURES, status: 400 }; // VD-004
-  const job = (await variationJobs(link, now)).find((j) => j.id === p.jobId);
+  if (body.signedMark !== signedMark(body)) return { error: SIGNED_CHANGED, status: 409, resign: true }; // not the words the client signed (14 Dec 2026)
+  const from = await draftForSend(link, body, now);
+  if ("error" in from) return from;
+  const draft = from.draft;
+  const allowed = await variationJobs(link, now);
+  const job = draft ? await jobForDraft(draft, p.jobId, allowed) : allowed.find((j) => j.id === p.jobId);
   if (!job) return { error: "That job isn't one you can do a docket for today.", status: 403 };
+  if ("error" in job) return job;
 
   // VD-001: only the person who sent a docket corrects it (same project / job).
   let replacesId: string | null = null;
@@ -143,18 +164,22 @@ export async function sendDocket(link: ResolvedLink, body: Record<string, unknow
     if (refused || !r) return { error: refused ?? "not found", status: 400 };
     replacesId = r.id;
   }
-  if (p.photoIds.length) {
+  if (draft) {
+    const refused = await draftPhotoProblem(p.photoIds, job.id, link, draft);
+    if (refused) return refused;
+  } else if (p.photoIds.length) {
     const rows = await prisma.mediaObject.findMany({ where: { id: { in: p.photoIds } }, select: { id: true, area: true, siteLinkId: true, jobId: true, state: true, kind: true } });
     const ok = p.photoIds.every((id) => { const m = rows.find((x) => x.id === id); return !!m && m.area === "VARIATION" && m.siteLinkId === link.id && m.jobId === job.id && m.state === "READY" && m.kind === "PHOTO"; });
     if (!ok) return { error: "A photo couldn't be found - add it again.", status: 400 };
   }
 
   const made = await serial(async (): Promise<{ id: string } | Fail> => {
+    const twice = await sentWithKey(link, formKey); // two taps at once: the first one's docket is in by now
+    if (twice) return twice;
     const today = await prisma.variationDocket.count({ where: { siteLinkId: link.id, createdAt: { gte: sydneyMidnight(sydneyDay(now)) } } });
     if (today >= LIMITS.perLinkDay) return { error: "That's a lot of dockets today - call the office.", status: 429 };
-    const { row } = await allocateNumber(
-      async () => (await prisma.variationDocket.aggregate({ _max: { number: true } }))._max.number ?? 0,
-      (number) => prisma.variationDocket.create({
+    const create = (db: Prisma.TransactionClient, number: number) =>
+      db.variationDocket.create({
         data: {
           number, jobId: job.id, projectId: job.projectId, day: job.day,
           projectName: job.projectName.slice(0, 200), jobNo: job.jobNo, address: job.address, client: job.client,
@@ -171,9 +196,35 @@ export async function sendDocket(link: ResolvedLink, body: Record<string, unknow
           },
         },
         select: { id: true },
-      }),
-    );
-    return row;
+      });
+    try {
+      const { row } = await allocateNumber(
+        async () => (await prisma.variationDocket.aggregate({ _max: { number: true } }))._max.number ?? 0,
+        (number) => prisma.$transaction(async (tx) => {
+          const docket = await create(tx, number);
+          if (formKey) await tx.variationDocketForm.create({ data: { formKey, docketId: docket.id } });
+          // A save of this very form that got in while it was being sent (VDR-003): that draft is this docket too.
+          const stray = formKey ? await tx.variationDraft.findFirst({ where: { formKey, status: "OPEN", resourceId: link.person.id!, id: { not: draft?.id ?? "-" } }, select: { id: true, version: true } }) : null;
+          if (stray) await tx.variationDraft.updateMany({
+            where: { id: stray.id, status: "OPEN", version: stray.version },
+            data: { status: "SENT", docketId: draft ? null : docket.id, closedAt: now, version: { increment: 1 }, savedById: link.person.id!, savedBy: link.person.name.slice(0, 80), savedLinkId: link.id },
+          });
+          if (!draft) return docket;
+          const done = await tx.variationDraft.updateMany({
+            where: { id: draft.id, status: "OPEN", version: draft.version },
+            data: { status: "SENT", docketId: docket.id, closedAt: now, version: { increment: 1 }, savedById: link.person.id!, savedBy: link.person.name.slice(0, 80), savedLinkId: link.id },
+          });
+          if (done.count !== 1) throw new DraftMoved(); // another phone got there first: nothing is written
+          return docket;
+        }),
+      );
+      return row;
+    } catch (e) {
+      const sent = e instanceof DraftMoved ? null : await sentWithKey(link, formKey);
+      if (sent) return sent;
+      if (!draft || !(e instanceof DraftMoved)) throw e;
+      return closedReason((await prisma.variationDraft.findUnique({ where: { id: draft.id }, select: { status: true, docketId: true } })) ?? draft);
+    }
   });
   if ("error" in made) return made;
   // The alert never holds up (or fails) the send.
@@ -283,16 +334,18 @@ export async function officeDetail(id: string, who: Who): Promise<OfficeDetailDT
   const d = await prisma.variationDocket.findUnique({
     where: { id },
     select: {
-      ...OFFICE_ROW, jobId: true, address: true, otherText: true, note: true, customerPosition: true, lobosPosition: true, signedAt: true, linkKind: true,
+      ...OFFICE_ROW, jobId: true, resourceId: true, address: true, otherText: true, note: true, customerPosition: true, lobosPosition: true, signedAt: true, linkKind: true,
       tasks: { select: { n: true, description: true, men: true, start: true, finish: true, hours: true, hoursCalc: true }, orderBy: { n: "asc" } },
       items: { select: { n: true, quantity: true, unit: true, type: true, comment: true }, orderBy: { n: "asc" } },
       signatures: { select: { role: true } },
     },
   });
   if (!d) return null;
-  const [events, repl, by] = await Promise.all([
+  const [events, repl, by, draft, jobSays] = await Promise.all([
     prisma.variationStatusEvent.findMany({ where: { docketId: id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
     numbersOf([d.replacesId]), correctionsOf([id]),
+    prisma.variationDraft.findUnique({ where: { docketId: id }, select: { createdAt: true, resourceId: true, personName: true } }),
+    jobNote(d.jobId),
   ]);
   const status = currentStatus(events);
   const agent = isAgent(who);
@@ -300,6 +353,8 @@ export async function officeDetail(id: string, who: Who): Promise<OfficeDetailDT
     ...officeRow(d, status, repl, by),
     jobId: d.jobId, address: d.address, otherText: d.otherText, note: d.note, customerPosition: d.customerPosition,
     lobosName: d.lobosName, lobosPosition: d.lobosPosition, signedAt: d.signedAt.toISOString(), linkKind: d.linkKind,
+    draftStartedAt: draft && startedEarlier(sydneyDay(draft.createdAt), sydneyDay(d.signedAt)) ? draft.createdAt.toISOString() : null,
+    draftStartedBy: draft && draft.resourceId !== d.resourceId ? draft.personName : null, jobNote: jobSays,
     replacesId: d.replacesId, corrections: by.get(id) ?? [],
     taskRows: d.tasks.map((t) => ({ ...t, edited: t.hours != null && t.hoursCalc != null && Math.abs(t.hours - t.hoursCalc) > 0.001 })),
     itemRows: d.items,

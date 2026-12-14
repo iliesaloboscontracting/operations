@@ -1,0 +1,125 @@
+"use client";
+
+// "Unsigned drafts" on /variations (Ilies, 14 Dec 2026: "yes to all 4") - variation dockets filled in on site that the
+// client hasn't signed yet, oldest first. To read only: finishing, sending or discarding one stays with the supervisor's
+// own link. The owner and the coordinator only (the page shows it to them; the API refuses everyone else). No prices, no
+// photos. What's written was typed on a site phone - shown as words, nothing more.
+import { useCallback, useEffect, useState } from "react";
+import { ChevronDown, ChevronRight, PenLine } from "lucide-react";
+import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
+import { hoursText, itemQty, tickLabel } from "@/lib/variations/rules";
+import { JOB_CANCELLED, type OfficeDraftDTO, type OfficeDraftListDTO, type OfficeDraftRowDTO } from "@/lib/variations/draftRules";
+
+const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`).toLocaleDateString("en-AU", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short", year: "numeric" });
+const when = (iso: string) => new Date(iso).toLocaleString("en-AU", { timeZone: "Australia/Sydney", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+const age = (n: number) => (n === 0 ? "today" : n === 1 ? "1 day" : `${n} days`);
+
+export default function UnsignedDrafts() {
+  const [list, setList] = useState<OfficeDraftListDTO | null>(null);
+  const [shown, setShown] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async (after: string | null) => {
+    setBusy(true); setError(null);
+    const r = await apiFetch(`/api/variations/drafts${after ? `?after=${after}` : ""}`);
+    setBusy(false);
+    if (!r.ok) return setError(await serverErrorMessage(r, "Couldn't load the unsigned drafts."));
+    const j = (await r.json()) as OfficeDraftListDTO;
+    setList((x) => (after && x ? { ...j, rows: [...x.rows, ...j.rows.filter((n) => !x.rows.some((o) => o.id === n.id))] } : j));
+  }, []);
+  useEffect(() => { setShown(window.location.hash === "#unsigned-drafts"); load(null); }, [load]);
+
+  if (!list && !error) return null;
+  const Arrow = shown ? ChevronDown : ChevronRight;
+  return (
+    <section id="unsigned-drafts" className="mb-4 overflow-hidden rounded-xl border border-edge bg-panel">
+      <button className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-semibold text-gray-100 hover:bg-panel2/60" aria-expanded={shown} onClick={() => setShown((s) => !s)}>
+        <Arrow size={16} className="text-gray-400" /> Unsigned drafts
+        {list && <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${list.total ? "bg-amber-500 text-black" : "bg-panel2 text-gray-400"}`}>{list.total}</span>}
+        {!!list?.rows.length && <span className="ml-auto text-xs font-normal text-gray-500">oldest: {age(list.rows[0].ageDays)}</span>}
+      </button>
+      {error && <p className="px-4 pb-3 text-sm text-red-400">{error}</p>}
+      {shown && list && (
+        <div className="border-t border-edge/60">
+          <p className="px-4 pt-3 text-xs text-gray-500">Filled in on site, waiting for the client&apos;s signature. To read only - the supervisor finishes and sends it from their own link.</p>
+          {list.rows.length === 0 ? <p className="px-4 py-3 text-sm text-gray-500">None - every docket started has been signed or discarded.</p> : (
+            <ul className="mt-2 divide-y divide-edge/60">
+              {list.rows.map((d) => (
+                <li key={d.id}>
+                  <button className="w-full px-4 py-3 text-left hover:bg-panel2/60" aria-expanded={openId === d.id} onClick={() => setOpenId((x) => (x === d.id ? null : d.id))}>
+                    <Head d={d} />
+                  </button>
+                  {openId === d.id && <ReadDraft id={d.id} />}
+                </li>
+              ))}
+            </ul>
+          )}
+          {list.next && <button className="w-full border-t border-edge/60 px-4 py-3 text-sm text-brand-300 hover:underline disabled:opacity-50" disabled={busy} onClick={() => load(list.next)}>Show more ({list.total - list.rows.length})</button>}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Head({ d }: { d: OfficeDraftRowDTO }) {
+  return (
+    <span className="flex items-start gap-3">
+      <PenLine size={14} className="mt-1 shrink-0 text-amber-300" />
+      <span className="min-w-0 flex-1 break-words">
+        <span className="block text-sm font-semibold text-gray-100">{d.project}</span>
+        <span className="block text-xs text-gray-400">{day(d.day)}{d.night ? " (night)" : ""} · {d.supervisor}{d.standIn ? " (hand-over)" : ""}</span>
+        <span className="block text-xs text-gray-500">Started {when(d.startedAt)} · last saved {when(d.savedAt)}{d.savedBy !== d.supervisor ? ` by ${d.savedBy}` : ""}</span>
+        <span className="block text-xs text-gray-300">{d.summary}</span>
+      </span>
+      <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${d.ageDays >= 3 ? "bg-amber-500/20 text-amber-200" : "bg-panel2 text-gray-400"}`}>{age(d.ageDays)}</span>
+    </span>
+  );
+}
+
+function ReadDraft({ id }: { id: string }) {
+  const [d, setD] = useState<OfficeDraftDTO | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    apiFetch(`/api/variations/drafts/${id}`).then(async (r) => {
+      if (!r.ok) { const e = await serverErrorMessage(r, "Couldn't open it."); if (live) setError(e); return; }
+      const j = await r.json();
+      if (live) setD(j.draft);
+    });
+    return () => { live = false; };
+  }, [id]);
+  if (error) return <p className="px-4 pb-3 text-sm text-amber-300">{error}</p>;
+  if (!d) return <p className="px-4 pb-3 text-sm text-gray-500">Loading...</p>;
+  const line = (label: string, value: string | null) => (value ? <><dt className="text-gray-500">{label}</dt><dd className="whitespace-pre-wrap break-words text-gray-200">{value}</dd></> : null);
+  return (
+    <div className="space-y-3 bg-panel2/40 px-4 pb-4 pt-3 text-sm">
+      {d.jobCancelled && <p className="text-amber-300">{JOB_CANCELLED} The docket can still be signed and sent.</p>}
+      <dl className="grid grid-cols-[6.5rem_1fr] gap-y-1">
+        {line("Job #", d.job.jobNo)}{line("Address", d.job.address)}{line("Client", d.job.client)}
+        {line("For", d.ticks.map(tickLabel).join(", "))}{line("Other", d.otherText)}
+        {line("Replaces", d.replaces)}{line("Note", d.note)}
+        {line("Client's name", [d.customerName, d.customerPosition].filter(Boolean).join(", "))}
+        {line("Photos", d.photos ? `${d.photos} - they show on the docket once it's signed` : null)}
+      </dl>
+      {d.tasks.length > 0 && (
+        <div>
+          <h3 className="mb-1 text-xs font-semibold text-gray-400">Variation works{d.hours ? ` - ${hoursText(d.hours)}` : ""}</h3>
+          <ul className="space-y-1.5">{d.tasks.map((t, i) => (
+            <li key={i} className="rounded-lg border border-edge/60 px-3 py-2">
+              <span className="block whitespace-pre-wrap break-words text-gray-200">{t.description || "No description yet"}</span>
+              <span className="block text-xs text-gray-500">{[t.men ? `${t.men} ${t.men === 1 ? "man" : "men"}` : "", t.start || t.finish ? `${t.start ?? "?"} - ${t.finish ?? "?"}` : "", t.hours != null ? `${hoursText(t.hours)}${t.edited ? " (typed)" : ""}` : ""].filter(Boolean).join(" · ") || "No times yet"}</span>
+            </li>))}
+          </ul>
+        </div>
+      )}
+      {d.items.length > 0 && (
+        <div>
+          <h3 className="mb-1 text-xs font-semibold text-gray-400">Loads / equipment / materials</h3>
+          <ul className="space-y-1">{d.items.map((x, i) => <li key={i} className="break-words text-gray-200">{[itemQty(x.quantity, x.unit), x.type].filter(Boolean).join(" · ") || "Not filled in yet"}{x.comment ? <span className="text-gray-500"> - {x.comment}</span> : null}</li>)}</ul>
+        </div>
+      )}
+    </div>
+  );
+}

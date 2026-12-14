@@ -13,6 +13,7 @@
 import { assertNoMoney } from "../moneyGuard";
 import { linkLabel, stripMoney } from "../dailyLog/money";
 import { WASTE_CLASSES } from "../activityCodes";
+import type { DraftListDTO } from "./draftRules";
 
 // Kill switch: VARIATION_DOCKETS=off turns off the link side (the tile, the link routes and their photo uploads - 503)
 // and the phone alerts. The office still reads, prints and prices the dockets already sent (/variations and
@@ -339,7 +340,8 @@ export type LinkDocketDTO = {
   photos: number;
 };
 export type LinkViewDTO = {
-  on: boolean; jobs: LinkJobDTO[]; lobosName: string; sent: LinkDocketDTO[]; sentToday: number; perDay: number;
+  on: boolean; jobs: LinkJobDTO[]; personId: string; lobosName: string; // personId: whose unsaved typing this phone keeps (VDR-008)
+  drafts: DraftListDTO; sent: LinkDocketDTO[]; sentToday: number; perDay: number;
   media: { on: true; kinds: readonly string[]; photoMaxBytes: number } | { on: false };
   limits: { tasks: number; items: number; photos: number };
   itemMode: ItemMode; // LOADS = "How many loads" + "Material type" (28 Nov 2026); DETAILED = the old quantity + unit rows
@@ -356,7 +358,9 @@ export type OfficeRowDTO = {
 };
 export type OfficeDetailDTO = OfficeRowDTO & {
   jobId: string; address: string | null; otherText: string | null; note: string | null; customerPosition: string | null;
-  lobosName: string; lobosPosition: string | null; signedAt: string; linkKind: string; replacesId: string | null;
+  lobosName: string; lobosPosition: string | null; signedAt: string; draftStartedAt: string | null; draftStartedBy: string | null; jobNote: string | null; linkKind: string; replacesId: string | null;
+  // draftStartedAt: it came from a draft started on an earlier day than it was signed (14 Dec 2026) - else null. draftStartedBy:
+  // who started it, when that isn't who signed (screen only). jobNote: its job was cancelled or merged since (screen only).
   corrections: { id: string; number: string }[]; // every docket that replaces this one, oldest first (VD-001)
   taskRows: { n: number; description: string; men: number | null; start: string | null; finish: string | null; hours: number | null; hoursCalc: number | null; edited: boolean }[];
   itemRows: { n: number; quantity: number | null; unit: string; type: string; comment: string | null }[];

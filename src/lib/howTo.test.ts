@@ -141,3 +141,18 @@ test("the guides stay static: no fetch, no API, no storage in the guide code", (
     assert.ok(!/\bfetch\(|\/api\/|localStorage|prisma|XMLHttpRequest/.test(s), `${rel} is static`);
   }
 });
+
+test("variation dockets and drafts (Ilies, 14 Dec 2026): on the supervisor and hand-over guides, in the screen's own words", () => {
+  const screen = src("src/components/site/VariationDocket.tsx") + src("src/components/site/VariationDrafts.tsx");
+  for (const g of [SUPERVISOR_GUIDE, HANDOVER_GUIDE]) {
+    const t = guideText(g);
+    for (const label of ["New docket", "Save draft", "Discard draft", "Send to the office"]) assert.ok(t.includes(label) && screen.includes(label), `${g.id}: ${label}`);
+    assert.match(t, /Signatures aren't saved in a draft/);
+    assert.match(t, /as many drafts as you like/);
+    assert.match(t, /Keep it leaves it as it was\. Change it clears both signatures/);
+    assert.ok(screen.includes(">Keep it<") && screen.includes(">Change it<"));
+    assert.match(t, /one reminder on your phone/);
+  }
+  assert.match(guideText(HANDOVER_GUIDE), /This link ends tonight/);
+  for (const g of [DRIVER_GUIDE, SIGNIN_GUIDE]) assert.ok(!/variation/i.test(guideText(g)), g.id);
+});
