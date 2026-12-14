@@ -60,6 +60,12 @@ export async function startDraft(link: ResolvedLink, body: Record<string, unknow
   }
 }
 
+// Who may finish a stand-in's draft goes with its job (VDR-002): moved to another job -> that job's, not the old one's. On a
+// hand-over link it's worked out again; on a supervisor link nobody but its own person - or, when the person moving it IS
+// the one finishing it for the stand-in, that person (else it would vanish from the phone that just saved it).
+const backupsAfterMove = async (link: ResolvedLink, d: Draft, now: Date) =>
+  link.kind === "HANDOVER" ? backupsForLink(link, now) : link.person.id === d.resourceId ? [] : [link.person.id!];
+
 // "Save draft" on one that's open. `version` = the one this phone loaded.
 export async function saveDraft(link: ResolvedLink, id: string, body: Record<string, unknown>, now = new Date()): Promise<Saved | DraftFail> {
   if (!linkMayFill(link)) return NO;
@@ -67,9 +73,10 @@ export async function saveDraft(link: ResolvedLink, id: string, body: Record<str
   if ("error" in d) return d;
   const c = await check(link, d.draft, body, now);
   if ("error" in c) return c;
+  const moved = c.job.id !== (await draftJob(d.draft)).id;
   const done = await prisma.variationDraft.updateMany({
     where: { id: d.draft.id, status: "OPEN", version: d.draft.version },
-    data: { ...jobColumns(c.job), content: JSON.stringify(c.content), version: { increment: 1 }, savedKey: formKeyOf(body.formKey), ...saver(link, now) },
+    data: { ...jobColumns(c.job), ...(moved ? { backupIds: JSON.stringify(await backupsAfterMove(link, d.draft, now)) } : {}), content: JSON.stringify(c.content), version: { increment: 1 }, savedKey: formKeyOf(body.formKey), ...saver(link, now) },
   });
   return done.count === 1 ? saved(d.draft.id, d.draft.version + 1, now) : lost(d.draft.id);
 }
