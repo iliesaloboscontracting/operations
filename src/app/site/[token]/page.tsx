@@ -77,6 +77,8 @@ export default function SitePhotosPage({ params: paramsP }: { params: Promise<{ 
     // ?go=yard - a new yard job alert on the yard's link; ?go=requests - "ready for collection" (4 Nov 2026).
     // ?go=docs - "New SWMS for <project>" (Ilies, 26 Nov 2026): straight to Site documents.
     // ?go=collections - "New collection" (yard collections, 30 Nov 2026): straight to Collections for you.
+    // ?go=variation - "still needs the client's signature" (Ilies, 14 Dec 2026): the drafts, on the variation docket screen.
+    if (go === "variation") { window.location.href = `${window.location.pathname.replace(/\/+$/, "")}/variation`; return; }
     if (go === "docs") { window.location.href = `${window.location.pathname.replace(/\/+$/, "")}/documents`; return; }
     if (go === "signin" || go === "log" || go === "purchases" || go === "yard" || go === "requests" || go === "collections") {
       setMode(go);
@@ -158,6 +160,7 @@ export default function SitePhotosPage({ params: paramsP }: { params: Promise<{ 
               <p className="mb-2 text-xs text-gray-500">
                 An alert 15 minutes before your shift starts, and at the finish time if anyone is still signed in
                 {info.dailyLog ? ", and at 7pm if a job has no daily log or before/after photos." : "."}
+                {info.variations ? " One reminder too if a variation docket draft has waited 3 days for the client's signature." : ""}
               </p>
               <PushToggle api={`${api}/push`} sw="/site/sw.js" home={`/site/${params.token}`} align="start" />
             </div>

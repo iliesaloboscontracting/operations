@@ -149,6 +149,9 @@ test("variation dockets and drafts (Ilies, 14 Dec 2026): on the supervisor and h
     for (const label of ["New docket", "Save draft", "Discard draft", "Send to the office"]) assert.ok(t.includes(label) && screen.includes(label), `${g.id}: ${label}`);
     assert.match(t, /Signatures aren't saved in a draft/);
     assert.match(t, /as many drafts as you like/);
+    assert.match(t, /Keep it leaves it as it was\. Change it clears both signatures/);
+    assert.ok(screen.includes(">Keep it<") && screen.includes(">Change it<"));
+    assert.match(t, /one reminder on your phone/);
   }
   assert.match(guideText(HANDOVER_GUIDE), /This link ends tonight/);
   for (const g of [DRIVER_GUIDE, SIGNIN_GUIDE]) assert.ok(!/variation/i.test(guideText(g)), g.id);

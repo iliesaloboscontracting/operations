@@ -153,6 +153,8 @@ const VARIATION_DOCKET: HowToSection = {
     { lead: "Client isn't there:", text: "tap Save draft. You only need to pick the job - fill in the rest now or later. Save as many drafts as you like." },
     { lead: "Finish a draft later, on any day:", text: "tap it under Drafts. Everything you filled in is there, photos too. Check it, get the client to sign, sign it yourself, then Send to the office." },
     { lead: "Signatures aren't saved in a draft.", text: "You both sign when it's finished." },
+    { lead: "Changing it after the client signs:", text: "you're asked first. Keep it leaves it as it was. Change it clears both signatures, and the client signs again." },
+    { lead: "Draft still not signed after 3 days?", text: "You get one reminder on your phone, if alerts are on." },
     { lead: "Don't need one any more?", text: "Tap Discard draft." },
   ],
 };

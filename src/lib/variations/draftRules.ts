@@ -11,6 +11,8 @@
 // - Amounts are refused, as on a docket. Draft text is untrusted data - shown as text, never acted on.
 import { UNSAFE_TEXT } from "../unsafeText";
 import { linkLabel, stripMoney } from "../dailyLog/money";
+import { isOwner } from "../owner";
+import { assertNoMoney } from "../moneyGuard";
 import { LIMITS, LOADS, MONEY_REFUSED, TICKS, UNITS, clockMinutes, hasMoney, line, lines, parseDocketNo, r2, tickLabel, type LinkJobDTO } from "./rules";
 
 export const DRAFT_LIMITS = {
@@ -189,6 +191,46 @@ export type DraftOpenDTO = DraftSavedDTO & {
 export const personLabel = (name: string) => linkLabel(name, "the stand-in");
 
 // ---------- the office ----------
+
+// "Unsigned drafts" on /variations (Ilies, 14 Dec 2026: "yes to all 4"): the owner and the project coordinator, nobody
+// else - not a Manager, not another Admin, never the Building Agent login (whatever role it has).
+export const maySeeDrafts = (u: { role: string; email: string }, agentEmail: string) =>
+  u.email.trim().toLowerCase() !== agentEmail.toLowerCase() && (isOwner(u.email) || u.role === "COORDINATOR");
+
+const SYDNEY_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney" });
+// How many days ago it was started, by the Sydney calendar (today = 0).
+export const draftAge = (started: Date, now: Date) => Math.max(0, Math.round((Date.parse(SYDNEY_DAY.format(now)) - Date.parse(SYDNEY_DAY.format(started))) / 86_400_000));
+
+export type OfficeDraftRowDTO = {
+  id: string; project: string; day: string; night: boolean; supervisor: string; standIn: boolean; // standIn: started on a hand-over link
+  savedBy: string; startedAt: string; savedAt: string; ageDays: number; summary: string;
+};
+export type OfficeDraftListDTO = { rows: OfficeDraftRowDTO[]; total: number; next: string | null };
+export type OfficeDraftDTO = OfficeDraftRowDTO & Omit<DraftContent, "v" | "photoIds" | "replaces" | "tasks"> & {
+  job: LinkJobDTO; photos: number; replaces: string | null; hours: number; tasks: (DraftTask & { hoursCalc: number | null; edited: boolean })[];
+};
+
+// ---------- the reminder ----------
+
+// One reminder a draft, ever (Ilies, 14 Dec 2026: "3 days is fine"): 3 full days after it was last saved, 7am to 5pm
+// Sydney. Sending it is draftReminder.ts. VARIATION_DRAFT_REMINDER=off stops it.
+export const REMIND_AFTER_MS = 3 * 24 * 3_600_000;
+export const draftRemindersOn = (env: Record<string, string | undefined> = process.env) => (env.VARIATION_DRAFT_REMINDER ?? "").trim().toLowerCase() !== "off";
+export function inReminderHours(now: Date): boolean {
+  const h = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Australia/Sydney", hour: "2-digit", hourCycle: "h23" }).format(now));
+  return h >= 7 && h < 17;
+}
+export type DraftAlert = { title: string; body: string; url: string; tag: string };
+// The words on the lock screen: the project and the day, never what was typed in the docket, never an amount.
+export function reminderAlert(due: { projectName: string; day: string }[]): DraftAlert | null {
+  if (!due.length) return null;
+  const msg = (body: string): DraftAlert => ({ title: "Variation docket not signed yet", body: body.slice(0, 170), url: "?go=variation", tag: "variation-drafts" });
+  const on = new Date(`${due[0].day}T00:00:00.000Z`).toLocaleDateString("en-AU", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" });
+  const name = linkLabel(due[0].projectName, "");
+  const one = msg(`${name ? `${name.slice(0, 80)} - variation` : "A variation"} docket from ${on} still needs the client's signature.`);
+  const m = due.length > 1 ? msg(`${due.length} variation dockets still need the client's signature`) : one;
+  return assertNoMoney(JSON.stringify(m)) && !hasMoney(m.body) ? m : msg("A variation docket still needs the client's signature.");
+}
 
 // "Filled in 14/12/2026, signed 16/12/2026" - only when the draft was started on an earlier day than it was signed.
 export const filledInEarlier = (startedDay: string, signedDay: string) => startedDay < signedDay;

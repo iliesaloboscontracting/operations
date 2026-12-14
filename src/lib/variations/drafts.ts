@@ -11,6 +11,7 @@ import { isUniqueClash, linkMayFill } from "./rules";
 import { DRAFT_GONE, formKeyOf, parseDraft, personLabel, readDraft, type DraftContent, type DraftOpenDTO, type DraftSavedDTO } from "./draftRules";
 import { backupsForLink, closedReason, draftJob, draftPhotoProblem, draftToChange, findDraft, jobForDraft, type DocketJob, type Draft, type DraftFail } from "./draftAccess";
 import { linkJob, variationJobs } from "./store";
+import { OLD_PAGE, signedMark } from "./signedMark";
 
 type Saved = { draft: DraftSavedDTO };
 const NO: DraftFail = { error: "This link can't keep variation dockets.", status: 403 };
@@ -71,6 +72,16 @@ export async function saveDraft(link: ResolvedLink, id: string, body: Record<str
     data: { ...jobColumns(c.job), content: JSON.stringify(c.content), version: { increment: 1 }, savedKey: formKeyOf(body.formKey), ...saver(link, now) },
   });
   return done.count === 1 ? saved(d.draft.id, d.draft.version + 1, now) : lost(d.draft.id);
+}
+
+// Send from a page opened before the client's signature was tied to the docket (it sends no mark - signedMark.ts). Nothing
+// is sent, and nothing typed is lost: the words are saved as a draft first (the signatures never are), then the page is
+// told to reload. Tapping Send again on that page saves the same draft, not another one.
+export async function keepFromOldPage(link: ResolvedLink, body: Record<string, unknown>, now = new Date()): Promise<DraftFail> {
+  const kept = typeof body.draftId === "string" && body.draftId
+    ? await saveDraft(link, body.draftId, { ...body, version: body.draftVersion }, now)
+    : await startDraft(link, { ...body, formKey: formKeyOf(body.formKey) ?? `old-page-${signedMark(body)}-${link.person.id ?? ""}`.slice(0, 64) }, now);
+  return "error" in kept ? kept : { error: OLD_PAGE, status: 409 };
 }
 
 // Open one on the phone, with everything filled in.

@@ -10,7 +10,7 @@ import { useAutoRefresh } from "@/lib/useAutoRefresh";
 import type { OfficeRowDTO } from "@/lib/variations/rules";
 
 export default function VariationsCard() {
-  const [s, setS] = useState<{ count: number; latest: OfficeRowDTO[] } | null>(null);
+  const [s, setS] = useState<{ count: number; latest: OfficeRowDTO[]; unsignedDrafts?: number } | null>(null);
   const load = useCallback(() => {
     fetch("/api/variations?summary=1").then((r) => (r.ok ? r.json() : null)).then(setS).catch(() => setS(null));
   }, []);
@@ -39,6 +39,7 @@ export default function VariationsCard() {
           {s.count > s.latest.length && <li className="text-xs text-gray-500">+ {s.count - s.latest.length} more</li>}
         </ul>
       )}
+      {!!s.unsignedDrafts && <Link href="/variations#unsigned-drafts" className="mt-2 block text-xs text-amber-300 hover:underline">Unsigned drafts: {s.unsignedDrafts}</Link>}
     </div>
   );
 }

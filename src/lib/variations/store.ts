@@ -23,6 +23,7 @@ import {
 } from "./rules";
 import { filledInEarlier } from "./draftRules";
 import { closedReason, draftForSend, draftList, draftPhotoProblem, jobForDraft } from "./draftAccess";
+import { SIGNED_CHANGED, signedMark } from "./signedMark";
 import { IDENTICAL_SIGNATURES, identicalSignatures, parseSignature } from "./signature";
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
@@ -31,7 +32,7 @@ const addDays = (day: string, n: number) => { const d = new Date(`${day}T00:00:0
 const sydneyMidnight = (day: string) => fromSydneyLocal(`${day}T00:00`) ?? new Date(`${day}T00:00:00.000Z`);
 const dayText = (day: string) => new Date(`${day}T00:00:00.000Z`).toLocaleDateString("en-AU", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" });
 const jsonList = (s: string | null | undefined): string[] => { try { const v = JSON.parse(s ?? "[]"); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []; } catch { return []; } };
-type Fail = { error: string; status: number; conflict?: true; sent?: string };
+type Fail = { error: string; status: number; conflict?: true; sent?: string; resign?: true };
 
 // One send (and one office status change) at a time on this server: the day's cap, the number and the status are each
 // checked and written together. The unique docket number is the backstop across processes.
@@ -141,6 +142,7 @@ export async function sendDocket(link: ResolvedLink, body: Record<string, unknow
   const lobos = parseSignature(p.lobosSignature, "Lobos");
   if ("error" in lobos) return { error: lobos.error, status: 400 };
   if (identicalSignatures(cust, lobos)) return { error: IDENTICAL_SIGNATURES, status: 400 }; // VD-004
+  if (body.signedMark !== signedMark(body)) return { error: SIGNED_CHANGED, status: 409, resign: true }; // not the words the client signed (14 Dec 2026)
   const from = await draftForSend(link, body, now);
   if ("error" in from) return from;
   const draft = from.draft;

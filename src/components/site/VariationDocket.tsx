@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Check, ChevronLeft, Loader2, Plus, Save, Send, X } from "lucide-react";
 import MediaUpload from "./MediaUpload";
 import SignaturePad from "./SignaturePad";
@@ -8,6 +8,7 @@ import VariationDrafts from "./VariationDrafts";
 import { serverErrorMessage } from "@/lib/apiFetch";
 import { mediaIdOf, mediaRef } from "@/lib/media/rules";
 import { tidyHidden, type DraftOpenDTO } from "@/lib/variations/draftRules";
+import { ASK_CHANGE, signedMark } from "@/lib/variations/signedMark";
 import { LIMITS, LOADS, MATERIAL_SUGGESTIONS, TICKS, UNITS, docketNo, hoursText, itemQty, spanHours, taskHours, tickLabel, type LinkDocketDTO, type LinkViewDTO } from "@/lib/variations/rules";
 
 // The Variation / Day docket on a supervisor's phone (Ilies, 25 Nov 2026) - his paper docket, top to bottom: the job
@@ -18,6 +19,7 @@ import { LIMITS, LOADS, MATERIAL_SUGGESTIONS, TICKS, UNITS, docketNo, hoursText,
 // Drafts (Ilies, 14 Dec 2026): when the client isn't there it's saved as a draft - however incomplete, as many as they
 // like - and opened, finished, signed and sent on any later day. Signatures are never saved: both sign at the end. What's
 // typed is also kept in this tab until it's saved or sent, so a reload, a wrong tap or a lost signal loses nothing.
+// Once the client has signed, changing anything they signed asks first and clears both signatures (Ilies, 14 Dec 2026).
 // Mobile-first: one column, big tap targets, everything reachable with a thumb.
 
 const input = "w-full rounded-xl border border-edge bg-panel2 px-3 py-3 text-base text-gray-200 placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-500";
@@ -211,21 +213,43 @@ function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onS
   const { draft, form: start } = open;
   // A draft whose job is past the days a docket can be started for stays on that job.
   const jobs = draft?.jobLocked ? [draft.job] : draft && !view.jobs.some((j) => j.id === draft.job.id) ? [draft.job, ...view.jobs] : view.jobs;
-  const [jobId, setJobId] = useState(start.jobId);
+  const [jobId, putJobId] = useState(start.jobId);
   const job = jobs.find((j) => j.id === jobId) ?? null;
-  const [ticks, setTicks] = useState<string[]>(start.ticks);
-  const [otherText, setOtherText] = useState(start.otherText);
-  const [tasks, setTasks] = useState<Task[]>(start.tasks);
-  const [items, setItems] = useState<Item[]>(start.items);
-  const [note, setNote] = useState(start.note);
-  const [photos, setPhotos] = useState<string[]>(start.photos);
+  const [ticks, putTicks] = useState<string[]>(start.ticks);
+  const [otherText, putOtherText] = useState(start.otherText);
+  const [tasks, putTasks] = useState<Task[]>(start.tasks);
+  const [items, putItems] = useState<Item[]>(start.items);
+  const [note, putNote] = useState(start.note);
+  const [photos, putPhotos] = useState<string[]>(start.photos);
   const [uploading, setUploading] = useState(false);
-  const [replaces, setReplaces] = useState(start.replaces);
-  const [customerName, setCustomerName] = useState(start.customerName);
-  const [customerPosition, setCustomerPosition] = useState(start.customerPosition);
+  const [replaces, putReplaces] = useState(start.replaces);
+  const [customerName, putCustomerName] = useState(start.customerName);
+  const [customerPosition, putCustomerPosition] = useState(start.customerPosition);
   const [customerSig, setCustomerSig] = useState<string | null>(null);
   const [lobosPosition, setLobosPosition] = useState(start.lobosPosition);
   const [lobosSig, setLobosSig] = useState<string | null>(null);
+
+  // Once the client has signed, anything they signed can't change under their signature (Ilies, 14 Dec 2026). Every box
+  // above goes through `ifAllowed`: with no client's signature it just changes; with one, NOTHING changes until the person
+  // taps "Change it", which clears both signatures first. "Keep it" drops the change - the box still shows what was signed.
+  // The supervisor's own position and signature aren't part of it. `clientSigned` is a ref so an upload that finishes late
+  // sees the signature too; `signed` is the mark of what was on the screen when the client lifted the pen (signedMark.ts).
+  const clientSigned = useRef(false);
+  const [signed, setSigned] = useState<string | null>(null);
+  const [pads, setPads] = useState(0); // a new number = two fresh, empty pads
+  const [waiting, setWaiting] = useState<(() => void)[]>([]);
+  const ifAllowed = (change: () => void) => {
+    if (!clientSigned.current) return change();
+    (document.activeElement as HTMLElement | null)?.blur?.(); // the keyboard goes away, so nothing more is typed behind the question
+    setWaiting((w) => [...w, change]);
+  };
+  const guarded = <T,>(put: Dispatch<SetStateAction<T>>) => (v: SetStateAction<T>) => ifAllowed(() => put(v));
+  const setJobId = guarded(putJobId), setTicks = guarded(putTicks), setOtherText = guarded(putOtherText), setTasks = guarded(putTasks), setItems = guarded(putItems);
+  const setNote = guarded(putNote), setPhotos = guarded(putPhotos), setReplaces = guarded(putReplaces), setCustomerName = guarded(putCustomerName), setCustomerPosition = guarded(putCustomerPosition);
+  const signClient = (png: string | null) => { clientSigned.current = !!png; setCustomerSig(png); setSigned(png ? signedMark(content(jobId)) : null); };
+  const clearSignatures = () => { signClient(null); setLobosSig(null); setPads((n) => n + 1); };
+  const keepIt = () => setWaiting([]);
+  const changeIt = () => { const changes = waiting; clearSignatures(); setWaiting([]); for (const change of changes) change(); };
   const [doing, setDoing] = useState<"send" | "save" | null>(null);
   const busy = doing !== null;
   const [error, setError] = useState<string | null>(null);
@@ -273,7 +297,7 @@ function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onS
 
   async function send() {
     if (missing || !job) return;
-    const r = await post("send", `${api}/variation`, { ...content(job.id), customerSignature: customerSig, lobosSignature: lobosSig, draftId: draft?.id ?? null, draftVersion: open.seen });
+    const r = await post("send", `${api}/variation`, { ...content(job.id), customerSignature: customerSig, signedMark: signed, lobosSignature: lobosSig, draftId: draft?.id ?? null, draftVersion: open.seen });
     if (r) onSent(((await r.json()) as { docket: LinkDocketDTO }).docket.number, false);
   }
 
@@ -300,7 +324,8 @@ function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onS
     setDoing(null);
     if (r?.ok) return r;
     if (!r) { setError(`Couldn't ${what} - no signal? Nothing was lost - try again.`); return null; }
-    const j = (await r.clone().json().catch(() => ({}))) as { conflict?: boolean; sent?: string };
+    const j = (await r.clone().json().catch(() => ({}))) as { conflict?: boolean; sent?: string; resign?: boolean };
+    if (j.resign) clearSignatures(); // the server says it isn't what the client signed: both sign again
     if (j.sent) { onSent(j.sent, true); return null; } // it got through before (the reply was lost), or from another phone
     setConflict(!!j.conflict);
     setError(await serverErrorMessage(r, `Couldn't ${what} - try again.`));
@@ -456,9 +481,12 @@ function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onS
                 })}
               </div>
             )}
+            {/* Adding a photo after the client signed: the question comes before the camera opens. Say "Change it", then tap again. */}
+            <div onClickCapture={(e) => { if (!clientSigned.current) return; e.preventDefault(); e.stopPropagation(); ifAllowed(() => undefined); }}>
             <MediaUpload api={{ start: `${api}/variation/media/start`, parts: `${api}/variation/media/parts`, complete: `${api}/variation/media/complete` }}
               fields={{ area: "VARIATION", jobId: job.id, ...(draft ? { draftId: draft.id } : {}) }} kinds={["PHOTO"]} room={{ items: view.limits.photos - photos.length, videos: 0 }} busyChange={setUploading}
               onDone={(r) => { const ref = typeof r.body.ref === "string" ? r.body.ref : null; if (ref) setPhotos((ps) => [...ps, ref]); }} />
+            </div>
           </>
         ) : (
           <p className="text-sm text-gray-500">{job ? "Photos can't be added right now - send it without, and send photos to the office if you need to." : "Pick the job first."}</p>
@@ -485,7 +513,8 @@ function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onS
         <div className="space-y-2">
           <input className={input} maxLength={LIMITS.name} autoComplete="off" placeholder="Client's name" value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
           <input className={input} maxLength={LIMITS.position} autoComplete="off" placeholder="Position (e.g. site manager)" value={customerPosition} onChange={(e) => setCustomerPosition(e.target.value)} />
-          <SignaturePad label="Client's signature" onChange={setCustomerSig} />
+          <SignaturePad key={`client-${pads}`} label="Client's signature" onChange={signClient} disabled={uploading} />
+          {uploading && <p className="text-xs text-amber-300">Wait for the photos to finish sending, then sign.</p>}
           {/* VD-005 (Ilies approved 25 Nov 2026): the one line the client reads before signing. */}
           <p className="text-xs text-gray-400">Lobos keeps this docket, your name and signature as the record of this work.</p>
           <p className="text-xs text-gray-500">Date: today, when it&apos;s sent.</p>
@@ -497,7 +526,7 @@ function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onS
         <div className="space-y-2">
           <div className="rounded-xl border border-edge bg-panel2 px-3 py-3 text-base text-gray-200">{view.lobosName}</div>
           <input className={input} maxLength={LIMITS.position} placeholder="Position" value={lobosPosition} onChange={(e) => setLobosPosition(e.target.value)} />
-          <SignaturePad label="Your signature" onChange={setLobosSig} />
+          <SignaturePad key={`lobos-${pads}`} label="Your signature" onChange={setLobosSig} />
         </div>
       </section>
 
@@ -507,6 +536,15 @@ function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onS
           <button type="button" className={`${secondary} mt-2`} onClick={() => { if (window.confirm("Open the newer copy? What you changed here since you opened it will go - write down anything you need first.")) onReopen(draft.id); }}>Open it again</button>
         )}
       </div>}
+      {waiting.length > 0 && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-4 sm:items-center" role="alertdialog" aria-modal="true" aria-label="The client has signed this">
+          <div className="w-full max-w-md space-y-3 rounded-2xl border border-amber-500/50 bg-panel p-4">
+            <p className="text-base text-gray-100">{ASK_CHANGE}</p>
+            <button type="button" autoFocus className={primary} onClick={keepIt}>Keep it</button>
+            <button type="button" className={secondary} onClick={changeIt}>Change it</button>
+          </div>
+        </div>
+      )}
       <div className="sticky bottom-0 -mx-4 border-t border-edge bg-panel/95 px-4 pb-4 pt-3 backdrop-blur">
         <div className="grid grid-cols-[2fr_3fr] gap-2">
           <button className={`${secondary} whitespace-nowrap !px-2`} disabled={!job || uploading || busy} onClick={saveDraft}>

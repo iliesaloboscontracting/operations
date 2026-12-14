@@ -3224,10 +3224,12 @@ model VariationDraft {
   savedLinkId String
   savedAt     DateTime  @default(now())
   closedAt    DateTime? // when it was sent or discarded
+  remindedAt  DateTime? // the one reminder to get it signed (3 days after the last save): set before it goes, so it can't go twice. null = none yet
   createdAt   DateTime  @default(now())
 
   @@index([resourceId, status, savedAt])
   @@index([status, linkKind])
+  @@index([status, createdAt])
 }
 
 // Site documents (Ilies approved 25 Nov 2026: "yes build it, deploy once it passes") - src/lib/siteDocs/. Everything

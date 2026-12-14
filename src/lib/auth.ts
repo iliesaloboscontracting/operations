@@ -9,6 +9,7 @@ import { OWNER_EMAIL, isOwner } from "./owner";
 import { coordinatorOr, faultsWorker, NO_DIRECTOR_ACCESS_ROLES, toolsWorkerOr, yardOr, type Role } from "./roles";
 import { UNKNOWN_RANK, rankAtLeast, rankOf } from "./roleRank";
 import { mayReadVariations } from "./variations/rules";
+import { maySeeDrafts } from "./variations/draftRules";
 import { mayOpenIncidents, mayReadIncidents, mayReadSiteDocs, mayUpdateIncidents } from "./siteDocs/rules";
 import { mayReadTipDockets, tipsOnlyFor } from "./receipts/tipsAccess";
 
@@ -159,6 +160,16 @@ export async function guardVariations(): Promise<{ denied: NextResponse } | { us
   const user = await getCurrentUser();
   if (!user) return { denied: NextResponse.json({ error: "Not signed in" }, { status: 401 }) };
   if (!mayReadVariations(user.role)) return { denied: NextResponse.json({ error: "You don't have permission to do that" }, { status: 403 }) };
+  return { user };
+}
+
+// "Unsigned drafts" on /variations (/api/variations/drafts*, Ilies, 14 Dec 2026: "yes to all 4"): the owner and the
+// project coordinator only (lib/variations/draftRules.ts maySeeDrafts). Every other login that reads the signed dockets -
+// Managers, the other Admins, the Building Agent - gets 403.
+export async function guardUnsignedDrafts(): Promise<{ denied: NextResponse } | { user: AuthUser }> {
+  const user = await getCurrentUser();
+  if (!user) return { denied: NextResponse.json({ error: "Not signed in" }, { status: 401 }) };
+  if (!maySeeDrafts(user, BUILDING_AGENT_EMAIL)) return { denied: NextResponse.json({ error: "You don't have permission to do that" }, { status: 403 }) };
   return { user };
 }
 
