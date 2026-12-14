@@ -109,7 +109,8 @@ export default {
       const L = {
         sup: await makeLink(db, "SUPERVISOR", S.id),
         sup2: await makeLink(db, "SUPERVISOR", S2.id),
-        sup3: await makeLink(db, "SUPERVISOR", S.id), // the day-cap test
+        sup3: await makeLink(db, "SUPERVISOR", S.id), // another link of the same person
+        cap: await makeLink(db, "SUPERVISOR", S.id), // the day-cap test
         handover: await makeLink(db, "HANDOVER", H.id, { jobId: J.id, expiresAt: later }),
         driver: await makeLink(db, "DRIVER", D.id),
         poster: await makeLink(db, "POSTER", null, { projectId: P.id }),
@@ -488,12 +489,12 @@ export default {
 
       // ---- (8) the day's cap ----
       let ok3 = 0, last = 0;
-      for (let i = 0; i < 31; i++) { const r = await send(L.sup3, base({ tasks: [{ description: `RC cap ${i}` }] })); last = r.status; if (r.status === 201) ok3 += 1; else break; }
+      for (let i = 0; i < 31; i++) { const r = await send(L.cap, base({ tasks: [{ description: `RC cap ${i}` }] })); last = r.status; if (r.status === 201) ok3 += 1; else break; }
       t.ok(ok3 === 30 && last === 429, "30 dockets a day on one link; the 31st 429", `${ok3} then ${last}`);
-      t.ok((await db.variationDocket.count({ where: { siteLinkId: L.sup3.id } })) === 30, "nothing saved for the 31st");
-      const capD = await save(L.sup3, fill());
+      t.ok((await db.variationDocket.count({ where: { siteLinkId: L.cap.id } })) === 30, "nothing saved for the 31st");
+      const capD = await save(L.cap, fill());
       t.status(capD.status, 201, "drafts: a draft can still be saved when the day's 30 are sent");
-      t.ok((await send(L.sup3, base({ draftId: capD.body?.draft?.id, draftVersion: 1 }))).status === 429 && (await row(capD.body?.draft?.id))?.status === "OPEN", "drafts: sending it that day 429, the draft stays");
+      t.ok((await send(L.cap, base({ draftId: capD.body?.draft?.id, draftVersion: 1 }))).status === 429 && (await row(capD.body?.draft?.id))?.status === "OPEN", "drafts: sending it that day 429, the draft stays");
       const burst = [];
       for (let i = 0; i < 61; i++) burst.push((await save(L.sup2, {})).status);
       t.ok(burst.filter((s) => s === 400).length <= 60 && burst[60] === 429, "drafts: more than 60 saves in a minute is slowed down (429)", String(burst[60]));
