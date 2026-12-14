@@ -28,7 +28,7 @@ export const GET = withErrorHandling(async (_req: NextRequest, { params: paramsP
   if (!variationsOn()) return off();
   const link = await resolveVariationLink((await paramsP).token);
   if (!link) return dead();
-  return safe(await linkView(link));
+  return tooFast("read", link.person.id) ?? safe(await linkView(link)); // VDR-009: the drafts routes' own limit
 });
 
 export const POST = withErrorHandling(async (req: NextRequest, { params: paramsP }: { params: Promise<{ token: string }> }) => {
