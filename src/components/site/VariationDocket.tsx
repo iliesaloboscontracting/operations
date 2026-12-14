@@ -140,7 +140,7 @@ export default function VariationDocketScreen({ api, onHome }: { api: string; on
   if (form) {
     return <DocketForm key={form.formKey} api={api} view={view} open={form} problem={problem} onCancel={() => toList(null)} onReopen={openDraft}
       onSaved={() => toList("Draft saved - waiting for the client's signature. It's in your drafts below.")}
-      onSent={(number, already) => toList(already ? `That docket has already been sent - it's ${number}. The office has it.` : `Sent - ${number}. The office has it.`)} />;
+      onSent={(number, already) => toList(already ? `That docket has already been sent - it's ${number}. The office has it. Changed something since? Do a new docket and say it replaces ${number}.` : `Sent - ${number}. The office has it.`)} />;
   }
   const full = view.sentToday >= view.perDay;
   return (
@@ -254,6 +254,7 @@ function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onS
   const changeIt = () => { const changes = waiting; clearSignatures(); setWaiting([]); for (const change of changes) change(); };
   const [doing, setDoing] = useState<"send" | "save" | null>(null);
   const busy = doing !== null;
+  const [formKey, setFormKey] = useState(open.formKey); // this form's own mark; a new one when the server can't use it (VDR-006)
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
 
@@ -262,9 +263,9 @@ function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onS
   const formJson = JSON.stringify(form);
   const unsaved = shape(form) !== open.saved;
   useEffect(() => {
-    if (unsaved) keep({ v: 1, who: view.personId, draftId: open.draft?.id ?? null, seen: open.seen, formKey: open.formKey, form: JSON.parse(formJson) as Form });
+    if (unsaved) keep({ v: 1, who: view.personId, draftId: open.draft?.id ?? null, seen: open.seen, formKey, form: JSON.parse(formJson) as Form });
     else keep(null);
-  }, [formJson, unsaved, open, view.personId]);
+  }, [formJson, unsaved, open, formKey, view.personId]);
   useEffect(() => {
     if (!unsaved) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
@@ -314,19 +315,21 @@ function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onS
   // Everything on the form but the signatures. Hidden characters that came with pasted words are taken out, so nothing a
   // person can't see stops a save.
   const content = (forJob: string) => ({
-    jobId: forJob, formKey: open.formKey, ticks, otherText: tidyHidden(otherText), note: tidyHidden(note), photoIds: photos.map((p) => mediaIdOf(p)).filter(Boolean),
+    jobId: forJob, formKey, ticks, otherText: tidyHidden(otherText), note: tidyHidden(note), photoIds: photos.map((p) => mediaIdOf(p)).filter(Boolean),
     tasks: filledTasks.map((t) => ({ description: tidyHidden(t.description), men: t.men ? Number(t.men) : null, start: t.start || null, finish: t.finish || null, hours: t.edited ? (t.hours === "" ? null : Number(t.hours)) : null })),
     items: filledItems.map((x) => ({ quantity: x.quantity === "" ? null : Number(x.quantity), unit: x.unit, type: tidyHidden(x.type), comment: tidyHidden(x.comment) })),
     customerName: tidyHidden(customerName), customerPosition: tidyHidden(customerPosition), lobosPosition: tidyHidden(lobosPosition), replaces: replaces || null,
   });
   // null = it didn't go: the words say why, and everything typed is still on the screen.
-  async function post(what: "send" | "save", url: string, body: object): Promise<Response | null> {
+  async function post(what: "send" | "save", url: string, body: object, again = false): Promise<Response | null> {
     setDoing(what); setError(null); setConflict(false);
     const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
     setDoing(null);
     if (r?.ok) return r;
     if (!r) { setError(`Couldn't ${what} - no signal? Nothing was lost - try again.`); return null; }
-    const j = (await r.clone().json().catch(() => ({}))) as { conflict?: boolean; sent?: string; resign?: boolean };
+    const j = (await r.clone().json().catch(() => ({}))) as { conflict?: boolean; sent?: string; resign?: boolean; newKey?: boolean };
+    // VDR-006: the draft this form made is gone (discarded on another phone): a new mark, and straight on as a new one.
+    if (j.newKey && !again) { const fresh = newKey(); setFormKey(fresh); return post(what, url, { ...body, formKey: fresh }, true); }
     if (j.resign) clearSignatures(); // the server says it isn't what the client signed: both sign again
     if (j.sent) { onSent(j.sent, true); return null; } // it got through before (the reply was lost), or from another phone
     setConflict(!!j.conflict);

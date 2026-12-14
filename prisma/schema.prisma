@@ -3193,6 +3193,14 @@ model VariationStatusEvent {
   @@index([createdAt])
 }
 
+// Which form on a phone a docket was sent from (VDR-003, 14 Dec 2026): the same Send twice (the first reply was lost) is one
+// docket. Written with the docket, never changed. Its own table, so adding it changes nothing that's already there.
+model VariationDocketForm {
+  formKey   String   @id // the phone's own random mark for that form
+  docketId  String   @unique
+  createdAt DateTime @default(now())
+}
+
 // A variation docket that isn't signed yet (Ilies, 14 Dec 2026: "allow drafts varitation dockets to be filled out incase
 // the buiklder is unavailable.. allow unlimited amount of drafts") - src/lib/variations/draft*.ts. A working paper: it is
 // changed in place (each save adds 1 to `version`; a save, a send or a discard names the version it saw). It belongs to

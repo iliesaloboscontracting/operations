@@ -9,7 +9,7 @@ import { prisma } from "../prisma";
 import type { ResolvedLink } from "../siteLinks";
 import { isUniqueClash, linkMayFill } from "./rules";
 import { DRAFT_GONE, formKeyOf, parseDraft, personLabel, readDraft, type DraftContent, type DraftOpenDTO, type DraftSavedDTO } from "./draftRules";
-import { backupsForLink, closedReason, draftJob, draftPhotoProblem, draftToChange, findDraft, jobForDraft, type DocketJob, type Draft, type DraftFail } from "./draftAccess";
+import { backupsForLink, closedReason, draftJob, draftOfForm, draftPhotoProblem, draftToChange, findDraft, jobForDraft, sentWithKey, type DocketJob, type Draft, type DraftFail } from "./draftAccess";
 import { linkJob, variationJobs } from "./store";
 import { OLD_PAGE, signedMark } from "./signedMark";
 
@@ -31,29 +31,38 @@ async function check(link: ResolvedLink, draft: Draft | null, body: Record<strin
 }
 
 // "Save draft" on a new docket. Only on a job the link may start a docket for now. formKey: the phone's own mark for
-// this form - the same save arriving twice (the first reply was lost) saves the draft it already made.
+// this form - the same save arriving twice (the first reply was lost) saves the draft it already made, and one that was
+// already SENT is told its docket's number (VDR-003: looked up again after the row is written, in the same transaction, so a
+// Send and a late Save of one form can't both stand).
+class NotStarted extends Error { constructor(public fail: DraftFail) { super("not started"); } }
 export async function startDraft(link: ResolvedLink, body: Record<string, unknown>, now = new Date()): Promise<Saved | DraftFail> {
   if (!linkMayFill(link)) return NO;
   const formKey = formKeyOf(body.formKey);
   const again = async (): Promise<Saved | DraftFail | null> => {
-    const prior = formKey ? await prisma.variationDraft.findUnique({ where: { formKey }, select: { id: true } }) : null;
-    return prior ? saveDraft(link, prior.id, { ...body, version: undefined }, now) : null;
+    const prior = await draftOfForm(link, formKey, now);
+    return !prior ? null : "error" in prior ? prior : saveDraft(link, prior.id, { ...body, version: undefined }, now);
   };
-  const prior = await again();
+  const prior = (await sentWithKey(link, formKey)) ?? (await again());
   if (prior) return prior;
   const c = await check(link, null, body, now);
   if ("error" in c) return c;
   const backupIds = await backupsForLink(link, now);
   try {
-    const row = await prisma.variationDraft.create({
-      data: {
-        resourceId: link.person.id!, personName: link.person.name.slice(0, 80), siteLinkId: link.id, linkKind: link.kind, backupIds: JSON.stringify(backupIds),
-        ...jobColumns(c.job), content: JSON.stringify(c.content), formKey, savedKey: formKey, createdAt: now, ...saver(link, now),
-      },
-      select: { id: true, version: true },
+    const row = await prisma.$transaction(async (tx) => {
+      const row = await tx.variationDraft.create({
+        data: {
+          resourceId: link.person.id!, personName: link.person.name.slice(0, 80), siteLinkId: link.id, linkKind: link.kind, backupIds: JSON.stringify(backupIds),
+          ...jobColumns(c.job), content: JSON.stringify(c.content), formKey, savedKey: formKey, createdAt: now, ...saver(link, now),
+        },
+        select: { id: true, version: true },
+      });
+      const sent = await sentWithKey(link, formKey, tx);
+      if (sent) throw new NotStarted(sent);
+      return row;
     });
     return saved(row.id, row.version, now);
   } catch (e) {
+    if (e instanceof NotStarted) return e.fail;
     const twice = isUniqueClash(e) ? await again() : null; // the same save, twice at once
     if (twice) return twice;
     throw e;
@@ -85,9 +94,10 @@ export async function saveDraft(link: ResolvedLink, id: string, body: Record<str
 // is sent, and nothing typed is lost: the words are saved as a draft first (the signatures never are), then the page is
 // told to reload. Tapping Send again on that page saves the same draft, not another one.
 export async function keepFromOldPage(link: ResolvedLink, body: Record<string, unknown>, now = new Date()): Promise<DraftFail> {
-  const kept = typeof body.draftId === "string" && body.draftId
+  let kept = typeof body.draftId === "string" && body.draftId
     ? await saveDraft(link, body.draftId, { ...body, version: body.draftVersion }, now)
     : await startDraft(link, { ...body, formKey: formKeyOf(body.formKey) ?? `old-page-${signedMark(body)}-${link.person.id ?? ""}`.slice(0, 64) }, now);
+  if ("error" in kept && kept.newKey) kept = await startDraft(link, { ...body, formKey: null }, now); // an old page can't take a new mark itself
   return "error" in kept ? kept : { error: OLD_PAGE, status: 409 };
 }
 

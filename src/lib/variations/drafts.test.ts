@@ -111,6 +111,16 @@ test("the list's cursor, the form's key, the office's line", () => {
   assert.equal(DRAFT_CHANGED, "This draft was changed on another phone - open it again.");
 });
 
+test("VDR-001, VDR-003, VDR-006, VDR-009: the rules are in the one place each (source)", () => {
+  const a = src("src/lib/variations/draftAccess.ts"), st = src("src/lib/variations/store.ts");
+  assert.match(a, /resourceId: me, linkKind: "HANDOVER", OR:/);
+  const k = a.slice(a.indexOf("export async function sentWithKey"), a.indexOf("export async function draftOfForm"));
+  assert.ok(k.indexOf("return KEY_USED") > 0 && k.indexOf("return KEY_USED") < k.indexOf("docketNo("), "someone else's key is answered before any number is read out");
+  assert.ok(st.indexOf("sentWithKey(link, formKey)") < st.indexOf("parseDocket(body)") && (st.match(/sentWithKey\(link, formKey\)/g) ?? []).length === 3);
+  assert.match(src("prisma/schema.prisma"), /model VariationDocketForm \{\s+formKey +String +@id[^\n]*\n\s+docketId +String +@unique/);
+  assert.match(src("src/app/api/site/[token]/variation/route.ts"), /tooFast\("read", link\.person\.id\) \?\? safe\(await linkView\(link\)\)/);
+});
+
 test("a link that can't send a docket can't start a draft", async () => {
   const link = { id: "l", kind: "OFFICE", jobId: null, person: { id: "p", name: "P" }, shared: false } as unknown as ResolvedLink;
   const r = await startDraft(link, { jobId: "x" });

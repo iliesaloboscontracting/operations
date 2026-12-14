@@ -12,15 +12,18 @@
 //   DRIVER, POSTER, OFFICE, the yard -> never (resolveVariationLink). Anything else is a 404.
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../prisma";
+import type { Tx } from "../history/store";
 import { liveLinks } from "../pushLinks";
 import type { ResolvedLink } from "../siteLinks";
 import { docketNo } from "./rules";
-import { DRAFT_CHANGED, DRAFT_DISCARDED, DRAFT_GONE, DRAFT_JOB_FIXED, DRAFT_LIMITS, DRAFT_NOT_ALLOWED, DRAFT_PHOTO_GONE, JOB_CANCELLED, backupsFor, cursorOf, draftSent, draftSummary, formKeyOf, isDraftId, parseCursor, personLabel, readDraft, type DraftListDTO } from "./draftRules";
+import { DRAFT_CHANGED, DRAFT_DISCARDED, DRAFT_GONE, DRAFT_JOB_FIXED, DRAFT_LIMITS, DRAFT_NOT_ALLOWED, DRAFT_PHOTO_GONE, FORM_KEY_USED, JOB_CANCELLED, backupsFor, cursorOf, docketSent, draftSent, draftSummary, formKeyOf, isDraftId, parseCursor, personLabel, readDraft, type DraftListDTO } from "./draftRules";
 import { linkLabel } from "../dailyLog/money";
 
 export type Draft = NonNullable<Awaited<ReturnType<typeof prisma.variationDraft.findFirst>>>;
-// conflict: someone changed it since this phone opened it. sent: it's already a docket (its number).
-export type DraftFail = { error: string; status: number; conflict?: true; sent?: string };
+// conflict: someone changed it since this phone opened it. sent: it's already a docket (its number). newKey: this form's mark
+// can't be used again - the phone takes a new one and tries once more.
+export type DraftFail = { error: string; status: number; conflict?: true; sent?: string; newKey?: true };
+const KEY_USED: DraftFail = { error: FORM_KEY_USED, status: 409, newKey: true };
 export type DocketJob = { cancelled?: boolean; id: string; projectId: string | null; day: string; night: boolean; projectName: string; jobNo: string | null; address: string | null; client: string | null };
 
 // A job as it is now. One merged into its project's job (lib/jobMerge.ts cancels it and keeps where it went) -> that job.
@@ -160,15 +163,37 @@ export async function draftList(link: ResolvedLink, before: unknown = null, now 
   };
 }
 
+// VDR-003 (Ilies approved 14 Dec 2026): has this form already been sent? The same Send arriving again (the first reply was
+// lost), or a Save after it, is told the docket's number - never a second docket. Only its own person or link is told;
+// anyone else's mark says nothing about a docket, just "take a new mark".
+export async function sentWithKey(link: ResolvedLink, formKey: string | null, db: Tx = prisma): Promise<DraftFail | null> {
+  const form = formKey ? await db.variationDocketForm.findUnique({ where: { formKey }, select: { docketId: true } }) : null;
+  const d = form ? await db.variationDocket.findUnique({ where: { id: form.docketId }, select: { number: true, resourceId: true, siteLinkId: true } }) : null;
+  if (!d) return null;
+  if (d.siteLinkId !== link.id && (!link.person.id || d.resourceId !== link.person.id)) return KEY_USED;
+  const number = docketNo(d.number);
+  return { error: docketSent(number), status: 409, sent: number };
+}
+
+// The draft an earlier save of this very form made (the phone never heard back). VDR-006: discarded since, or not one this
+// link can open -> the phone takes a new mark and goes again as new, with everything typed still on it.
+export async function draftOfForm(link: ResolvedLink, formKey: string | null, now = new Date()): Promise<{ id: string } | DraftFail | null> {
+  const own = formKey ? await prisma.variationDraft.findUnique({ where: { formKey }, select: { id: true, status: true } }) : null;
+  if (!own) return null;
+  return own.status !== "DISCARDED" && (await findDraft(link, own.id, now)) ? { id: own.id } : KEY_USED;
+}
+
 // Send (store.ts): the draft this docket is being sent from - by its id and the version on the phone; or, when the phone
 // never heard back from its first save, by the phone's own mark for the form (formKey), so a draft it doesn't know it
 // made isn't left behind to be sent again. null = an ordinary docket, no draft.
 export async function draftForSend(link: ResolvedLink, body: Record<string, unknown>, now = new Date()): Promise<{ draft: Draft | null } | DraftFail> {
   if (body.draftId != null && body.draftId !== "") return draftToChange(link, body.draftId, { version: body.draftVersion, formKey: body.formKey }, now);
   const formKey = formKeyOf(body.formKey);
-  const own = formKey ? await prisma.variationDraft.findUnique({ where: { formKey }, select: { id: true } }) : null;
-  return own ? draftToChange(link, own.id, { formKey }, now) : { draft: null };
+  const own = await draftOfForm(link, formKey, now);
+  if (!own) return { draft: null };
+  return "error" in own ? own : draftToChange(link, own.id, { formKey }, now);
 }
+
 // Is this photo on a draft this link can open? (the preview route)
 export async function draftHasPhoto(link: ResolvedLink, draftId: unknown, mediaId: string): Promise<boolean> {
   const d = await findDraft(link, draftId);

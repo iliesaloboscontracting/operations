@@ -30,6 +30,9 @@ export const DRAFT_CHANGED = "This draft was changed on another phone - open it 
 export const DRAFT_GONE = "That draft isn't on this link.";
 export const DRAFT_DISCARDED = "This draft was discarded.";
 export const draftSent = (number: string | null) => (number ? `This draft has already been sent - it's ${number}.` : "This draft has already been sent.");
+export const docketSent = (number: string) => `That docket has already been sent - it's ${number}.`;
+// The phone's mark for this form can't be used again (VDR-006): the phone takes a new one and tries once more by itself.
+export const FORM_KEY_USED = "That didn't go through - tap it again.";
 export const JOB_CANCELLED = "This job was cancelled.";
 export const DRAFT_JOB_FIXED = "This draft stays on its own job now. Start a new docket for a different job.";
 export const DRAFT_NOT_ALLOWED = "That job isn't one you can start a docket for today.";
