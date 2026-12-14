@@ -27,9 +27,10 @@ import { SIGNED_CHANGED, signedMark } from "./signedMark";
 import { IDENTICAL_SIGNATURES, identicalSignatures, parseSignature } from "./signature";
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
-const sydneyDay = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney" }).format(d);
+export const sydneyDay = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney" }).format(d);
 const addDays = (day: string, n: number) => { const d = new Date(`${day}T00:00:00.000Z`); d.setUTCDate(d.getUTCDate() + n); return isoDay(d); };
 const sydneyMidnight = (day: string) => fromSydneyLocal(`${day}T00:00`) ?? new Date(`${day}T00:00:00.000Z`);
+export const dayStart = (now: Date) => sydneyMidnight(sydneyDay(now)); // when today began, in Sydney
 const dayText = (day: string) => new Date(`${day}T00:00:00.000Z`).toLocaleDateString("en-AU", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" });
 const jsonList = (s: string | null | undefined): string[] => { try { const v = JSON.parse(s ?? "[]"); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []; } catch { return []; } };
 type Fail = { error: string; status: number; conflict?: true; sent?: string; resign?: true; newKey?: true };

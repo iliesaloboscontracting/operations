@@ -2768,8 +2768,8 @@ model AssetFaultEvent {
 // restart and two uploads at once. Append-only.
 model PhotoCapNotice {
   id         String   @id @default(cuid())
-  resourceId String // the machine, or "*" for the all-day ceiling
-  cap        String // WALKAROUND | FAULT | ALL
+  resourceId String // the machine, or "*" for the all-day ceiling; VARIATION_DRAFTS: the person
+  cap        String // WALKAROUND | FAULT | ALL | VARIATION_DRAFTS (more than 100 drafts started that day - the owner told once)
   day        String // YYYY-MM-DD, Sydney
   at         DateTime @default(now())
 

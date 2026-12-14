@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { LIMITS, MONEY_REFUSED, linkSafe, parseDocket } from "./rules";
-import { DRAFT_CHANGED, DRAFT_LIMITS, backupsFor, cursorOf, draftSent, draftSummary, formKeyOf, startedEarlier, parseCursor, parseDraft, readDraft, tidyHidden, type DraftContent } from "./draftRules";
+import { DRAFT_CHANGED, DRAFT_LIMITS, backupsFor, cursorOf, draftSent, draftSummary, formKeyOf, manyDraftsAlert, startedEarlier, parseCursor, parseDraft, readDraft, tidyHidden, type DraftContent } from "./draftRules";
 import { startDraft } from "./drafts";
 import type { ResolvedLink } from "../siteLinks";
 
@@ -109,6 +109,15 @@ test("the list's cursor, the form's key, the office's line", () => {
   assert.equal(startedEarlier("2026-12-14", "2026-12-14"), false);
   assert.equal(draftSent("V-0012"), "This draft has already been sent - it's V-0012.");
   assert.equal(DRAFT_CHANGED, "This draft was changed on another phone - open it again.");
+});
+
+test("VDR-004: the owner's alert about a lot of drafts is a name and a count, never an amount", () => {
+  assert.equal(manyDraftsAlert("Sam Test").body, "Sam Test has started more than 100 drafts today.");
+  assert.ok(!/\$|900/.test(JSON.stringify(manyDraftsAlert("Sam $900"))));
+  assert.equal(DRAFT_LIMITS.startedPerDay, 500);
+  const s = src("src/lib/variations/drafts.ts"), w = src("src/lib/variations/draftWatch.ts");
+  assert.ok(s.indexOf("throw new NotStarted({ error: DRAFT_DAY_FULL") > s.indexOf("prisma.$transaction("), "counted in the transaction that writes it");
+  assert.ok(/OWNER_EMAIL, active: true/.test(w) && /pushToUsers\(\[owner\.id\]/.test(w) && w.indexOf("photoCapNotice.create") < w.indexOf("pushToUsers(["), "the owner only, marked before it's sent");
 });
 
 test("VDR-001, VDR-003, VDR-006, VDR-009: the rules are in the one place each (source)", () => {

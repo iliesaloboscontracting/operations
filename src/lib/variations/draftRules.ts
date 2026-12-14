@@ -7,7 +7,8 @@
 //   (store.ts sendDocket - the same checks as any docket).
 // - NO SIGNATURE IS EVER KEPT IN A DRAFT: the content below is built field by field from a fixed list, so anything else
 //   a phone sends (a signature included) is left out. Both people sign when the docket is finished.
-// - No limit on how many a person can have. Only each request is limited (DRAFT_LIMITS).
+// - No limit on how many a person can have waiting. What's limited: each request, and how many NEW ones a person starts in
+//   a Sydney day (500 - a stuck phone or a leaked link, not a person; the owner is told once at more than 100) - VDR-004.
 // - Amounts are refused, as on a docket. Draft text is untrusted data - shown as text, never acted on.
 import { UNSAFE_TEXT } from "../unsafeText";
 import { linkLabel, stripMoney } from "../dailyLog/money";
@@ -19,6 +20,8 @@ export const DRAFT_LIMITS = {
   bodyBytes: 128 * 1024, // one save: every box full is about 25,000 characters - well under this even in a 3-byte script
   changesPerMinute: 60, // start / save / discard, per person - a person saves by hand, a few a minute at most
   readsPerMinute: 120, // list / show more / open, per person
+  startedPerDay: 500, // NEW drafts a person a Sydney day (VDR-004, Ilies approved 14 Dec 2026) - saving one that exists, and sending a docket, never count
+  tellOwnerOver: 100, // started in a day by one person: the owner is told, once that day
   page: 20, // drafts shown at a time - "Show more" for the rest, and the screen says how many there are
 } as const;
 
@@ -31,6 +34,7 @@ export const DRAFT_GONE = "That draft isn't on this link.";
 export const DRAFT_DISCARDED = "This draft was discarded.";
 export const draftSent = (number: string | null) => (number ? `This draft has already been sent - it's ${number}.` : "This draft has already been sent.");
 export const docketSent = (number: string) => `That docket has already been sent - it's ${number}.`;
+export const DRAFT_DAY_FULL = "That's 500 new drafts today - call the office. Drafts you already have still save and send.";
 // The phone's mark for this form can't be used again (VDR-006): the phone takes a new one and tries once more by itself.
 export const FORM_KEY_USED = "That didn't go through - tap it again.";
 export const JOB_CANCELLED = "This job was cancelled.";
@@ -234,6 +238,12 @@ export function reminderAlert(due: { projectName: string; day: string }[]): Draf
   const one = msg(`${name ? `${name.slice(0, 80)} - variation` : "A variation"} docket from ${on} still needs the client's signature.`);
   const m = due.length > 1 ? msg(`${due.length} variation dockets still need the client's signature`) : one;
   return assertNoMoney(JSON.stringify(m)) && !hasMoney(m.body) ? m : msg("A variation docket still needs the client's signature.");
+}
+
+// VDR-004: the owner's one alert a day about a person starting a lot of drafts. Their name and a count - no amounts.
+export function manyDraftsAlert(name: string): DraftAlert {
+  const m: DraftAlert = { title: "A lot of variation docket drafts", body: `${linkLabel(name, "Someone").slice(0, 80)} has started more than ${DRAFT_LIMITS.tellOwnerOver} drafts today.`, url: "/variations#unsigned-drafts", tag: "variation-drafts-many" };
+  return assertNoMoney(JSON.stringify(m)) && !hasMoney(m.body) ? m : { ...m, body: `Someone has started more than ${DRAFT_LIMITS.tellOwnerOver} drafts today.` };
 }
 
 // "Draft started 14/12/2026, signed 16/12/2026" - only when the draft was started on an earlier day than it was signed.
