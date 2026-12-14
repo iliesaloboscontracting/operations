@@ -118,7 +118,7 @@ export async function linkView(link: ResolvedLink, now = new Date()): Promise<Li
     prisma.variationDocket.count({ where: { siteLinkId: link.id, createdAt: { gte: sydneyMidnight(sydneyDay(now)) } } }),
   ]);
   return {
-    on: true, jobs: jobs.map(linkJob), lobosName: link.person.name, drafts, sent, sentToday, perDay: LIMITS.perLinkDay,
+    on: true, jobs: jobs.map(linkJob), personId: link.person.id ?? link.id, lobosName: link.person.name, drafts, sent, sentToday, perDay: LIMITS.perLinkDay,
     media: mediaOn() ? { on: true, kinds: ["PHOTO"], photoMaxBytes: MEDIA_LIMITS.photoMaxBytes } : { on: false },
     limits: { tasks: LIMITS.tasks, items: LIMITS.items, photos: LIMITS.photos },
     itemMode: variationItemMode(),

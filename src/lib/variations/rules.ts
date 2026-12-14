@@ -340,7 +340,8 @@ export type LinkDocketDTO = {
   photos: number;
 };
 export type LinkViewDTO = {
-  on: boolean; jobs: LinkJobDTO[]; lobosName: string; drafts: DraftListDTO; sent: LinkDocketDTO[]; sentToday: number; perDay: number;
+  on: boolean; jobs: LinkJobDTO[]; personId: string; lobosName: string; // personId: whose unsaved typing this phone keeps (VDR-008)
+  drafts: DraftListDTO; sent: LinkDocketDTO[]; sentToday: number; perDay: number;
   media: { on: true; kinds: readonly string[]; photoMaxBytes: number } | { on: false };
   limits: { tasks: number; items: number; photos: number };
   itemMode: ItemMode; // LOADS = "How many loads" + "Material type" (28 Nov 2026); DETAILED = the old quantity + unit rows

@@ -68,7 +68,8 @@ function formOf(d: DraftOpenDTO, loads: boolean): Form {
 }
 const opened = (d: DraftOpenDTO, loads: boolean): Open => { const form = formOf(d, loads); return { draft: d, seen: d.version, formKey: newKey(), form, saved: shape(form) }; };
 
-// What's typed and not saved yet, kept in this browser tab only (as the incident form does) - never a signature.
+// What's typed and not saved yet, kept in this browser tab only (as the incident form does) - never a signature. `who` = the
+// person's id (VDR-008: two people can share a name); it goes as soon as someone else opens a form in this tab.
 const SLOT = "lobos-variation-form";
 type Kept = { v: 1; who: string; draftId: string | null; seen: number; formKey: string; form: Form };
 function keptForm(who: string): Kept | null {
@@ -77,6 +78,7 @@ function keptForm(who: string): Kept | null {
     return k && k.v === 1 && k.who === who && k.form && Array.isArray(k.form.tasks) && Array.isArray(k.form.items) ? k : null;
   } catch { return null; }
 }
+const forgetOthers = (who: string) => { if (!keptForm(who)) keep(null); };
 const keep = (k: Kept | null) => { try { if (k) window.sessionStorage.setItem(SLOT, JSON.stringify(k)); else window.sessionStorage.removeItem(SLOT); } catch { /* full or off - typing still works */ } };
 const decimals = (v: string, max: number) => v.replace(/[^0-9.]/g, "").replace(/(\..*)\./g, "$1").slice(0, max);
 const calcOf = (t: Task) => taskHours({ men: t.men ? Number(t.men) : null, start: t.start, finish: t.finish });
@@ -96,7 +98,7 @@ export default function VariationDocketScreen({ api, onHome }: { api: string; on
     if (again && (!r || !r.ok)) return setStale("failed");
     if (!r || !r.ok) return setDead(r ? await serverErrorMessage(r, "Variation dockets aren't available on this link.") : "No signal - try again.");
     const v = (await r.json()) as LinkViewDTO;
-    setView(v); setLoaded((n) => n + 1); setStale(null); setLeft(keptForm(v.lobosName));
+    setView(v); setLoaded((n) => n + 1); setStale(null); setLeft(keptForm(v.personId));
   }, [api]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { window.scrollTo({ top: 0, behavior: "instant" }); }, [form?.formKey]); // the list and the form each open at the top
@@ -104,7 +106,7 @@ export default function VariationDocketScreen({ api, onHome }: { api: string; on
   if (dead) return <div className={`${card} text-center text-sm text-gray-300`}>{dead}</div>;
   if (!view) return <div className="py-16 text-center text-gray-500"><Loader2 className="mx-auto animate-spin" /></div>;
   const loads = view.itemMode === "LOADS";
-  const show = (o: Open) => { setDone(null); setProblem(null); setForm(o); };
+  const show = (o: Open) => { forgetOthers(view.personId); setDone(null); setProblem(null); setForm(o); };
   const toList = (message: string | null) => { keep(null); setDone(message); setForm(null); refresh(); };
   // Read the list again after a change. No signal now doesn't undo it - the message stays and they can try again.
   const refresh = async () => { setStale("loading"); await load(true); };
@@ -260,9 +262,9 @@ function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onS
   const formJson = JSON.stringify(form);
   const unsaved = shape(form) !== open.saved;
   useEffect(() => {
-    if (unsaved) keep({ v: 1, who: view.lobosName, draftId: open.draft?.id ?? null, seen: open.seen, formKey: open.formKey, form: JSON.parse(formJson) as Form });
+    if (unsaved) keep({ v: 1, who: view.personId, draftId: open.draft?.id ?? null, seen: open.seen, formKey: open.formKey, form: JSON.parse(formJson) as Form });
     else keep(null);
-  }, [formJson, unsaved, open, view.lobosName]);
+  }, [formJson, unsaved, open, view.personId]);
   useEffect(() => {
     if (!unsaved) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
