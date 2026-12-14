@@ -18,6 +18,7 @@ import { LIMITS, LOADS, MONEY_REFUSED, TICKS, UNITS, clockMinutes, hasMoney, lin
 
 export const DRAFT_LIMITS = {
   bodyBytes: 128 * 1024, // one save: every box full is about 25,000 characters - well under this even in a 3-byte script
+  sendBytes: 1024 * 1024, // a docket's Send (VDR-011): the words and two signatures (200 KB each, about 270 KB as sent) - under 700 KB at the very most
   changesPerMinute: 60, // start / save / discard, per person - a person saves by hand, a few a minute at most
   readsPerMinute: 120, // list / show more / open, per person
   startedPerDay: 500, // NEW drafts a person a Sydney day (VDR-004, Ilies approved 14 Dec 2026) - saving one that exists, and sending a docket, never count

@@ -130,6 +130,24 @@ test("VDR-001, VDR-003, VDR-006, VDR-009: the rules are in the one place each (s
   assert.match(src("src/app/api/site/[token]/variation/route.ts"), /tooFast\("read", link\.person\.id\) \?\? safe\(await linkView\(link\)\)/);
 });
 
+test("VDR-010 / VDR-011: starting a draft waits its turn with the sends; a Send has its own size limit", async () => {
+  const drafts = src("src/lib/variations/drafts.ts"), store = src("src/lib/variations/store.ts"), route = src("src/app/api/site/[token]/variation/route.ts");
+  assert.match(drafts, /await serial\(\(\) => prisma\.\$transaction\(/);
+  assert.equal(drafts.split("serial(() =>").length - 1, 1, "only the write, so it's never inside itself");
+  assert.ok(!/startDraft|keepFromOldPage/.test(store), "a send never starts a draft from inside the chain");
+  assert.match(route, /cappedBody\(req, DRAFT_LIMITS\.sendBytes/);
+  assert.match(route, /oldPageTooBig\(read\.b\)/);
+  // Two signatures at their 200 KB limit and every box full still fit.
+  assert.ok(2 * Math.ceil((200 * 1024 * 4) / 3) + DRAFT_LIMITS.bodyBytes < DRAFT_LIMITS.sendBytes);
+  // One at a time, in order, and one that fails doesn't stop the next.
+  const { serial } = await import("./serial");
+  let inside = 0, most = 0;
+  const job = (n: number) => serial(async () => { most = Math.max(most, ++inside); await new Promise((r) => setTimeout(r, 2)); inside--; if (n === 2) throw new Error("no"); return n; });
+  const out = await Promise.allSettled([0, 1, 2, 3, 4].map(job));
+  assert.equal(most, 1);
+  assert.deepEqual(out.map((o) => o.status), ["fulfilled", "fulfilled", "rejected", "fulfilled", "fulfilled"]);
+});
+
 test("a link that can't send a docket can't start a draft", async () => {
   const link = { id: "l", kind: "OFFICE", jobId: null, person: { id: "p", name: "P" }, shared: false } as unknown as ResolvedLink;
   const r = await startDraft(link, { jobId: "x" });

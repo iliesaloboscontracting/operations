@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withErrorHandling } from "@/lib/apiHandler";
-import { readJsonBody } from "@/lib/jsonBody";
 import { linkSafe, OFF_MESSAGE, variationsOn } from "@/lib/variations/rules";
 import { linkView, resolveVariationLink, sendDocket } from "@/lib/variations/store";
 import { keepFromOldPage } from "@/lib/variations/drafts";
-import { tooFast } from "@/lib/variations/draftRoute";
+import { DRAFT_LIMITS } from "@/lib/variations/draftRules";
+import { cappedBody, oldPageTooBig, tooFast } from "@/lib/variations/draftRoute";
 
 // Variation / day docket from a phone (Ilies approved 25 Nov 2026) - a SUPERVISOR link, or a HANDOVER link on its own
 // job (resolveVariationLink; DRIVER, POSTER, OFFICE, the yard's shared link, a switched-off or made-up link -> 404).
@@ -35,11 +35,12 @@ export const POST = withErrorHandling(async (req: NextRequest, { params: paramsP
   if (!variationsOn()) return off();
   const link = await resolveVariationLink((await paramsP).token);
   if (!link) return dead();
-  const read = await readJsonBody(req, "This docket is too big to send - try again, or call the office.");
+  const read = await cappedBody(req, DRAFT_LIMITS.sendBytes, "This docket is too big to send - try again, or call the office.");
   if ("denied" in read) return read.denied;
   // No mark of what the client signed: a page from before 14 Dec 2026. Its words are kept as a draft, then it's told to reload.
+  // (Once no phone can still have such a page open, this branch and keepFromOldPage can go: a Send with no mark is then a 409.)
   const old = typeof read.b.signedMark !== "string";
-  const slow = old ? tooFast("change", link.person.id) : null;
+  const slow = old ? tooFast("change", link.person.id) ?? oldPageTooBig(read.b) : null;
   if (slow) return slow;
   const out = old ? await keepFromOldPage(link, read.b) : await sendDocket(link, read.b);
   if ("error" in out) { const { status, ...rest } = out; return safe(rest, status); }

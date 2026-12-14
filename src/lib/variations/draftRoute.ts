@@ -1,4 +1,4 @@
-// What the draft routes share (Ilies, 14 Dec 2026): a capped body, a requests-a-minute limit no person meets, and replies
+// What the draft routes (and the docket's Send) share (Ilies, 14 Dec 2026): a capped body, a requests-a-minute limit no person meets, and replies
 // that pass the money guard and are never cached.
 import { NextResponse } from "next/server";
 import { readCapped } from "../dailyLog/voiceBody";
@@ -25,14 +25,22 @@ export function tooFast(kind: "change" | "read", personId: string | null): NextR
 }
 
 // The body, never read past the cap. Unreadable or not an object = 400; too big = 413.
-export async function draftBody(req: Request): Promise<{ b: Record<string, unknown> } | { denied: NextResponse }> {
-  const big = () => ({ denied: draftReply({ error: DRAFT_TOO_BIG }, 413) });
-  if (Number(req.headers.get("content-length") ?? 0) > DRAFT_LIMITS.bodyBytes) return big();
-  const bytes = await readCapped(req.body, DRAFT_LIMITS.bodyBytes);
+export const draftBody = (req: Request) => cappedBody(req, DRAFT_LIMITS.bodyBytes, DRAFT_TOO_BIG);
+export async function cappedBody(req: Request, max: number, tooBig: string): Promise<{ b: Record<string, unknown> } | { denied: NextResponse }> {
+  const big = () => ({ denied: draftReply({ error: tooBig }, 413) });
+  if (Number(req.headers.get("content-length") ?? 0) > max) return big();
+  const bytes = await readCapped(req.body, max);
   if (bytes === "TOO_BIG") return big();
   try {
     const b = JSON.parse(new TextDecoder().decode(bytes));
     if (b && typeof b === "object" && !Array.isArray(b)) return { b };
   } catch { /* below */ }
   return { denied: draftReply({ error: "That didn't come through - try again." }, 400) };
+}
+
+// Send from an old open page carries both signatures, which are never kept: what would be kept as a draft is held to a draft's
+// own limit (VDR-011).
+export function oldPageTooBig(b: Record<string, unknown>): NextResponse | null {
+  const { customerSignature: _c, lobosSignature: _l, ...words } = b;
+  return Buffer.byteLength(JSON.stringify(words)) > DRAFT_LIMITS.bodyBytes ? draftReply({ error: DRAFT_TOO_BIG }, 413) : null;
 }
