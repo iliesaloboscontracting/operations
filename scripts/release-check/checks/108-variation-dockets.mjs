@@ -695,9 +695,9 @@ export default {
       const full12 = await Promise.all(Array.from({ length: 12 }, () => save(VL.f, fill())));
       t.ok(full12.every((r) => r.status === 429) && (await db.variationDraft.count({ where: { resourceId: F.id, createdAt: { gte: new Date(Date.now() - 12 * 3_600_000) } } })) === 500, "VDR-010: twelve more at once on a full day: all 429, still 500", full12.map((r) => r.status).join());
       await db.variationDraft.updateMany({ where: { resourceId: F.id, status: "OPEN" }, data: { status: "DISCARDED", closedAt: new Date() } });
-      const burst = await Promise.all(Array.from({ length: 12 }, (_, i) => save(VL.w, fill({ jobId: M2.j.id, note: `RC burst ${i} ${tag}` }))));
-      const burstIds = burst.map((r) => r.body?.draft?.id).filter(Boolean);
-      t.ok(burst.every((r) => r.status === 201) && new Set(burstIds).size === 12 && (await db.variationDraft.count({ where: { content: { contains: "RC burst" }, resourceId: W.id } })) === 12, "VDR-010: twelve drafts started at once are all saved, once each", burst.map((r) => r.status).join());
+      const burst10 = await Promise.all(Array.from({ length: 12 }, (_, i) => save(VL.w, fill({ jobId: M2.j.id, note: `RC burst ${i} ${tag}` }))));
+      const burstIds = burst10.map((r) => r.body?.draft?.id).filter(Boolean);
+      t.ok(burst10.every((r) => r.status === 201) && new Set(burstIds).size === 12 && (await db.variationDraft.count({ where: { content: { contains: "RC burst" }, resourceId: W.id } })) === 12, "VDR-010: twelve drafts started at once are all saved, once each", burst10.map((r) => r.status).join());
       const [d6, s6] = [await Promise.all(Array.from({ length: 6 }, (_, i) => save(VL.w, fill({ jobId: M2.j.id, note: `RC burst mixed ${i} ${tag}` })))), await send(VL.w, base({ jobId: M2.j.id }))];
       t.ok(d6.every((r) => r.status === 201) && s6.status === 201, "VDR-010: ...and a docket still sends after them", `${d6.map((r) => r.status).join()} ${s6.status}`);
       await db.variationDraft.updateMany({ where: { resourceId: W.id, status: "OPEN", content: { contains: "RC burst" } }, data: { status: "DISCARDED", closedAt: new Date() } });
