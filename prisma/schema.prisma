@@ -3374,6 +3374,9 @@ model SiteDocSignature {
   // (Ilies, 15 Dec 2026) - shown "Not signed in on the day". No sign-in is made or changed. null = from the day's
   // sign-ins, the supervisor, or a subcontractor added by name (SUBCONTRACTOR has its own label).
   notSignedIn  Boolean?
+  // A catch-up talk signed by the person on their OWN supervisor link (Ilies, 15 Dec 2026: "just make a tempory path for
+  // this to happen") - that link's id; shown "Signed on their own phone (own link)". null = signed on the supervisor's phone.
+  viaLinkId    String?
   png          Bytes
   bytes        Int
   sha256       String

@@ -232,7 +232,7 @@ export async function recordDetail(id: string, who: Who) {
     where: { id },
     select: {
       id: true, kind: true, seq: true, jobId: true, day: true, week: true, forDate: true, projectId: true, projectName: true, jobNo: true, content: true, notes: true, topicTitle: true, supervisorName: true, linkKind: true, createdAt: true,
-      signatures: { orderBy: { createdAt: "asc" }, select: { id: true, role: true, name: true, company: true, trade: true, understood: true, late: true, notSignedIn: true, createdAt: true, attendanceId: true, personKey: true, sha256: true } },
+      signatures: { orderBy: { createdAt: "asc" }, select: { id: true, role: true, name: true, company: true, trade: true, understood: true, late: true, notSignedIn: true, createdAt: true, attendanceId: true, personKey: true, sha256: true, viaLinkId: true } },
     },
   });
   if (!r) return null;

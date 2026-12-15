@@ -41,7 +41,8 @@ export function MeetingForm({ api, view, job, kind, onCancel, onSent }: { api: s
   const done = new Set(signed.map((s) => s.attendanceId).filter((x): x is string => !!x));
   const donePeople = new Set(signed.map((s) => s.resourceId).filter((x): x is string => !!x));
   const n = job.prestarts.length;
-  const earlier = forDate !== job.day;
+  // A catch-up talk (15 Dec 2026) always says the day it's for (picked from the job's day back).
+  const earlier = !!job.catchUp || forDate !== job.day;
   // The topic of the week is this week's - a talk for an earlier week types its own topic (the server says the same).
   const officeTopic = view.topic && mondayOf(forDate) === view.week ? view.topic : null;
   const src = officeTopic ? source : "OWN";
@@ -92,7 +93,7 @@ export function MeetingForm({ api, view, job, kind, onCancel, onSent }: { api: s
     if (blocker) return;
     setBusy(true); setError(null);
     const body = {
-      kind, jobId: job.id, notes, ...(earlier ? { forDate } : {}),
+      kind, jobId: job.id, notes, ...(earlier ? { forDate } : {}), ...(job.catchUp ? { catchUpProjectId: job.catchUpProjectId } : {}),
       ...(toolbox ? { source: src, topicId: src === "OFFICE" ? officeTopic?.id : null, title, points, sitePoints } : { topics: Object.entries(ticks).map(([key, v]) => ({ key, notes: v })) }),
       crew: signed.map((s) => (s.sub ? { subcontractor: s.sub, understood: true, signature: s.signature } : s.resourceId ? { resourceId: s.resourceId, understood: true, signature: s.signature } : { attendanceId: s.attendanceId, understood: true, signature: s.signature })), supervisorSignature: supSig,
     };
@@ -179,7 +180,8 @@ export function MeetingForm({ api, view, job, kind, onCancel, onSent }: { api: s
         <p className="mb-2 text-sm text-gray-400">Each person taps their name, reads it, ticks and signs. People signed in on this job today are listed first.</p>
         {missing ? <p className="text-sm text-amber-300">{missing} Then the crew can sign.</p> : (
           <>
-            <CrewPicker crew={job.crew} done={done} onPick={(c) => { if (full()) return; setSigning({ id: c.id, name: c.name }); window.scrollTo(0, 0); }} />
+            {!job.catchUp && <CrewPicker crew={job.crew} done={done} onPick={(c) => { if (full()) return; setSigning({ id: c.id, name: c.name }); window.scrollTo(0, 0); }} />}
+            {job.catchUp && <p className="text-sm text-gray-400">Crew who can&apos;t be here sign it on their own link later - it waits for them there.</p>}
             <ProjectCrewPicker people={job.projectCrew} done={donePeople} onPick={(p) => { if (full()) return; setSigning({ id: null, name: `${p.name} (not signed in today)`, resourceId: p.id }); window.scrollTo(0, 0); }} />
             <AddByNameButton onClick={() => { if (full()) return; setError(null); setAdding(true); window.scrollTo(0, 0); }} />
           </>

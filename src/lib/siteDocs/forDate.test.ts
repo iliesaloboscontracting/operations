@@ -230,3 +230,32 @@ test("SFD-007: 'signed in today on the project' means the same project AND the s
   assert.match(store, /jobs\.filter\(\(x\) => sameSiteSameDay\(j, x\)\)/, "linkView");
   assert.match(store, /\(await docJobs\(link, now\)\)\.filter\(\(j\) => sameSiteSameDay\(job, j\)\)/, "send and late sign-on");
 });
+
+// ---------- catch-up talk on a recent project + sign on your own link (Ilies, 15 Dec 2026: "just make a tempory path
+// for this to happen") ----------
+
+test("catch-up (A): SUPERVISOR links only, a project the person was on in 30 days (board or sign-in, running jobs, not Yard / TEST), forDate required, project crew only", () => {
+  const store = readFileSync(path.join(__dirname, "store.ts"), "utf8");
+  assert.match(store, /if \(link\.kind !== "SUPERVISOR" \|\| !link\.person\.id\) return \[\];\n  const w = projectCrewWindow/, "never a hand-over link");
+  assert.match(store, /cancelledAt: null, status: \{ notIn: NOT_RUN \}/);
+  assert.match(store, /isNotASite\(j\.project\?\.name \?\? j\.title\)/);
+  assert.match(store, /assignments: \{ some: \{ resourceId: link\.person\.id \} \}/);
+  assert.match(store, /attendances: \{ some: \{ resourceId: link\.person\.id, place: null, removedAt: null, status: \{ not: "REJECTED" \} \} \}/);
+  assert.match(store, /if \(!catchUp\) return \{ error: "You weren't on that project in the last 30 days\.", status: 403 \}/, "not on the project -> refused");
+  assert.match(store, /if \(catchUp && !p\.forDate\) return \{ error: "Pick the day the talk was for\.", status: 400 \}/);
+  assert.match(store, /if \(catchUp && p\.crew\.some\(\(x\) => x\.attendanceId\)\)/);
+  assert.match(store, /if \(p\.forDate && p\.forDate > job\.day\) return/, "SFD-002 applies to the catch-up job too");
+});
+
+test("own link (B): only records WITH a day it's for, made in 7 days, on the person's recent projects; always as themselves; twice 409", () => {
+  const store = readFileSync(path.join(__dirname, "store.ts"), "utf8");
+  assert.match(store, /projectId: \{ in: pids \}, forDate: \{ not: null \}, createdAt: \{ gte: new Date\(now\.getTime\(\) - CATCH_UP_WAIT_DAYS \* 864e5\) \}/, "a record without forDate is never offered");
+  assert.match(store, /const SELF_FIELDS = \["attendanceId", "resourceId", "subcontractor", "supervisor", "personKey", "name", "company"\];/);
+  assert.match(store, /if \(SELF_FIELDS\.some\(\(k\) => body\[k\] !== undefined\)\) return \{ error: "You can only sign for yourself\.", status: 400 \}/, "signing as someone else is impossible");
+  assert.match(store, /const key = `R:\$\{me\.id\}`;/, "the key is always the link's own person");
+  assert.match(store, /if \(alreadySigned\(on\.map\(\(x\) => x\.personKey\), key\)\) return \{ error: "You've already signed this\.", status: 409 \}/, "twice -> 409");
+  assert.match(store, /viaLinkId: link\.id/);
+  assert.equal(attendanceNote({ role: "CREW", notSignedIn: null, attendanceId: null, viaLinkId: id(7) }, "2026-12-04", TODAY), "Signed on their own phone (own link)");
+  assert.equal(attendanceNote({ role: "CREW", notSignedIn: null, attendanceId: null, viaLinkId: null }, "2026-12-04", TODAY), null);
+  assert.equal(onSiteLine("2026-12-04", `R:${id(7)}`, new Set()), "On site Fri 4 Dec: no record", "the On site line still applies");
+});

@@ -1463,6 +1463,18 @@ business, without becoming unnecessarily complicated.
     by Ilies 15 Dec 2026. SFD-004 accepted (no change). SFD-007 (Ilies, 15 Dec 2026: "approve SFD-007, deploy tonight"):
     "signed in today on the project" = the same project AND the same day (`sameSiteSameDay`) - before midday the link
     also has yesterday's jobs, whose sign-ins don't count.
+    **Catch-up talk + sign on your own link** (15 Dec 2026, Ilies: "no it needs to be signed tonight", "like now on the
+    app", "just make a tempory path for this to happen"; `store.ts` `recentProjectJobs` / `catchUpJob` / `waitingFor` /
+    `selfSign`, route `POST /api/site/<link>/documents/records/:id/self`): (A) a SUPERVISOR link (never HANDOVER) offers
+    "Catch-up toolbox talk / pre-start" on a project its person was on in the last 30 days (board or sign-in; not
+    NOT_RUN / cancelled; not Yard / TEST; today's projects use the normal flow) - `catchUpProjectId`, the record goes on
+    their latest job of it, forDate required (kept even on that job's day; SFD-002 applies), crew from the project list
+    or by name only, none needed. (B) the same link lists "Toolbox talks waiting for your signature" (forDate set, made
+    in the last 7 days, on one of those projects, not yet signed by R:<them>); they read it, tick and sign as
+    themselves only (any attendanceId / resourceId / name in the body 400; twice 409; the late sign-on cap) - a CREW
+    signature with `SiteDocSignature.viaLinkId` (new nullable column) = their link, shown "Signed on their own phone
+    (own link)" on the office record and print, the On site line as above. No sign-in, allocation, hours or cost.
+    Release check `109-site-documents` (5d).
   - **SWMS sign-off** (8 Dec 2026, Ilies: "a tab that allows me to see whos signed the swms and who needs to.. any new
     allocation ... flagged ... me and the onsite supervisor ... or if they already have a link a alert sent to them" ->
     "5pm day before + 6am on the day", "Hasn't signed the current version", "Managers, Admins and Alex";

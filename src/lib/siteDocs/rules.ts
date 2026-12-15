@@ -292,7 +292,10 @@ export const NOT_SIGNED_IN_LABEL = "Not signed in on the day";
 // day the talk was for ("On site Fri 4 Dec: yes" / "no record") - read only, it's information, never a refusal.
 export const NOT_SIGNED_IN_FOR = "Not signed in on site when they signed";
 export const signedInOnSite = (signedDay: string) => `Signed in on site ${shortDayWords(signedDay)}`;
-export function attendanceNote(s: { role: string; notSignedIn: boolean | null; attendanceId: string | null }, forDate: string | null, signedDay: string): string | null {
+// A catch-up talk signed on the person's OWN supervisor link (15 Dec 2026): viaLinkId set.
+export const OWN_LINK_LABEL = "Signed on their own phone (own link)";
+export function attendanceNote(s: { role: string; notSignedIn: boolean | null; attendanceId: string | null; viaLinkId?: string | null }, forDate: string | null, signedDay: string): string | null {
+  if (s.viaLinkId) return OWN_LINK_LABEL;
   if (!forDate) return s.notSignedIn ? NOT_SIGNED_IN_LABEL : null;
   if (s.notSignedIn) return NOT_SIGNED_IN_FOR;
   if (s.role === "CREW" && s.attendanceId) return signedInOnSite(signedDay);

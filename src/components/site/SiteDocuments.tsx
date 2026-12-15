@@ -8,7 +8,7 @@ import { MeetingForm, SentRecord } from "./MeetingForm";
 import IncidentForm from "./IncidentForm";
 import { openDoc } from "./openDoc";
 import { typeLabel } from "@/lib/siteDocs/rules";
-import type { LinkJobDTO, LinkRecordDTO, LinkViewDTO } from "@/lib/siteDocs/store";
+import type { LinkJobDTO, LinkRecordDTO, LinkViewDTO, WaitingDTO } from "@/lib/siteDocs/store";
 
 // Site documents on the supervisor's link (Ilies approved 25 Nov 2026): plans & drawings (read only), the SWMS with crew
 // sign-on, the daily pre-start meeting, the weekly toolbox talk, the incident report, and today's truck & plant
@@ -36,6 +36,9 @@ export default function SiteDocumentsScreen({ api, onHome }: { api: string; onHo
   const [mode, setMode] = useState<Mode>("home");
   const [rec, setRec] = useState<LinkRecordDTO | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
+  // A catch-up talk on a recent project, and a talk waiting for this person's own signature (15 Dec 2026).
+  const [cu, setCu] = useState<{ job: LinkJobDTO; kind: "TOOLBOX" | "PRESTART" } | null>(null);
+  const [mine, setMine] = useState<WaitingDTO | null>(null);
   const load = useCallback(async () => {
     const r = await fetch(`${api}/documents`).catch(() => null);
     if (!r || !r.ok) return setDead(r ? await serverErrorMessage(r, "Site documents aren't available on this link.") : "No signal - try again.");
@@ -49,6 +52,14 @@ export default function SiteDocumentsScreen({ api, onHome }: { api: string; onHo
   if (dead) return <div className={`${card} text-center text-sm text-gray-300`}>{dead}</div>;
   if (!view) return <div className="py-16 text-center text-gray-500"><Loader2 className="mx-auto animate-spin" /></div>;
   const job = view.jobs.find((j) => j.id === jobId) ?? null;
+  if (cu) {
+    return <MeetingForm api={api} view={view} job={cu.job} kind={cu.kind} onCancel={() => { setCu(null); go("home"); }}
+      onSent={(r) => { setCu(null); setMode("home"); setFlash(`${r.forText ?? r.label} sent - the office has it. Anyone else signs it on their own link.`); window.scrollTo(0, 0); load(); }} />;
+  }
+  if (mine) {
+    return <SignMine api={api} who={view.supervisor} rec={mine} onBack={() => { setMine(null); go("home"); }}
+      onDone={(t) => { setMine(null); setMode("home"); setFlash(t); window.scrollTo(0, 0); load(); }} />;
+  }
 
   if (job && mode === "plans") return <Plans api={api} job={job} onBack={() => go("home")} />;
   if (job && mode === "swms") return <Swms api={api} job={job} onBack={() => go("home")} onChanged={load} />;
@@ -74,6 +85,20 @@ export default function SiteDocumentsScreen({ api, onHome }: { api: string; onHo
     <div className="space-y-4">
       <h1 className="text-xl font-semibold text-gray-100">Site documents</h1>
       {flash && <div className="rounded-xl bg-emerald-500/15 px-4 py-3 text-sm text-emerald-300">✓ {flash}</div>}
+      {view.waiting.length > 0 && (
+        <section className={`${card} border-amber-500/60`}>
+          <h2 className={h2}>Toolbox talks waiting for your signature</h2>
+          <div className="space-y-2">
+            {view.waiting.map((w) => (
+              <button key={w.id} type="button" onClick={() => setMine(w)} className="block w-full rounded-xl border border-edge bg-panel2 px-3 py-3 text-left active:bg-panel">
+                <span className="block text-base font-semibold text-gray-100">{w.projectName}</span>
+                <span className="block text-sm text-amber-200">{w.forText ?? w.label}</span>
+                <span className="block text-xs text-gray-400">Run by {w.runBy} - tap to read and sign</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
       {view.jobs.length === 0 ? (
         <div className={`${card} text-sm text-gray-300`}>You&apos;re not on a job today, so there&apos;s nothing here. If that&apos;s wrong, call the office.</div>
       ) : (
@@ -119,8 +144,54 @@ export default function SiteDocumentsScreen({ api, onHome }: { api: string; onHo
           )}
         </>
       )}
+      {view.catchUp.length > 0 && (
+        <section className={card}>
+          <h2 className={h2}>Catch-up toolbox talk / pre-start</h2>
+          <p className="mb-2 text-sm text-gray-400">For a project you were on in the last 30 days - pick the day it was for. Anyone not here signs it on their own link.</p>
+          <div className="space-y-2">
+            {view.catchUp.map((j) => (
+              <div key={j.id} className="rounded-xl border border-edge bg-panel2 p-3">
+                <p className="text-base font-semibold text-gray-100">{j.label}</p>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <button type="button" className="rounded-xl border border-edge bg-panel px-3 py-3 text-sm font-semibold text-gray-200 active:bg-panel2" onClick={() => { setFlash(null); setCu({ job: j, kind: "TOOLBOX" }); window.scrollTo(0, 0); }}>Toolbox talk</button>
+                  <button type="button" className="rounded-xl border border-edge bg-panel px-3 py-3 text-sm font-semibold text-gray-200 active:bg-panel2" onClick={() => { setFlash(null); setCu({ job: j, kind: "PRESTART" }); window.scrollTo(0, 0); }}>Pre-start</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
       <button className={secondary} onClick={onHome}><ChevronLeft size={18} /> Back to the site page</button>
     </div>
+  );
+}
+
+// A catch-up talk waiting for this link's own person (15 Dec 2026): read it, tick, sign - as yourself only.
+function SignMine({ api, who, rec, onBack, onDone }: { api: string; who: string; rec: WaitingDTO; onBack: () => void; onDone: (text: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function save(png: string) {
+    setBusy(true); setError(null);
+    const r = await fetch(`${api}/documents/records/${rec.id}/self`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ understood: true, signature: png }) }).catch(() => null);
+    setBusy(false);
+    if (!r) return setError("Couldn't send - no signal? Try again.");
+    if (!r.ok) return setError(await serverErrorMessage(r, "Couldn't save it - try again."));
+    onDone(`Signed - ${rec.forText ?? rec.label}.`);
+  }
+  return (
+    <SignOnPanel who={who} tickText="I was at this talk (or have read it) and I understand it." busy={busy} error={error} onSave={save} onCancel={onBack}>
+      <div className={card}>
+        <p className="text-sm text-amber-200">{rec.forText ?? rec.label}</p>
+        <p className="text-sm text-gray-400">{rec.projectName} · run by {rec.runBy}</p>
+        {rec.title && <p className="mt-2 text-base font-semibold text-gray-100">{rec.title}</p>}
+        {rec.officePoints.length > 0 && <ul className="mt-1 list-disc pl-5 text-sm text-gray-300">{rec.officePoints.map((p, i) => <li key={i}>{p}</li>)}</ul>}
+        {rec.points && <p className="mt-2 whitespace-pre-wrap text-sm text-gray-200">{rec.points}</p>}
+        {rec.sitePoints && <p className="mt-2 whitespace-pre-wrap text-sm text-gray-200"><span className="font-semibold">Site-specific: </span>{rec.sitePoints}</p>}
+        {rec.topics.length > 0 && <ul className="mt-2 space-y-1 text-sm text-gray-200">{rec.topics.map((t, i) => <li key={i}>✓ {t.label}{t.notes ? ` - ${t.notes}` : ""}</li>)}</ul>}
+        {rec.notes && <p className="mt-2 whitespace-pre-wrap text-sm text-gray-300">{rec.notes}</p>}
+        {rec.topicId && <button type="button" className="mt-2 inline-block text-sm text-brand-300 underline" onClick={async () => setError(await openDoc(api, "topic", rec.topicId!))}>Open the topic PDF</button>}
+      </div>
+    </SignOnPanel>
   );
 }
 
