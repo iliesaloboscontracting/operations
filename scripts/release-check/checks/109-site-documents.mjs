@@ -491,7 +491,7 @@ export default {
       const mondayOfDay = (d0) => { const d = new Date(`${d0}T00:00:00.000Z`); return dayAdd(d0, -((d.getUTCDay() + 6) % 7)); };
       const d5 = dayAdd(c.today, -5), d10 = dayAdd(c.today, -10);
       const W6 = await mk("RC Doc board only W6"), W7 = await mk("RC Doc signed in last week W7"), W8 = await mk("RC Doc other project W8");
-      const W9 = await mk("RC Doc on the night job W9"), W10 = await mk("RC Doc stood down W10");
+      const W9 = await mk("RC Doc on the night job W9"), W10 = await mk("RC Doc stood down W10"), W11 = await mk("RC Doc yesterday W11");
       const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], MO = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
       const shortD = (d0) => { const d = new Date(`${d0}T00:00:00.000Z`); return `${WD[d.getUTCDay()]} ${d.getUTCDate()} ${MO[d.getUTCMonth()]}`; };
       // W6: on the board on an earlier job of this project (not signed in); W7: signed in on one 10 days ago; W8: on the other
@@ -513,6 +513,8 @@ export default {
       // SFD-002: yesterday's night shift for S on this project (on the link only until midday Sydney).
       const Jy = await db.job.create({ data: { projectId: P.id, title: P.name, date: new Date(`${dayAdd(c.today, -1)}T00:00:00.000Z`), shift: "NIGHT", status: "ACTIVE", startTime: "6pm", endTime: "2am" } });
       await db.assignment.create({ data: { jobId: Jy.id, resourceId: S.id, role: "Supervisor" } });
+      // SFD-007: W11 signed in on yesterday's job of the project - before midday that job is on the link, but it's not today.
+      await db.siteAttendance.create({ data: { jobId: Jy.id, date: dayAdd(c.today, -1), signInAt: new Date(Date.now() - 864e5), signInMethod: "SUPERVISOR_QR", resourceId: W11.id, workerName: W11.name } });
       const attFD = await db.siteAttendance.count(), asgFD = await db.assignment.count();
       const vFD = (await call("GET", L.sup, "/documents")).body;
       const jFD = vFD?.jobs?.find?.((j) => j.id === J.id);
@@ -521,6 +523,7 @@ export default {
       t.ok(!pcIds.includes(W8.id) && !pcIds.includes(W1.id) && !pcIds.includes(S.id), "...never another project's person, someone signed in today (on the crew list) or the supervisor");
       t.ok(vFD?.jobs?.some?.((j) => j.id === JN.id) && !pcIds.includes(W9.id), "SFD-001: someone signed in today on the link's other job on the project (the night shift) isn't offered on this job", JSON.stringify(jFD?.projectCrew));
       t.ok(!pcIds.includes(W10.id), "SFD-006: someone only on a stood-down job of the project isn't offered");
+      t.ok(pcIds.includes(W11.id), `SFD-007: someone signed in on yesterday's job of the project is offered on today's job (${vFD?.jobs?.some?.((j) => j.id === Jy.id) ? "yesterday's job on the link - before midday" : "after midday"})`, JSON.stringify(jFD?.projectCrew));
       t.ok((jFD?.projectCrew ?? []).every((p) => JSON.stringify(Object.keys(p).sort()) === '["id","name"]'), "...names and ids only", JSON.stringify(jFD?.projectCrew?.[0]));
       t.ok(vFD?.today === c.today && vFD?.limits?.forDateDays === 30, "the link is told today (Sydney) and the 30-day limit", `${vFD?.today} ${vFD?.limits?.forDateDays}`);
       const nFD = await counts();
@@ -541,6 +544,8 @@ export default {
       t.status((await call("POST", L.sup, "/documents/swms", { jobId: J.id, fileId: v3?.id, resourceId: W6.id, understood: true, signature: sig() })).status, 400, "a SWMS sign-on can't pick someone not signed in (SWMS unchanged)");
       t.status((await call("POST", L.sup, `/documents/records/${pid}/sign`, { attendanceId: aHire.id, understood: true, signature: sig(), forDate: d5 })).status, 400, "a late sign-on never carries a date");
       t.ok((await counts()) === nFD, "nothing saved by any refused send");
+      const y11 = await rec(L.sup, pre({ crew: [{ resourceId: W11.id, understood: true, signature: sig() }] }));
+      t.ok(y11.status === 201, "SFD-007: ...and accepted (201)", `${y11.status} ${y11.body?.error ?? ""}`);
       // An earlier date, with a crew member who isn't signed in - the phone also sends a made-up time, which is ignored.
       const t0 = Date.now();
       const sW6 = sig();

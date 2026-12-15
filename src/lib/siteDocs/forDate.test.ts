@@ -171,7 +171,7 @@ test("SFD-001: someone signed in today on ANY of the link's jobs on the project 
   // id(11) is signed in today on another job of the same project (the link's other job) - not offered.
   assert.deepEqual(projectCrewList(rows, { selfId: null, signedIn: [id(11)] }).map((p) => p.id), [id(10)]);
   const store = readFileSync(path.join(__dirname, "store.ts"), "utf8");
-  assert.match(store, /jobs\.filter\(\(x\) => sameSite\(j, x\)\)\.flatMap/, "linkView: the crews of every link job on the project");
+  assert.match(store, /jobs\.filter\(\(x\) => sameSiteSameDay\(j, x\)\)\.flatMap/, "linkView: the crews of every link job on the project that day");
   assert.match(store, /async function signedInOnSite\(/, "send and late sign-on: the same");
   assert.match(store, /onSite\.has\(x\.resourceId\)/, "a send naming one of them is refused");
 });
@@ -210,4 +210,23 @@ test("SFD-003 (b): a reused signature is flagged on the office record, never ref
   assert.match(office, /x\.personKey === s\.personKey && x\.sha256 === s\.sha256/);
   const store = readFileSync(path.join(__dirname, "store.ts"), "utf8");
   assert.doesNotMatch(store, /sameSignatureText/, "the link never refuses on it");
+});
+
+test("SFD-007: 'signed in today on the project' means the same project AND the same day - yesterday's job (on the link before midday) doesn't count", async () => {
+  const { sameSiteSameDay } = await import("./store");
+  const today = { id: id(1), projectId: id(50), day: TODAY };
+  const otherJobToday = { id: id(2), projectId: id(50), day: TODAY };
+  const yesterday = { id: id(3), projectId: id(50), day: "2026-12-14" };
+  const otherProject = { id: id(4), projectId: id(51), day: TODAY };
+  assert.equal(sameSiteSameDay(today, otherJobToday), true, "a sign-in on another job of the project today still counts - still refused");
+  assert.equal(sameSiteSameDay(today, yesterday), false, "a sign-in on yesterday's job of the project doesn't - offered and accepted");
+  assert.equal(sameSiteSameDay(today, otherProject), false);
+  assert.equal(sameSiteSameDay({ id: id(5), projectId: null, day: TODAY }, { id: id(5), projectId: null, day: TODAY }), true);
+  // The person signed in yesterday is offered on today's job (only today's crews are left out).
+  const rows = [{ resourceId: id(10), name: "Ana", type: "PERSONNEL", active: true }];
+  const signedTodayIds = [today, otherJobToday, yesterday].filter((j) => sameSiteSameDay(today, j)).flatMap((j) => (j.id === yesterday.id ? [id(10)] : []));
+  assert.deepEqual(projectCrewList(rows, { selfId: null, signedIn: signedTodayIds }).map((p) => p.id), [id(10)]);
+  const store = readFileSync(path.join(__dirname, "store.ts"), "utf8");
+  assert.match(store, /jobs\.filter\(\(x\) => sameSiteSameDay\(j, x\)\)/, "linkView");
+  assert.match(store, /\(await docJobs\(link, now\)\)\.filter\(\(j\) => sameSiteSameDay\(job, j\)\)/, "send and late sign-on");
 });

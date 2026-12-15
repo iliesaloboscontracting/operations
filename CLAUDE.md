@@ -1460,7 +1460,9 @@ business, without becoming unnecessarily complicated.
     earlier day", the phone's choices start at the job's day (SFD-002); the office record flags "Same signature as
     <record>, <day> / <project>" when the same personKey + sha256 is on another record - never refused (SFD-003 (b));
     the label's number counts the same job + kind + forDate only, stored seq unchanged (SFD-005). SFD-003 (a) accepted
-    by Ilies 15 Dec 2026. SFD-004 accepted (no change).
+    by Ilies 15 Dec 2026. SFD-004 accepted (no change). SFD-007 (Ilies, 15 Dec 2026: "approve SFD-007, deploy tonight"):
+    "signed in today on the project" = the same project AND the same day (`sameSiteSameDay`) - before midday the link
+    also has yesterday's jobs, whose sign-ins don't count.
   - **SWMS sign-off** (8 Dec 2026, Ilies: "a tab that allows me to see whos signed the swms and who needs to.. any new
     allocation ... flagged ... me and the onsite supervisor ... or if they already have a link a alert sent to them" ->
     "5pm day before + 6am on the day", "Hasn't signed the current version", "Managers, Admins and Alex";

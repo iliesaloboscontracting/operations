@@ -99,10 +99,12 @@ export async function projectCrewOf(job: { id: string; projectId: string | null 
 }
 const signedInIds = (crew: { resourceId: string | null }[]) => crew.map((c) => c.resourceId).filter((x): x is string => !!x);
 // SFD-001: the Labour-register people signed in today on ANY of the link's jobs on this job's project (this job alone
-// with no project) - they're picked from a crew list, never offered as "not signed in".
+// with no project) - they're picked from a crew list, never offered as "not signed in". SFD-007: the same DAY too -
+// before midday the link also has yesterday's jobs, and a sign-in there is not "signed in today".
 const sameSite = (a: { id: string; projectId: string | null }, b: { id: string; projectId: string | null }) => (a.projectId ? a.projectId === b.projectId : a.id === b.id);
-async function signedInOnSite(link: ResolvedLink, job: { id: string; projectId: string | null }, now: Date): Promise<Set<string>> {
-  const jobs = (await docJobs(link, now)).filter((j) => sameSite(job, j));
+export const sameSiteSameDay = (a: { id: string; projectId: string | null; day: string }, b: { id: string; projectId: string | null; day: string }) => sameSite(a, b) && a.day === b.day;
+async function signedInOnSite(link: ResolvedLink, job: { id: string; projectId: string | null; day: string }, now: Date): Promise<Set<string>> {
+  const jobs = (await docJobs(link, now)).filter((j) => sameSiteSameDay(job, j));
   if (!jobs.some((j) => j.id === job.id)) jobs.push({ id: job.id, projectId: job.projectId } as DocJob);
   const crews = await Promise.all(jobs.map((j) => crewOf(j.id, link.person.id)));
   return new Set(signedInIds(crews.flat()));
@@ -248,7 +250,7 @@ export async function linkView(link: ResolvedLink, now = new Date()): Promise<Li
   for (const j of jobs) {
     const crew = crews.get(j.id) ?? [];
     // SFD-001: not anyone signed in today on any of this link's jobs on the project.
-    const onSite = jobs.filter((x) => sameSite(j, x)).flatMap((x) => signedInIds(crews.get(x.id) ?? []));
+    const onSite = jobs.filter((x) => sameSiteSameDay(j, x)).flatMap((x) => signedInIds(crews.get(x.id) ?? []));
     const projectCrew = await projectCrewOf(j, link.person.id, onSite, now);
     const sw = j.projectId ? swmsBy.get(j.projectId)?.current ?? null : null;
     const signed = sw ? await prisma.swmsSignature.findMany({ where: { fileId: sw.id }, select: { personKey: true, role: true, name: true, company: true }, orderBy: { createdAt: "asc" } }) : [];
