@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
-  FOR_DATE_DAYS, FOR_DATE_FUTURE, FOR_DATE_TOO_OLD, NOT_SIGNED_IN_LABEL, PROJECT_CREW_REFUSED, dayWords, forDateChoices, forText, lateSignOnJobs, parseRecord, parseSignOn,
+  FOR_DATE_DAYS, FOR_DATE_FUTURE, FOR_DATE_TOO_OLD, NOT_SIGNED_IN_FOR, NOT_SIGNED_IN_LABEL, PROJECT_CREW_REFUSED, attendanceNote, dayWords, displayLabel, displaySeq, forDateAfterJob,
+  forDateChoices, forText, lateSignOnJobs, onSiteLine, parseRecord, parseSignOn, sameSignatureText, shortDayWords, signedInOnSite,
   pickProjectCrew, projectCrewList, projectCrewWindow, readForDate, recordWeek, storedForDate,
 } from "./rules";
 
@@ -121,4 +122,92 @@ test("the store: the record stays on today's job, signatures never take a time f
   assert.match(store, /notSignedIn: true/);
   // Reads only: no sign-in, allocation, hours or cost is written by the feature.
   assert.doesNotMatch(store, /prisma\.(siteAttendance|assignment|jobActual|timesheetWeek)\.(create|update|upsert|delete)/);
+});
+
+// ---------- SFD-001..SFD-006 (Ilies approved 15 Dec 2026: "approve all, deploy once it passes") ----------
+
+test("SFD-002: never later than the job's day - the phone's choices start at the job's day, the server refuses later", () => {
+  const night = "2026-12-14"; // yesterday's night shift, still on the link before midday
+  assert.equal(forDateAfterJob(night), "Pick Mon 14 Dec 2026 or an earlier day.");
+  const c = forDateChoices(night, TODAY);
+  assert.equal(c[0], night, "the job's own day first - not today");
+  assert.ok(!c.includes(TODAY), "today is later than the job's day");
+  assert.equal(c[c.length - 1], "2026-11-15", "never older than 30 days before today");
+  assert.equal(c.length, 30);
+  assert.equal(forDateChoices(TODAY).length, 31);
+  const store = readFileSync(path.join(__dirname, "store.ts"), "utf8");
+  assert.match(store, /if \(p\.forDate && p\.forDate > job\.day\) return \{ error: forDateAfterJob\(job\.day\), status: 400 \}/);
+});
+
+test("SFD-001: the attendance words on a record for an earlier day (and today's wording without one)", () => {
+  const crewLine = { role: "CREW", notSignedIn: null, attendanceId: id(3) };
+  const notIn = { role: "CREW", notSignedIn: true, attendanceId: null };
+  const sup = { role: "SUPERVISOR", notSignedIn: null, attendanceId: null };
+  const sub = { role: "SUBCONTRACTOR", notSignedIn: null, attendanceId: null };
+  assert.equal(attendanceNote(notIn, "2026-12-04", TODAY), NOT_SIGNED_IN_FOR);
+  assert.equal(NOT_SIGNED_IN_FOR, "Not signed in on site when they signed");
+  assert.equal(attendanceNote(crewLine, "2026-12-04", TODAY), "Signed in on site Tue 15 Dec");
+  assert.equal(signedInOnSite("2026-12-15"), "Signed in on site Tue 15 Dec");
+  assert.equal(attendanceNote(sup, "2026-12-04", TODAY), null);
+  assert.equal(attendanceNote(sub, "2026-12-04", TODAY), null);
+  // No forDate: unchanged.
+  assert.equal(attendanceNote(notIn, null, TODAY), NOT_SIGNED_IN_LABEL);
+  assert.equal(attendanceNote(crewLine, null, TODAY), null);
+  // On site <forDate>: yes / no record - R: signers only, only on a record for an earlier day.
+  const here = new Set([id(10)]);
+  assert.equal(onSiteLine("2026-12-04", `R:${id(10)}`, here), "On site Fri 4 Dec: yes");
+  assert.equal(onSiteLine("2026-12-04", `R:${id(11)}`, here), "On site Fri 4 Dec: no record");
+  assert.equal(onSiteLine("2026-12-04", "S:sam|volt", here), null);
+  assert.equal(onSiteLine("2026-12-04", "W:joe|advanced", here), null);
+  assert.equal(onSiteLine(null, `R:${id(10)}`, here), null);
+  assert.equal(shortDayWords("2026-12-04"), "Fri 4 Dec");
+});
+
+test("SFD-001: someone signed in today on ANY of the link's jobs on the project is never offered as not signed in", () => {
+  const rows = [
+    { resourceId: id(10), name: "Ana", type: "PERSONNEL", active: true },
+    { resourceId: id(11), name: "Ben", type: "PERSONNEL", active: true },
+  ];
+  // id(11) is signed in today on another job of the same project (the link's other job) - not offered.
+  assert.deepEqual(projectCrewList(rows, { selfId: null, signedIn: [id(11)] }).map((p) => p.id), [id(10)]);
+  const store = readFileSync(path.join(__dirname, "store.ts"), "utf8");
+  assert.match(store, /jobs\.filter\(\(x\) => sameSite\(j, x\)\)\.flatMap/, "linkView: the crews of every link job on the project");
+  assert.match(store, /async function signedInOnSite\(/, "send and late sign-on: the same");
+  assert.match(store, /onSite\.has\(x\.resourceId\)/, "a send naming one of them is refused");
+});
+
+test("SFD-006: jobs that didn't run (inactive, stood down, cancelled) don't count toward the project crew", () => {
+  const store = readFileSync(path.join(__dirname, "store.ts"), "utf8");
+  assert.match(store, /const jobWhere = \{ \.\.\.\(job\.projectId \? \{ projectId: job\.projectId \} : \{ id: job\.id \}\), cancelledAt: null, status: \{ notIn: NOT_RUN \} \};/);
+  const log = readFileSync(path.join(__dirname, "..", "dailyLog", "store.ts"), "utf8");
+  assert.match(log, /export const NOT_RUN = \["INACTIVE", "STOOD_DOWN", "CANCELLED"\]/);
+});
+
+test("SFD-005: the label's number counts records of the same job + kind + day it's for; the stored seq is unchanged", () => {
+  const j = id(1), k = id(2);
+  const rows = [
+    { jobId: j, kind: "PRESTART", seq: 1, forDate: "2026-12-04" }, // a catch-up first
+    { jobId: j, kind: "PRESTART", seq: 2, forDate: null }, // today's first pre-start
+    { jobId: j, kind: "PRESTART", seq: 3, forDate: null },
+    { jobId: j, kind: "PRESTART", seq: 4, forDate: "2026-12-04" },
+    { jobId: j, kind: "TOOLBOX", seq: 1, forDate: null },
+    { jobId: k, kind: "PRESTART", seq: 1, forDate: null },
+  ];
+  assert.equal(displayLabel(rows[0], rows), "Pre-start");
+  assert.equal(displayLabel(rows[1], rows), "Pre-start", "today's first is 'Pre-start', not 'Pre-start 2'");
+  assert.equal(displayLabel(rows[2], rows), "Pre-start 2");
+  assert.equal(displayLabel(rows[3], rows), "Pre-start 2");
+  assert.equal(displayLabel(rows[4], rows), "Toolbox talk");
+  assert.equal(displaySeq(rows[5], rows), 1);
+  assert.equal(displaySeq({ jobId: j, kind: "PRESTART", seq: 9, forDate: "2026-12-01" }, []), 1, "never 0");
+});
+
+test("SFD-003 (b): a reused signature is flagged on the office record, never refused", () => {
+  assert.equal(sameSignatureText({ label: "Pre-start", day: "2026-12-04", project: "Lot 5 Main St" }), "Same signature as Pre-start, Fri 4 Dec 2026 / Lot 5 Main St");
+  const office = readFileSync(path.join(__dirname, "office.ts"), "utf8");
+  // Bounded: the same person (personKey) and the same bytes (sha256) on another record only.
+  assert.match(office, /where: \{ recordId: \{ not: r\.id \}, personKey: \{ in: r\.signatures\.map\(\(s\) => s\.personKey\) \}, sha256: \{ in: r\.signatures\.map\(\(s\) => s\.sha256\) \} \}/);
+  assert.match(office, /x\.personKey === s\.personKey && x\.sha256 === s\.sha256/);
+  const store = readFileSync(path.join(__dirname, "store.ts"), "utf8");
+  assert.doesNotMatch(store, /sameSignatureText/, "the link never refuses on it");
 });

@@ -34,7 +34,7 @@ const dateOnly = (day: string) => new Date(`${day}T00:00:00.000Z`);
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 const addDays = (day: string, n: number) => { const d = dateOnly(day); d.setUTCDate(d.getUTCDate() + n); return isoDay(d); };
 const sydneyHour = (at: Date) => +new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Sydney", hour: "2-digit", hourCycle: "h23" }).format(at);
-const NOT_RUN = ["INACTIVE", "STOOD_DOWN", "CANCELLED"]; // CANCELLED: kept forever, never on a log (10 Nov 2026)
+export const NOT_RUN = ["INACTIVE", "STOOD_DOWN", "CANCELLED"]; // CANCELLED: kept forever, never on a log (10 Nov 2026)
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
 // ---------- the pilot ----------

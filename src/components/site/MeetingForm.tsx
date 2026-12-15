@@ -23,7 +23,8 @@ type Signed = { attendanceId: string | null; resourceId: string | null; sub: Sub
 type Signing = { id: string | null; name: string; sub?: Subbie; resourceId?: string };
 
 export function MeetingForm({ api, view, job, kind, onCancel, onSent }: { api: string; view: LinkViewDTO; job: LinkJobDTO; kind: Kind; onCancel: () => void; onSent: (r: LinkRecordDTO) => void }) {
-  const [forDate, setForDate] = useState(view.today);
+  // SFD-002: the day it's for starts at the job's own day (a night shift from yesterday: yesterday), never later.
+  const [forDate, setForDate] = useState(job.day);
   const [ticks, setTicks] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState("");
   const [source, setSource] = useState<"OFFICE" | "OWN">(view.topic ? "OFFICE" : "OWN");
@@ -40,7 +41,7 @@ export function MeetingForm({ api, view, job, kind, onCancel, onSent }: { api: s
   const done = new Set(signed.map((s) => s.attendanceId).filter((x): x is string => !!x));
   const donePeople = new Set(signed.map((s) => s.resourceId).filter((x): x is string => !!x));
   const n = job.prestarts.length;
-  const earlier = forDate !== view.today;
+  const earlier = forDate !== job.day;
   // The topic of the week is this week's - a talk for an earlier week types its own topic (the server says the same).
   const officeTopic = view.topic && mondayOf(forDate) === view.week ? view.topic : null;
   const src = officeTopic ? source : "OWN";
@@ -115,7 +116,7 @@ export function MeetingForm({ api, view, job, kind, onCancel, onSent }: { api: s
       <section className={card}>
         <label className="block"><span className={`${h2} block`}>This {toolbox ? "talk" : "pre-start"} is for</span>
           <select className={input} value={forDate} onChange={(e) => setForDate(e.target.value)} aria-label="This talk is for">
-            {forDateChoices(view.today).slice(0, view.limits.forDateDays + 1).map((d, i) => <option key={d} value={d}>{i === 0 ? `Today - ${dayWords(d)}` : dayWords(d)}</option>)}
+            {forDateChoices(job.day, view.today).slice(0, view.limits.forDateDays + 1).map((d) => <option key={d} value={d}>{dayWords(d)}</option>)}
           </select></label>
         <p className="mt-1 text-xs text-gray-500">Pick an earlier day if it was held then and is being signed now (up to {view.limits.forDateDays} days back).</p>
       </section>
@@ -241,7 +242,7 @@ export function SentRecord({ api, job, rec, onBack, onChanged }: { api: string; 
       {flash && <div className="rounded-xl bg-emerald-500/15 px-4 py-3 text-sm text-emerald-300">✓ {flash}</div>}
       <section className={card}>
         <h2 className={h2}>Signed</h2>
-        <ul className="space-y-1 text-sm text-gray-200">{rec.signed.map((s, i) => <li key={i}>✓ {s.name}{s.notSignedIn ? <span className="text-amber-300"> (not signed in on the day)</span> : null}{s.late ? <span className="text-amber-300"> (late sign-on)</span> : null}</li>)}</ul>
+        <ul className="space-y-1 text-sm text-gray-200">{rec.signed.map((s, i) => <li key={i}>✓ {s.name}{s.note ? <span className="text-amber-300"> ({s.note.charAt(0).toLowerCase() + s.note.slice(1)})</span> : null}{s.late ? <span className="text-amber-300"> (late sign-on)</span> : null}</li>)}</ul>
       </section>
       <section className={card}>
         <h2 className={`${h2} flex items-center gap-2`}><UserPlus size={18} /> Late arrival signs on</h2>

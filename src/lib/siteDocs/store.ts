@@ -11,7 +11,7 @@
 // counts toward the link's 60 added by name a day - checkSubbieOnLink lets the phone check a name before anyone signs.
 import { prisma } from "../prisma";
 import { resolveLink, type ResolvedLink } from "../siteLinks";
-import { loggableJobs } from "../dailyLog/store";
+import { NOT_RUN, loggableJobs } from "../dailyLog/store";
 import { linkLabel, nameWithoutAmounts } from "../dailyLog/money";
 import { fromSydneyLocal } from "../shiftTimes";
 import { mediaOn } from "../media/store";
@@ -21,8 +21,8 @@ import { readSignature, type Signature } from "./checks";
 import {
   LIMITS, SAME_SIGNATURE, SUBBIE_CAP, SUBBIE_DONE, SUBBIE_ROLE, allDifferent, allocateNumber, alreadySigned, crewList, currentSwms, lateSignOnJobs, linkMayUse, mondayOf,
   checkSubbie, overSubbieCap, parseRecord, parseSignOn, parseSubbie, personKey, pickCrew, recordLabel, refusalCounts, signerKeys, subbieKey, sydneyDay, topicLabel,
-  FOR_DATE_DAYS, forText, pickProjectCrew, projectCrewList, projectCrewWindow, recordWeek, storedForDate,
-  type CrewRow, type PrestartInput, type ProjectCrew, type SubbieInput, type SubbieRefusalCode, type ToolboxInput,
+  FOR_DATE_DAYS, attendanceNote, displayLabel, forDateAfterJob, forText, pickProjectCrew, projectCrewList, projectCrewWindow, recordWeek, storedForDate,
+  type CrewRow, type SeqRow, type PrestartInput, type ProjectCrew, type SubbieInput, type SubbieRefusalCode, type ToolboxInput,
 } from "./rules";
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
@@ -77,15 +77,16 @@ const crewName = (c: { workerName: string }) => nameWithoutAmounts(c.workerName)
 
 // The Labour-register people (PERSONNEL, active) on this job's project in the 30 days up to today (Sydney) - allocated on
 // the board to one of its jobs (not cancelled), or signed in on one (not removed / rejected) - less the link's own
-// person and anyone on today's crew list for the job(s) given. A job with no project: that job only. Names and ids only
-// (READ only: assignments and sign-ins are never written here).
+// person and anyone signed in today on any of the link's jobs on that project (SFD-001 - signedIn). A job with no
+// project: that job only. Jobs not running (inactive, stood down, cancelled - the daily log's NOT_RUN, SFD-006) and
+// cancelled ones don't count. Names and ids only (READ only: assignments and sign-ins are never written here).
 export async function projectCrewOf(job: { id: string; projectId: string | null }, selfId: string | null, signedIn: Iterable<string>, now = new Date()): Promise<ProjectCrew[]> {
   const w = projectCrewWindow(sydneyDay(now));
-  const jobWhere = job.projectId ? { projectId: job.projectId } : { id: job.id };
+  const jobWhere = { ...(job.projectId ? { projectId: job.projectId } : { id: job.id }), cancelledAt: null, status: { notIn: NOT_RUN } };
   const person = { type: "PERSONNEL", active: true };
   const [booked, signed] = await Promise.all([
     prisma.assignment.findMany({
-      where: { job: { ...jobWhere, cancelledAt: null, date: { gte: new Date(`${w.from}T00:00:00.000Z`), lte: new Date(`${w.to}T00:00:00.000Z`) } }, resource: person },
+      where: { job: { ...jobWhere, date: { gte: new Date(`${w.from}T00:00:00.000Z`), lte: new Date(`${w.to}T00:00:00.000Z`) } }, resource: person },
       select: { resourceId: true, resource: { select: { name: true, type: true, active: true } } }, take: 3000,
     }),
     prisma.siteAttendance.findMany({
@@ -97,6 +98,15 @@ export async function projectCrewOf(job: { id: string; projectId: string | null 
   return projectCrewList(rows, { selfId, signedIn }).map((p) => ({ id: p.id, name: nameWithoutAmounts(p.name) || "Crew member" }));
 }
 const signedInIds = (crew: { resourceId: string | null }[]) => crew.map((c) => c.resourceId).filter((x): x is string => !!x);
+// SFD-001: the Labour-register people signed in today on ANY of the link's jobs on this job's project (this job alone
+// with no project) - they're picked from a crew list, never offered as "not signed in".
+const sameSite = (a: { id: string; projectId: string | null }, b: { id: string; projectId: string | null }) => (a.projectId ? a.projectId === b.projectId : a.id === b.id);
+async function signedInOnSite(link: ResolvedLink, job: { id: string; projectId: string | null }, now: Date): Promise<Set<string>> {
+  const jobs = (await docJobs(link, now)).filter((j) => sameSite(job, j));
+  if (!jobs.some((j) => j.id === job.id)) jobs.push({ id: job.id, projectId: job.projectId } as DocJob);
+  const crews = await Promise.all(jobs.map((j) => crewOf(j.id, link.person.id)));
+  return new Set(signedInIds(crews.flat()));
+}
 const crewCompany = (c: { resourceId: string | null; company: string | null }) => (c.resourceId ? null : c.company ? nameWithoutAmounts(c.company) || null : null);
 
 // ---------- subcontractors added by name (3 Dec 2026) ----------
@@ -163,7 +173,8 @@ export type LinkCrewDTO = { id: string; name: string; company: string | null; st
 // signedPeople: the Labour-register ids already on it (so the not-signed-in list greys them out).
 export type LinkRecordDTO = {
   id: string; kind: string; label: string; day: string; forDate: string | null; forText: string | null; sentAt: string; title: string | null;
-  signed: { name: string; late: boolean; notSignedIn: boolean }[]; signedCrew: string[]; signedPeople: string[];
+  // note: SFD-001's attendance words ("Not signed in on site when they signed", "Signed in on site Tue 15 Dec"), or null.
+  signed: { name: string; late: boolean; notSignedIn: boolean; note: string | null }[]; signedCrew: string[]; signedPeople: string[];
 };
 export type LinkJobDTO = {
   id: string; label: string; day: string; night: boolean; projectName: string; jobNo: string | null; hasProject: boolean;
@@ -186,12 +197,19 @@ export type LinkViewDTO = {
 
 const RECORD_SELECT = {
   id: true, kind: true, seq: true, day: true, forDate: true, createdAt: true, topicTitle: true, content: true, jobId: true, projectId: true, week: true,
-  signatures: { select: { name: true, company: true, late: true, notSignedIn: true, attendanceId: true, role: true, personKey: true }, orderBy: { createdAt: "asc" } },
+  signatures: { select: { name: true, company: true, late: true, notSignedIn: true, attendanceId: true, role: true, personKey: true, createdAt: true }, orderBy: { createdAt: "asc" } },
 } as const;
 type RecRow = {
-  id: string; kind: string; seq: number; day: string; forDate: string | null; createdAt: Date; topicTitle: string | null; content: string;
-  signatures: { name: string; company: string | null; late: boolean; notSignedIn: boolean | null; attendanceId: string | null; role: string; personKey: string }[];
+  id: string; kind: string; seq: number; jobId: string; day: string; forDate: string | null; createdAt: Date; topicTitle: string | null; content: string;
+  signatures: { name: string; company: string | null; late: boolean; notSignedIn: boolean | null; attendanceId: string | null; role: string; personKey: string; createdAt: Date }[];
 };
+// SFD-005: each record's label ("Pre-start 2") counted among the records of its job + kind + the day it's for. One read
+// of the sibling rows (seq / forDate only) for every job given.
+export async function recordLabels(rows: (SeqRow & { id: string })[]): Promise<Map<string, string>> {
+  const jobIds = [...new Set(rows.map((r) => r.jobId))];
+  const sib = jobIds.length ? await prisma.siteDocRecord.findMany({ where: { jobId: { in: jobIds } }, select: { jobId: true, kind: true, seq: true, forDate: true }, take: 20000 }) : [];
+  return new Map(rows.map((r) => [r.id, displayLabel(r, sib)]));
+}
 // How a signer reads on the link: "<name> (supervisor)", "<name> (<company> - subcontractor)", or the crew member's name.
 const signerLabel = (s: { role: string; name: string; company: string | null }) =>
   s.role === "SUPERVISOR" ? `${linkLabel(s.name, "Supervisor")} (supervisor)`
@@ -199,14 +217,14 @@ const signerLabel = (s: { role: string; name: string; company: string | null }) 
       : linkLabel(s.name, "Crew member");
 // signedCrew: the ids of the crew list (today's sign-ins on the job) of the people already on it - matched by person
 // (a hire worker who already signed by name as a subcontractor counts as on it).
-function linkRecord(r: RecRow, crew: CrewRow[]): LinkRecordDTO {
+function linkRecord(r: RecRow, crew: CrewRow[], labels: Map<string, string>): LinkRecordDTO {
   const keys = r.signatures.map((s) => s.personKey);
   let title: string | null = null;
   if (r.kind === "TOOLBOX") { try { title = (JSON.parse(r.content) as { title?: string }).title ?? r.topicTitle; } catch { title = r.topicTitle; } }
-  const label = recordLabel(r.kind, r.seq);
+  const label = labels.get(r.id) ?? recordLabel(r.kind, r.seq);
   return {
     id: r.id, kind: r.kind, label, day: r.day, forDate: r.forDate, forText: forText(label, r.forDate, r.createdAt), sentAt: r.createdAt.toISOString(), title: title ? linkLabel(title, "Toolbox talk") : null,
-    signed: r.signatures.map((s) => ({ name: signerLabel(s), late: s.late, notSignedIn: s.notSignedIn === true })),
+    signed: r.signatures.map((s) => ({ name: signerLabel(s), late: s.late, notSignedIn: s.notSignedIn === true, note: attendanceNote(s, r.forDate, sydneyDay(s.createdAt)) })),
     signedCrew: crew.filter((c) => alreadySigned(keys, personKey(c))).map((c) => c.id),
     signedPeople: keys.filter((k) => k.startsWith("R:")).map((k) => k.slice(2)),
   };
@@ -226,9 +244,12 @@ export async function linkView(link: ResolvedLink, now = new Date()): Promise<Li
     Promise.all(pids.map(async (pid) => [pid, await projectSwms(pid)] as const)).then((xs) => new Map(xs)),
   ]);
   const out: LinkJobDTO[] = [];
+  const crews = new Map(await Promise.all(jobs.map(async (j) => [j.id, await crewOf(j.id, link.person.id)] as const)));
   for (const j of jobs) {
-    const crew = await crewOf(j.id, link.person.id);
-    const projectCrew = await projectCrewOf(j, link.person.id, signedInIds(crew), now);
+    const crew = crews.get(j.id) ?? [];
+    // SFD-001: not anyone signed in today on any of this link's jobs on the project.
+    const onSite = jobs.filter((x) => sameSite(j, x)).flatMap((x) => signedInIds(crews.get(x.id) ?? []));
+    const projectCrew = await projectCrewOf(j, link.person.id, onSite, now);
     const sw = j.projectId ? swmsBy.get(j.projectId)?.current ?? null : null;
     const signed = sw ? await prisma.swmsSignature.findMany({ where: { fileId: sw.id }, select: { personKey: true, role: true, name: true, company: true }, orderBy: { createdAt: "asc" } }) : [];
     const signedKeys = new Set(signed.flatMap((s) => signerKeys(s.personKey)));
@@ -241,6 +262,7 @@ export async function linkView(link: ResolvedLink, now = new Date()): Promise<Li
       prisma.siteDocRecord.findMany({ where: { jobId: j.id, forDate: { not: null } }, select: RECORD_SELECT, orderBy: { createdAt: "asc" }, take: 20 }),
     ]);
     const inTbx = new Set(tbx.map((r) => r.id));
+    const labels = await recordLabels([...pre, ...tbx, ...back]);
     out.push({
       id: j.id, day: j.day, night: j.night, label: `${linkLabel(j.projectName, "Job")}${j.night ? " (night)" : ""} · ${dayText(j.day)}`,
       projectName: linkLabel(j.projectName, "Job"), jobNo: j.jobNo ? linkLabel(j.jobNo, "") || null : null, hasProject: !!j.projectId,
@@ -248,8 +270,8 @@ export async function linkView(link: ResolvedLink, now = new Date()): Promise<Li
       projectCrew,
       plans: plans.filter((p) => p.projectId === j.projectId).map((p) => ({ id: p.id, title: linkLabel(p.title, "Plan"), kind: p.mime === "application/pdf" ? "pdf" : "image" })),
       swms: sw ? { id: sw.id, title: linkLabel(sw.title, "SWMS"), version: sw.version ?? 1, supervisorSigned: !!link.person.id && signedKeys.has(`R:${link.person.id}`), signedCount: signed.length, subbies: signed.filter((s) => s.role === SUBBIE_ROLE).map(signerLabel) } : null,
-      prestarts: pre.map((r) => linkRecord(r, crew)), toolboxes: tbx.map((r) => linkRecord(r, crew)), toolboxDone: tbx.length > 0,
-      earlier: back.filter((r) => !inTbx.has(r.id)).map((r) => linkRecord(r, crew)),
+      prestarts: pre.map((r) => linkRecord(r, crew, labels)), toolboxes: tbx.map((r) => linkRecord(r, crew, labels)), toolboxDone: tbx.length > 0,
+      earlier: back.filter((r) => !inTbx.has(r.id)).map((r) => linkRecord(r, crew, labels)),
     });
   }
   return {
@@ -387,10 +409,10 @@ type SignerFields = { role: string; personKey: string; resourceId: string | null
 const crewFields = (c: Crew): SignerFields => ({ role: "CREW", personKey: personKey(c), resourceId: c.resourceId, attendanceId: c.id, name: crewName(c).slice(0, 80), company: crewCompany(c)?.slice(0, 80) ?? null, trade: null, notSignedIn: null });
 const projectCrewFields = (p: ProjectCrew): SignerFields => ({ role: "CREW", personKey: `R:${p.id}`, resourceId: p.id, attendanceId: null, name: p.name.slice(0, 80), company: null, trade: null, notSignedIn: true });
 type CheckedCrew = { fields: SignerFields; sig: Signature };
-async function checkCrewSigs(job: { id: string; projectId: string | null }, self: { id: string | null; name: string }, list: { attendanceId: string | null; resourceId: string | null; sub: SubbieInput | null; signature: string }[], now: Date): Promise<CheckedCrew[] | { error: string; refused?: { code: SubbieRefusalCode; error: string } }> {
+async function checkCrewSigs(job: { id: string; projectId: string | null }, self: { id: string | null; name: string }, list: { attendanceId: string | null; resourceId: string | null; sub: SubbieInput | null; signature: string }[], onSite: Set<string>, now: Date): Promise<CheckedCrew[] | { error: string; refused?: { code: SubbieRefusalCode; error: string } }> {
   const crew = await crewOf(job.id, self.id);
   const staff = list.some((x) => x.sub) ? await staffNames() : [];
-  const project = list.some((x) => x.resourceId) ? await projectCrewOf(job, self.id, signedInIds(crew), now) : [];
+  const project = list.some((x) => x.resourceId) ? await projectCrewOf(job, self.id, onSite, now) : [];
   const out: CheckedCrew[] = [];
   for (const x of list) {
     if (x.sub) {
@@ -402,8 +424,8 @@ async function checkCrewSigs(job: { id: string; projectId: string | null }, self
       continue;
     }
     if (x.resourceId) {
-      // Signed in on the job today? They're on the crew list - pick them there (their sign-in is the better record).
-      if (crew.some((c) => c.resourceId === x.resourceId)) return { error: "They're signed in today - pick them from today's crew." };
+      // Signed in today on this job, or another of the link's jobs on the project (SFD-001)? Pick them from a crew list.
+      if (onSite.has(x.resourceId) || crew.some((c) => c.resourceId === x.resourceId)) return { error: "They're signed in today - pick them from today's crew." };
       const p = pickProjectCrew(project, x.resourceId);
       if ("error" in p) return p;
       const sig = readSignature(x.signature, p.name);
@@ -439,9 +461,12 @@ export async function sendRecord(link: ResolvedLink, body: Record<string, unknow
   const job = await docJob(link, p.jobId, now);
   if (!job) return { error: "That job isn't one of yours today.", status: 403 };
   // "This talk is for" (15 Dec 2026): an earlier day, or null for the job's own day. The record stays on this job.
+  // SFD-002: never later than the job's own day (yesterday's night shift, "today" picked).
+  if (p.forDate && p.forDate > job.day) return { error: forDateAfterJob(job.day), status: 400 };
   const forDate = storedForDate(p.forDate, job.day);
   const week = recordWeek(job.day, forDate);
-  const crew = await checkCrewSigs(job, { id: link.person.id, name: link.person.name }, p.crew, now);
+  const onSite = p.crew.some((x) => x.resourceId) ? await signedInOnSite(link, job, now) : new Set<string>();
+  const crew = await checkCrewSigs(job, { id: link.person.id, name: link.person.name }, p.crew, onSite, now);
   if ("error" in crew) return crew.refused ? refuseSubbie(link.id, crew.refused, "RECORD", now) : { error: crew.error, status: 400 };
   const sup = readSignature(p.supervisorSignature, "Supervisor");
   if ("error" in sup) return { error: sup.error, status: 400 };
@@ -489,7 +514,7 @@ export async function sendRecord(link: ResolvedLink, body: Record<string, unknow
   });
   if ("error" in made) return made;
   const r = await prisma.siteDocRecord.findUnique({ where: { id: made.id }, select: RECORD_SELECT });
-  return { record: linkRecord(r!, await crewOf(job.id, link.person.id)) };
+  return { record: linkRecord(r!, await crewOf(job.id, link.person.id), await recordLabels([r!])) };
 }
 
 // POST on the link: a late arrival signs on to a sent pre-start / toolbox talk - an added signature (late), never an
@@ -513,10 +538,13 @@ export async function lateSignOn(link: ResolvedLink, recordId: string, body: Rec
     if (no) return refuseSubbie(link.id, no, "LATE", now);
     fields = { ...subbieFields(p.sub), notSignedIn: null };
   } else if (p.resourceId) {
-    // Lobos crew from the project's last 30 days, not signed in (15 Dec 2026) - not anyone signed in on those jobs today.
+    // Lobos crew from the project's last 30 days, not signed in (15 Dec 2026) - not anyone signed in today on any of the
+    // link's jobs on that project (SFD-001) or on the jobs the record takes late sign-ons from.
     const crews = await Promise.all(jobs.map((j) => crewOf(j.id, link.person.id)));
-    if (crews.flat().some((c) => c.resourceId === p.resourceId)) return { error: "They're signed in today - pick them from today's crew.", status: 400 };
-    const pc = pickProjectCrew(await projectCrewOf(job, link.person.id, signedInIds(crews.flat()), now), p.resourceId);
+    const onSite = await signedInOnSite(link, job, now);
+    signedInIds(crews.flat()).forEach((id) => onSite.add(id));
+    if (onSite.has(p.resourceId)) return { error: "They're signed in today - pick them from today's crew.", status: 400 };
+    const pc = pickProjectCrew(await projectCrewOf(job, link.person.id, onSite, now), p.resourceId);
     if ("error" in pc) return { error: pc.error, status: 400 };
     fields = projectCrewFields(pc);
   } else {
@@ -550,7 +578,7 @@ export async function lateSignOn(link: ResolvedLink, recordId: string, body: Rec
   });
   if (done !== true) return done;
   const r = await prisma.siteDocRecord.findUnique({ where: { id: rec.id }, select: RECORD_SELECT });
-  return { record: linkRecord(r!, await crewOf(job.id, link.person.id)) };
+  return { record: linkRecord(r!, await crewOf(job.id, link.person.id), await recordLabels([r!])) };
 }
 
 // ---------- checking a name before anyone signs (3 Dec 2026) ----------

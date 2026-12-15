@@ -105,8 +105,14 @@ const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 // "2026-12-04" -> "Fri 4 Dec 2026" (plain code, the same on every phone and server).
 export const dayWords = (day: string) => { const d = new Date(`${day}T00:00:00.000Z`); return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
-// The days a phone may pick: today first, then each day back to 30 days ago.
-export const forDateChoices = (today: string) => Array.from({ length: FOR_DATE_DAYS + 1 }, (_, i) => addDays(today, -i));
+// "2026-12-15" -> "Tue 15 Dec".
+export const shortDayWords = (day: string) => dayWords(day).replace(/ \d{4}$/, "");
+// The days a phone may pick for a job (SFD-002): the job's own day first, then each day back - never older than 30 days
+// before today (Sydney), so a night shift from yesterday never offers a day the server refuses.
+export const forDateChoices = (jobDay: string, today: string = jobDay) =>
+  Array.from({ length: FOR_DATE_DAYS + 1 }, (_, i) => addDays(jobDay, -i)).filter((d) => d >= addDays(today, -FOR_DATE_DAYS));
+// SFD-002: never later than the job's own day (a night shift from yesterday, picked "today").
+export const forDateAfterJob = (jobDay: string) => `Pick ${dayWords(jobDay)} or an earlier day.`;
 export const FOR_DATE_FUTURE = "That date is in the future - pick today or an earlier day.";
 export const FOR_DATE_TOO_OLD = `That's more than ${FOR_DATE_DAYS} days back - tell the office.`;
 // What the phone sent: nothing / "" -> the job's own day (null); else a real YYYY-MM-DD from today back 30 days (Sydney).
@@ -145,6 +151,13 @@ export const RECORD_KINDS = ["PRESTART", "TOOLBOX"] as const;
 export type RecordKind = (typeof RECORD_KINDS)[number];
 export const isRecordKind = (x: unknown): x is RecordKind => x === "PRESTART" || x === "TOOLBOX";
 export const recordLabel = (kind: string, seq: number) => (kind === "TOOLBOX" ? "Toolbox talk" : "Pre-start") + (seq > 1 ? ` ${seq}` : "");
+// SFD-005: the number in the label ("Pre-start 2") counts the records of the same job + kind + day it's for (forDate,
+// null = the job's own day) up to this one - so a catch-up record never makes today's "Pre-start 2". The stored seq is
+// unchanged (still one sequence per job + kind, the unique index).
+export type SeqRow = { jobId: string; kind: string; seq: number; forDate: string | null };
+export const displaySeq = (rec: SeqRow, siblings: SeqRow[]) =>
+  Math.max(1, siblings.filter((x) => x.jobId === rec.jobId && x.kind === rec.kind && (x.forDate ?? null) === (rec.forDate ?? null) && x.seq <= rec.seq).length);
+export const displayLabel = (rec: SeqRow, siblings: SeqRow[]) => recordLabel(rec.kind, displaySeq(rec, siblings));
 
 // ---------- incident lists (decision E) ----------
 
@@ -273,6 +286,23 @@ export function pickCrew<T extends CrewRow>(crew: T[], attendanceId: unknown): T
 // The phone gets names and ids only.
 export const PROJECT_CREW_DAYS = 30;
 export const NOT_SIGNED_IN_LABEL = "Not signed in on the day";
+// SFD-001 (Ilies approved 15 Dec 2026): on a record for an EARLIER day, "the day" is ambiguous - so the line says what is
+// actually known: not signed in on site when they signed, or signed in on site on the day they signed (a crew member
+// from that day's sign-ins). Plus, for every Labour-register signer (R:), whether a sign-in on the project exists for the
+// day the talk was for ("On site Fri 4 Dec: yes" / "no record") - read only, it's information, never a refusal.
+export const NOT_SIGNED_IN_FOR = "Not signed in on site when they signed";
+export const signedInOnSite = (signedDay: string) => `Signed in on site ${shortDayWords(signedDay)}`;
+export function attendanceNote(s: { role: string; notSignedIn: boolean | null; attendanceId: string | null }, forDate: string | null, signedDay: string): string | null {
+  if (!forDate) return s.notSignedIn ? NOT_SIGNED_IN_LABEL : null;
+  if (s.notSignedIn) return NOT_SIGNED_IN_FOR;
+  if (s.role === "CREW" && s.attendanceId) return signedInOnSite(signedDay);
+  return null;
+}
+export const onSiteLine = (forDate: string | null, personKey: string, presentIds: ReadonlySet<string>) =>
+  forDate && personKey.startsWith("R:") ? `On site ${shortDayWords(forDate)}: ${presentIds.has(personKey.slice(2)) ? "yes" : "no record"}` : null;
+// SFD-003 option (b): the same person's signature bytes (sha256) on another pre-start / toolbox talk - shown to the
+// office, never refused (a finger signature drawn twice is never byte-identical).
+export const sameSignatureText = (other: { label: string; day: string; project: string }) => `Same signature as ${other.label}, ${dayWords(other.day)} / ${other.project}`;
 export const projectCrewWindow = (today: string) => ({ from: addDays(today, -PROJECT_CREW_DAYS), to: today });
 export type ProjectCrewRow = { resourceId: string; name: string; type: string; active: boolean };
 export type ProjectCrew = { id: string; name: string };

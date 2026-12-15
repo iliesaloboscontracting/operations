@@ -6,6 +6,9 @@
 // changed. Managers, Admins and the coordinator (the Building Agent login sees the names, "Signature hidden").
 // A record for an earlier day (15 Dec 2026) heads with "Toolbox talk for Fri 4 Dec 2026 - signed Tue 15 Dec 2026"; each
 // signature keeps its real time; Lobos crew who weren't signed in on the day are marked "Not signed in on the day".
+// SFD-001 / SFD-003 (15 Dec 2026): on a record for an earlier day each line says "Not signed in on site when they
+// signed" or "Signed in on site Tue 15 Dec", and a Labour-register signer "On site Fri 4 Dec: yes / no record"; a
+// signature identical to the same person's on another record reads "Same signature as ..." (information only).
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
 import { Printer } from "lucide-react";
@@ -13,7 +16,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
 import type { recordDetail } from "@/lib/siteDocs/office";
 import { PRINT_CSS } from "@/lib/siteDocs/browser";
-import { NOT_SIGNED_IN_LABEL, SUBBIE_LABEL } from "@/lib/siteDocs/rules";
+import { SUBBIE_LABEL } from "@/lib/siteDocs/rules";
 import { siteDocumentsHref } from "@/lib/documentsTabs"; // back to the Documents page's Site documents (26 Nov 2026)
 
 type Rec = NonNullable<Awaited<ReturnType<typeof recordDetail>>>;
@@ -81,7 +84,7 @@ export default function RecordPage({ params: paramsP }: { params: Promise<{ id: 
           <tbody>
             {r.signatures.map((s) => (
               <tr key={s.id}>
-                <td className={td}>{s.name}{s.role === "SUPERVISOR" ? " (supervisor)" : ""}{s.subcontractor ? <span className="block text-[10px] font-semibold text-gray-700">{SUBBIE_LABEL}</span> : null}{s.notSignedIn ? <span className="block text-[10px] font-semibold text-amber-800">{NOT_SIGNED_IN_LABEL}</span> : null}{s.late ? <span className="block text-[10px] font-semibold text-red-700">Late sign-on</span> : null}{s.afterSignOut ? <span className="block text-[10px] font-semibold text-red-700">Signed after they signed out</span> : null}</td>
+                <td className={td}>{s.name}{s.role === "SUPERVISOR" ? " (supervisor)" : ""}{s.subcontractor ? <span className="block text-[10px] font-semibold text-gray-700">{SUBBIE_LABEL}</span> : null}{s.note ? <span className={`block text-[10px] font-semibold ${s.notSignedIn ? "text-amber-800" : "text-gray-700"}`}>{s.note}</span> : null}{s.onSite ? <span className={`block text-[10px] font-semibold ${s.onSite.endsWith("yes") ? "text-gray-700" : "text-amber-800"}`}>{s.onSite}</span> : null}{s.sameAs ? <span className="block text-[10px] font-semibold text-red-700">{s.sameAs}</span> : null}{s.late ? <span className="block text-[10px] font-semibold text-red-700">Late sign-on</span> : null}{s.afterSignOut ? <span className="block text-[10px] font-semibold text-red-700">Signed after they signed out</span> : null}</td>
                 <td className={td}>{s.company ?? (s.role === "SUPERVISOR" ? "Lobos" : "")}{s.trade ? <span className="block text-xs text-gray-600">{s.trade}</span> : null}</td>
                 <td className={td}>{s.understood ? "✓" : ""}</td>
                 {/* eslint-disable-next-line @next/next/no-img-element */}

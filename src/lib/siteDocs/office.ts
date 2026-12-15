@@ -8,6 +8,10 @@
 // shown "Subcontractor - not signed in". They are never on sign-ins, so "on site today and not signed" never lists them.
 // A record for an earlier day (15 Dec 2026) comes back with forDate and forText ("Toolbox talk for Fri 4 Dec 2026 -
 // signed Tue 15 Dec 2026"); Lobos crew picked from the project who weren't signed in come back notSignedIn: true.
+// SFD-001 / SFD-003 / SFD-005 (Ilies approved 15 Dec 2026): on such a record each line says what is known about
+// attendance (note) and whether a Labour-register signer has a sign-in on the project on the day it's for (onSite); a
+// signature whose bytes match the same person's on another record is flagged (sameAs, never refused); the label's
+// number counts the records of the same job + kind + day it's for.
 import { createHash } from "crypto";
 import { prisma } from "../prisma";
 import { todaySydney } from "../today";
@@ -16,9 +20,9 @@ import { pushToSiteLinks } from "../push";
 import { liveLinks } from "../pushLinks";
 import { checkUpload } from "./checks";
 import { newFileName, readSiteDocFile, writeSiteDocFile } from "./files";
-import { crewOf, jsonList, projectSwms, serial, sydneyMidnight } from "./store";
+import { crewOf, jsonList, projectSwms, recordLabels, serial, sydneyMidnight } from "./store";
 import {
-  LIMITS, SUBBIE_ROLE, allocateNumber, forText, isAgentEmail, newSwmsAlert, newSwmsRecipients, signedAfterSignOut, siteDocsOn, isRecordKind, mondayOf, parseArchive, parseFileMeta, parseTopic, personKey, recordLabel, safeFileName, signerKeys, sydneyDay, topicLabel,
+  LIMITS, SUBBIE_ROLE, allocateNumber, attendanceNote, forText, onSiteLine, sameSignatureText, shortDayWords, isAgentEmail, newSwmsAlert, newSwmsRecipients, signedAfterSignOut, siteDocsOn, isRecordKind, mondayOf, parseArchive, parseFileMeta, parseTopic, personKey, recordLabel, safeFileName, signerKeys, sydneyDay, topicLabel,
 } from "./rules";
 
 type Fail = { error: string; status: number };
@@ -39,6 +43,24 @@ async function withAfterSignOut<T extends { attendanceId: string | null; created
   const outs = ids.length ? await prisma.siteAttendance.findMany({ where: { id: { in: ids } }, select: { id: true, signOutAt: true } }) : [];
   const by = new Map(outs.map((a) => [a.id, a.signOutAt]));
   return sigs.map((s) => ({ ...s, afterSignOut: s.attendanceId ? signedAfterSignOut(s.createdAt, by.get(s.attendanceId)) : false }));
+}
+
+// SFD-001: for each record for an earlier day, the Labour-register people (R: signers) with a sign-in on its project (its
+// job, with no project) on the day it's for - not removed / rejected, not a sign-in point. Read only.
+type PresentRec = { id: string; jobId: string; projectId: string | null; forDate: string | null; signatures: { personKey: string }[] };
+async function presentOnForDate(recs: PresentRec[]): Promise<Map<string, Set<string>>> {
+  const out = new Map<string, Set<string>>();
+  const back = recs.filter((r) => r.forDate);
+  const ids = [...new Set(back.flatMap((r) => r.signatures.map((x) => x.personKey)).filter((k) => k.startsWith("R:")).map((k) => k.slice(2)))];
+  const days = [...new Set(back.map((r) => r.forDate!))];
+  const rows = ids.length ? await prisma.siteAttendance.findMany({
+    where: { date: { in: days }, resourceId: { in: ids }, place: null, removedAt: null, status: { not: "REJECTED" } },
+    select: { resourceId: true, date: true, jobId: true, job: { select: { projectId: true } } }, take: 20000,
+  }) : [];
+  for (const r of back) {
+    out.set(r.id, new Set(rows.filter((a) => a.date === r.forDate && (r.projectId ? a.job?.projectId === r.projectId : a.jobId === r.jobId)).map((a) => a.resourceId!)));
+  }
+  return out;
 }
 
 // ---------- projects ----------
@@ -187,15 +209,20 @@ export async function recordList(f: { projectId?: string; kind?: string }) {
   const rows = await prisma.siteDocRecord.findMany({
     where: { ...(f.projectId ? { projectId: f.projectId } : {}), ...(isRecordKind(f.kind) ? { kind: f.kind } : {}) },
     orderBy: { createdAt: "desc" }, take: 300,
-    select: { id: true, kind: true, seq: true, day: true, forDate: true, projectId: true, projectName: true, jobNo: true, supervisorName: true, topicTitle: true, createdAt: true, signatures: { select: { role: true, late: true, notSignedIn: true } } },
+    select: { id: true, kind: true, seq: true, jobId: true, day: true, forDate: true, projectId: true, projectName: true, jobNo: true, supervisorName: true, topicTitle: true, createdAt: true, signatures: { select: { role: true, late: true, notSignedIn: true, personKey: true } } },
   });
+  const [labels, present] = await Promise.all([recordLabels(rows), presentOnForDate(rows)]);
   return rows.map((r) => {
-    const label = recordLabel(r.kind, r.seq);
+    const label = labels.get(r.id) ?? recordLabel(r.kind, r.seq);
+    const people = r.signatures.filter((s) => s.personKey.startsWith("R:"));
+    const here = present.get(r.id);
     return {
       id: r.id, kind: r.kind, label, day: r.day, forDate: r.forDate, forText: forText(label, r.forDate, r.createdAt), projectId: r.projectId, project: r.projectName, jobNo: r.jobNo, supervisor: r.supervisorName,
       title: r.kind === "TOOLBOX" ? r.topicTitle : null, sentAt: r.createdAt.toISOString(),
       crew: r.signatures.filter((s) => s.role === "CREW").length, subbies: r.signatures.filter((s) => s.role === SUBBIE_ROLE).length, late: r.signatures.filter((s) => s.late).length,
       notSignedIn: r.signatures.filter((s) => s.notSignedIn === true).length,
+      // SFD-001: "On site Fri 4 Dec: N of M" - Labour-register signers with a sign-in on the project that day.
+      onSite: r.forDate && here ? { day: shortDayWords(r.forDate), yes: people.filter((s) => here.has(s.personKey.slice(2))).length, of: people.length } : null,
     };
   });
 }
@@ -204,24 +231,37 @@ export async function recordDetail(id: string, who: Who) {
   const r = await prisma.siteDocRecord.findUnique({
     where: { id },
     select: {
-      id: true, kind: true, seq: true, day: true, week: true, forDate: true, projectId: true, projectName: true, jobNo: true, content: true, notes: true, topicTitle: true, supervisorName: true, linkKind: true, createdAt: true,
-      signatures: { orderBy: { createdAt: "asc" }, select: { id: true, role: true, name: true, company: true, trade: true, understood: true, late: true, notSignedIn: true, createdAt: true, attendanceId: true } },
+      id: true, kind: true, seq: true, jobId: true, day: true, week: true, forDate: true, projectId: true, projectName: true, jobNo: true, content: true, notes: true, topicTitle: true, supervisorName: true, linkKind: true, createdAt: true,
+      signatures: { orderBy: { createdAt: "asc" }, select: { id: true, role: true, name: true, company: true, trade: true, understood: true, late: true, notSignedIn: true, createdAt: true, attendanceId: true, personKey: true, sha256: true } },
     },
   });
   if (!r) return null;
+  // SFD-003 (b): the same person's signature bytes on another record - bounded to these people and these signatures.
+  const others = r.signatures.length ? await prisma.siteDocSignature.findMany({
+    where: { recordId: { not: r.id }, personKey: { in: r.signatures.map((s) => s.personKey) }, sha256: { in: r.signatures.map((s) => s.sha256) } },
+    select: { personKey: true, sha256: true, record: { select: { id: true, kind: true, seq: true, jobId: true, day: true, forDate: true, projectName: true } } },
+    orderBy: { createdAt: "asc" }, take: 200,
+  }) : [];
+  const [labels, present] = await Promise.all([recordLabels([r, ...others.map((o) => o.record)]), presentOnForDate([r])]);
+  const here = present.get(r.id) ?? new Set<string>();
+  const sameAs = (s: { personKey: string; sha256: string }) => {
+    const o = others.find((x) => x.personKey === s.personKey && x.sha256 === s.sha256);
+    return o ? sameSignatureText({ label: labels.get(o.record.id) ?? recordLabel(o.record.kind, o.record.seq), day: o.record.forDate ?? o.record.day, project: o.record.projectName }) : null;
+  };
   let content: unknown = null;
   try { content = JSON.parse(r.content); } catch { content = null; }
   const topics = r.kind === "PRESTART" && Array.isArray(content)
     ? (content as { key?: string; notes?: string | null }[]).filter((t) => typeof t.key === "string").map((t) => ({ key: t.key!, label: topicLabel(t.key!), notes: t.notes ?? null }))
     : [];
   const tb = r.kind === "TOOLBOX" && content && typeof content === "object" && !Array.isArray(content) ? (content as { source?: string; title?: string; officePoints?: string[]; points?: string; sitePoints?: string | null }) : null;
-  const label = recordLabel(r.kind, r.seq);
+  const label = labels.get(r.id) ?? recordLabel(r.kind, r.seq);
   return {
     id: r.id, kind: r.kind, label, day: r.day, week: r.week, forDate: r.forDate, forText: forText(label, r.forDate, r.createdAt), projectId: r.projectId, project: r.projectName, jobNo: r.jobNo,
     notes: r.notes, supervisor: r.supervisorName, linkKind: r.linkKind, sentAt: r.createdAt.toISOString(),
     topics,
     toolbox: tb ? { source: tb.source === "OFFICE" ? "OFFICE" : "OWN", title: tb.title ?? r.topicTitle ?? "", officePoints: Array.isArray(tb.officePoints) ? tb.officePoints.filter((x) => typeof x === "string") : [], points: tb.points ?? "", sitePoints: tb.sitePoints ?? null } : null,
-    signatures: (await withAfterSignOut(r.signatures)).map((s) => ({ id: s.id, role: s.role, name: s.name, company: s.company, trade: s.trade, subcontractor: s.role === SUBBIE_ROLE, notSignedIn: s.notSignedIn === true, understood: s.understood, late: s.late, at: s.createdAt.toISOString(), afterSignOut: s.afterSignOut })),
+    signatures: (await withAfterSignOut(r.signatures)).map((s) => ({ id: s.id, role: s.role, name: s.name, company: s.company, trade: s.trade, subcontractor: s.role === SUBBIE_ROLE, notSignedIn: s.notSignedIn === true, understood: s.understood, late: s.late, at: s.createdAt.toISOString(), afterSignOut: s.afterSignOut,
+      note: attendanceNote(s, r.forDate, sydneyDay(s.createdAt)), onSite: onSiteLine(r.forDate, s.personKey, here), sameAs: sameAs(s) })),
     signaturesHidden: isAgent(who),
   };
 }
