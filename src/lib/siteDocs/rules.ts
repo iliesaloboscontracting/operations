@@ -92,6 +92,45 @@ export const addDays = (day: string, n: number) => { const d = new Date(`${day}T
 export const mondayOf = (day: string) => { const dow = new Date(`${day}T00:00:00.000Z`).getUTCDay(); return addDays(day, -((dow + 6) % 7)); };
 export const weekOf = (d: Date) => mondayOf(sydneyDay(d));
 
+// ---------- "This talk is for" an earlier day (Ilies, 15 Dec 2026) ----------
+//
+// "we need to adjust the system to have some freedom to sign today for that date without have to reallocate etc":
+// starting a toolbox talk or a pre-start, the supervisor may say it's for an EARLIER Sydney day (up to 30 days back,
+// never a later one). The record stays on the link's job (today's); `forDate` keeps the day it's for, and the week it
+// counts for is that day's week (so a catch-up talk for last week never marks this week's talk done). Signatures always
+// keep their real time - the phone never sends one. Everywhere it shows it reads "Toolbox talk for Fri 4 Dec 2026 -
+// signed Tue 15 Dec 2026". Late sign-ons on such a record: its own job only (not SD-010's any-job-that-week).
+export const FOR_DATE_DAYS = 30;
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// "2026-12-04" -> "Fri 4 Dec 2026" (plain code, the same on every phone and server).
+export const dayWords = (day: string) => { const d = new Date(`${day}T00:00:00.000Z`); return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
+// "2026-12-15" -> "Tue 15 Dec".
+export const shortDayWords = (day: string) => dayWords(day).replace(/ \d{4}$/, "");
+// The days a phone may pick for a job (SFD-002): the job's own day first, then each day back - never older than 30 days
+// before today (Sydney), so a night shift from yesterday never offers a day the server refuses.
+export const forDateChoices = (jobDay: string, today: string = jobDay) =>
+  Array.from({ length: FOR_DATE_DAYS + 1 }, (_, i) => addDays(jobDay, -i)).filter((d) => d >= addDays(today, -FOR_DATE_DAYS));
+// SFD-002: never later than the job's own day (a night shift from yesterday, picked "today").
+export const forDateAfterJob = (jobDay: string) => `Pick ${dayWords(jobDay)} or an earlier day.`;
+export const FOR_DATE_FUTURE = "That date is in the future - pick today or an earlier day.";
+export const FOR_DATE_TOO_OLD = `That's more than ${FOR_DATE_DAYS} days back - tell the office.`;
+// What the phone sent: nothing / "" -> the job's own day (null); else a real YYYY-MM-DD from today back 30 days (Sydney).
+export function readForDate(raw: unknown, today: string): { forDate: string | null } | { error: string } {
+  if (raw === undefined || raw === null || raw === "") return { forDate: null };
+  if (!isDay(raw) || new Date(`${raw}T00:00:00.000Z`).toISOString().slice(0, 10) !== raw) return { error: "Pick the day the talk was for." };
+  if (raw > today) return { error: FOR_DATE_FUTURE };
+  if (raw < addDays(today, -FOR_DATE_DAYS)) return { error: FOR_DATE_TOO_OLD };
+  return { forDate: raw };
+}
+// What's stored: null when it's the job's own day (nothing to say), else the day.
+export const storedForDate = (forDate: string | null, jobDay: string) => (forDate && forDate !== jobDay ? forDate : null);
+// The Sydney week a record counts for: the week of the day it's for.
+export const recordWeek = (jobDay: string, forDate: string | null) => mondayOf(forDate ?? jobDay);
+// "Toolbox talk for Fri 4 Dec 2026 - signed Tue 15 Dec 2026" - null for a record on its own day.
+export const forText = (label: string, forDate: string | null | undefined, sentAt: Date) =>
+  forDate ? `${label} for ${dayWords(forDate)} - signed ${dayWords(sydneyDay(sentAt))}` : null;
+
 // ---------- pre-start topics (decision C) ----------
 
 export const PRESTART_TOPICS = [
@@ -112,6 +151,13 @@ export const RECORD_KINDS = ["PRESTART", "TOOLBOX"] as const;
 export type RecordKind = (typeof RECORD_KINDS)[number];
 export const isRecordKind = (x: unknown): x is RecordKind => x === "PRESTART" || x === "TOOLBOX";
 export const recordLabel = (kind: string, seq: number) => (kind === "TOOLBOX" ? "Toolbox talk" : "Pre-start") + (seq > 1 ? ` ${seq}` : "");
+// SFD-005: the number in the label ("Pre-start 2") counts the records of the same job + kind + day it's for (forDate,
+// null = the job's own day) up to this one - so a catch-up record never makes today's "Pre-start 2". The stored seq is
+// unchanged (still one sequence per job + kind, the unique index).
+export type SeqRow = { jobId: string; kind: string; seq: number; forDate: string | null };
+export const displaySeq = (rec: SeqRow, siblings: SeqRow[]) =>
+  Math.max(1, siblings.filter((x) => x.jobId === rec.jobId && x.kind === rec.kind && (x.forDate ?? null) === (rec.forDate ?? null) && x.seq <= rec.seq).length);
+export const displayLabel = (rec: SeqRow, siblings: SeqRow[]) => recordLabel(rec.kind, displaySeq(rec, siblings));
 
 // ---------- incident lists (decision E) ----------
 
@@ -229,6 +275,57 @@ export function pickCrew<T extends CrewRow>(crew: T[], attendanceId: unknown): T
   return r ?? { error: "They're not signed in on this job today - sign them in first, then they can sign on." };
 }
 
+// ---------- Lobos crew not signed in (Ilies, 15 Dec 2026) ----------
+//
+// For a pre-start / toolbox talk (and its late sign-ons) the supervisor may also pick Lobos crew who were on that
+// project in the 30 days up to today - allocated on the board to one of its jobs (not cancelled), or signed in on one
+// (not removed / rejected) - even if they're not on today's sign-ins. Labour-register PERSONNEL, active, never the
+// link's own person, never someone already on today's crew list (pick them there). Stored as a CREW signature with
+// personKey R:<resourceId> (so never twice with a signed-in line) and notSignedIn = true - shown "Not signed in on the
+// day". Nothing else is touched: no sign-in, no board allocation, no hours, timesheets, payroll, JobActual or costs.
+// The phone gets names and ids only.
+export const PROJECT_CREW_DAYS = 30;
+export const NOT_SIGNED_IN_LABEL = "Not signed in on the day";
+// SFD-001 (Ilies approved 15 Dec 2026): on a record for an EARLIER day, "the day" is ambiguous - so the line says what is
+// actually known: not signed in on site when they signed, or signed in on site on the day they signed (a crew member
+// from that day's sign-ins). Plus, for every Labour-register signer (R:), whether a sign-in on the project exists for the
+// day the talk was for ("On site Fri 4 Dec: yes" / "no record") - read only, it's information, never a refusal.
+export const NOT_SIGNED_IN_FOR = "Not signed in on site when they signed";
+export const signedInOnSite = (signedDay: string) => `Signed in on site ${shortDayWords(signedDay)}`;
+// A catch-up talk signed on the person's OWN supervisor link (15 Dec 2026): viaLinkId set.
+export const OWN_LINK_LABEL = "Signed on their own phone (own link)";
+export function attendanceNote(s: { role: string; notSignedIn: boolean | null; attendanceId: string | null; viaLinkId?: string | null }, forDate: string | null, signedDay: string): string | null {
+  if (s.viaLinkId) return OWN_LINK_LABEL;
+  if (!forDate) return s.notSignedIn ? NOT_SIGNED_IN_LABEL : null;
+  if (s.notSignedIn) return NOT_SIGNED_IN_FOR;
+  if (s.role === "CREW" && s.attendanceId) return signedInOnSite(signedDay);
+  return null;
+}
+export const onSiteLine = (forDate: string | null, personKey: string, presentIds: ReadonlySet<string>) =>
+  forDate && personKey.startsWith("R:") ? `On site ${shortDayWords(forDate)}: ${presentIds.has(personKey.slice(2)) ? "yes" : "no record"}` : null;
+// SFD-003 option (b): the same person's signature bytes (sha256) on another pre-start / toolbox talk - shown to the
+// office, never refused (a finger signature drawn twice is never byte-identical).
+export const sameSignatureText = (other: { label: string; day: string; project: string }) => `Same signature as ${other.label}, ${dayWords(other.day)} / ${other.project}`;
+export const projectCrewWindow = (today: string) => ({ from: addDays(today, -PROJECT_CREW_DAYS), to: today });
+export type ProjectCrewRow = { resourceId: string; name: string; type: string; active: boolean };
+export type ProjectCrew = { id: string; name: string };
+export function projectCrewList(rows: ProjectCrewRow[], o: { selfId: string | null; signedIn: Iterable<string> }): ProjectCrew[] {
+  const skip = new Set(o.signedIn);
+  const seen = new Map<string, ProjectCrew>();
+  for (const r of rows) {
+    if (!r.resourceId || r.type !== "PERSONNEL" || !r.active) continue;
+    if (o.selfId && r.resourceId === o.selfId) continue;
+    if (skip.has(r.resourceId) || seen.has(r.resourceId)) continue;
+    seen.set(r.resourceId, { id: r.resourceId, name: r.name });
+  }
+  return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+export const PROJECT_CREW_REFUSED = "They weren't on this project in the last 30 days - sign them in first, or ask the office.";
+export function pickProjectCrew<T extends ProjectCrew>(list: T[], resourceId: unknown): T | { error: string } {
+  if (typeof resourceId !== "string" || !/^[a-z0-9]{10,40}$/.test(resourceId)) return { error: "Pick the person from the list." };
+  return list.find((p) => p.id === resourceId) ?? { error: PROJECT_CREW_REFUSED };
+}
+
 // ---------- subcontractors added by name (Ilies, 3 Dec 2026: "Add by name" - SWMS, Pre-start, Toolbox talk) ----------
 //
 // Someone who is part of the works but never signs in on our QR (a subcontractor) can sign the SWMS, a pre-start or a
@@ -331,42 +428,55 @@ export const allDifferent = (sigs: { sha256: string }[]) => new Set(sigs.map((s)
 const ID = /^[a-z0-9]{10,40}$/;
 const isId = (v: unknown): v is string => typeof v === "string" && ID.test(v);
 type Err = { error: string };
-// A crew member picked from today's sign-ins (attendanceId), or a subcontractor added by name (sub) - never both.
-export type CrewSignIn = { attendanceId: string | null; sub: SubbieInput | null; understood: boolean; signature: string };
+// A crew member picked from today's sign-ins (attendanceId), Lobos crew from the project's last 30 days who isn't signed
+// in (resourceId, 15 Dec 2026), or a subcontractor added by name (sub) - exactly one of them. No time is ever read from
+// the phone: a signature's time is when the server saves it.
+export type CrewSignIn = { attendanceId: string | null; resourceId: string | null; sub: SubbieInput | null; understood: boolean; signature: string };
+const given = (v: unknown) => v !== undefined && v !== null;
 function crewSignOns(raw: unknown, max: number): CrewSignIn[] | Err {
   const xs = Array.isArray(raw) ? raw : [];
   if (xs.length > max) return { error: `At most ${max} crew sign-ons at once - send it, then the rest sign on after.` };
   const out: CrewSignIn[] = [];
   for (const x of xs) {
     const t = x && typeof x === "object" ? (x as Record<string, unknown>) : {};
+    if ([t.subcontractor, t.attendanceId, t.resourceId].filter(given).length > 1) return { error: "Pick each person from today's crew." };
     let sub: SubbieInput | null = null;
-    if (t.subcontractor !== undefined && t.subcontractor !== null) {
-      if (t.attendanceId !== undefined && t.attendanceId !== null) return { error: "Pick each person from today's crew." };
+    if (given(t.subcontractor)) {
       const s = parseSubbie(t.subcontractor);
       if ("error" in s) return s;
       sub = s;
+    } else if (given(t.resourceId)) {
+      if (!isId(t.resourceId)) return { error: "Pick each person from the list." };
     } else if (!isId(t.attendanceId)) return { error: "Pick each person from today's crew." };
     if (t.understood !== true) return { error: "Each person ticks \"I understand\" before they sign." };
     if (typeof t.signature !== "string") return { error: "Each person signs in the white box." };
-    out.push({ attendanceId: sub ? null : (t.attendanceId as string), sub, understood: true, signature: t.signature });
+    const resourceId = !sub && given(t.resourceId) ? (t.resourceId as string) : null;
+    out.push({ attendanceId: sub || resourceId ? null : (t.attendanceId as string), resourceId, sub, understood: true, signature: t.signature });
   }
   const picked = out.filter((c) => c.attendanceId).map((c) => c.attendanceId);
   if (new Set(picked).size !== picked.length) return { error: "Someone is on the list twice." };
+  const people = out.filter((c) => c.resourceId).map((c) => c.resourceId);
+  if (new Set(people).size !== people.length) return { error: "Someone is on the list twice." };
   const subs = out.filter((c) => c.sub).map((c) => subbieKey(c.sub!));
   if (new Set(subs).size !== subs.length) return { error: "Someone is on the list twice." };
   return out;
 }
 
-export type PrestartInput = { kind: "PRESTART"; jobId: string; topics: { key: string; label: string; notes: string | null }[]; notes: string | null; crew: CrewSignIn[]; supervisorSignature: string };
+// forDate: the earlier day it's for (null = the job's own day) - see "This talk is for" above.
+export type PrestartInput = { kind: "PRESTART"; jobId: string; forDate: string | null; topics: { key: string; label: string; notes: string | null }[]; notes: string | null; crew: CrewSignIn[]; supervisorSignature: string };
 export type ToolboxInput = {
-  kind: "TOOLBOX"; jobId: string; source: "OFFICE" | "OWN"; topicId: string | null; title: string; points: string; sitePoints: string | null;
+  kind: "TOOLBOX"; jobId: string; forDate: string | null; source: "OFFICE" | "OWN"; topicId: string | null; title: string; points: string; sitePoints: string | null;
   notes: string | null; crew: CrewSignIn[]; supervisorSignature: string;
 };
 // A pre-start meeting or a toolbox talk from the phone, checked: lengths, the ticked topics, no amounts anywhere, the
-// crew list's shape. Whether the job, the crew and the topic are real (and this link's) is the store's job.
-export function parseRecord(b: Record<string, unknown>): PrestartInput | ToolboxInput | Err {
+// crew list's shape, the day it's for (today back 30 days, Sydney). Whether the job, the crew and the topic are real (and
+// this link's) is the store's job.
+export function parseRecord(b: Record<string, unknown>, today: string = sydneyDay(new Date())): PrestartInput | ToolboxInput | Err {
   if (!isRecordKind(b.kind)) return { error: "Pre-start or toolbox talk?" };
   if (!isId(b.jobId)) return { error: "Which job is it for?" };
+  const fd = readForDate(b.forDate, today);
+  if ("error" in fd) return fd;
+  const forDate = fd.forDate;
   const notes = lines(b.notes, LIMITS.note + 1);
   if (notes.length > LIMITS.note) return { error: `The notes - at most ${LIMITS.note} characters.` };
   const crew = crewSignOns(b.crew, LIMITS.crewPerSend);
@@ -389,7 +499,7 @@ export function parseRecord(b: Record<string, unknown>): PrestartInput | Toolbox
     topics.sort((a, b2) => PRESTART_TOPICS.findIndex((p) => p.key === a.key) - PRESTART_TOPICS.findIndex((p) => p.key === b2.key));
     const typed = [notes, ...topics.map((t) => t.notes ?? "")];
     if (typed.some(hasMoney)) return { error: MONEY_REFUSED };
-    return { kind: "PRESTART", jobId: b.jobId, topics, notes: notes || null, crew, supervisorSignature: b.supervisorSignature };
+    return { kind: "PRESTART", jobId: b.jobId, forDate, topics, notes: notes || null, crew, supervisorSignature: b.supervisorSignature };
   }
   const source = b.source === "OFFICE" ? "OFFICE" : b.source === "OWN" ? "OWN" : null;
   if (!source) return { error: "The office's topic of the week, or your own?" };
@@ -404,27 +514,35 @@ export function parseRecord(b: Record<string, unknown>): PrestartInput | Toolbox
   const sitePoints = lines(b.sitePoints, LIMITS.note + 1);
   if (sitePoints.length > LIMITS.note) return { error: `Site-specific points - at most ${LIMITS.note} characters.` };
   if ([notes, title, points, sitePoints].some(hasMoney)) return { error: MONEY_REFUSED };
-  return { kind: "TOOLBOX", jobId: b.jobId, source, topicId, title, points, sitePoints: sitePoints || null, notes: notes || null, crew, supervisorSignature: b.supervisorSignature };
+  return { kind: "TOOLBOX", jobId: b.jobId, forDate, source, topicId, title, points, sitePoints: sitePoints || null, notes: notes || null, crew, supervisorSignature: b.supervisorSignature };
 }
 
 // One sign-on (a SWMS, or a late arrival on a sent pre-start / toolbox talk): the crew member picked, ticked, signed -
 // or, for a SWMS, the supervisor themselves (`supervisor: true`).
 // Or a subcontractor added by name (`subcontractor: { name, company, trade }`, 3 Dec 2026) - SWMS and late sign-ons.
-export type SignOnInput = { attendanceId: string | null; supervisor: boolean; sub: SubbieInput | null; understood: true; signature: string };
-export function parseSignOn(b: Record<string, unknown>, o: { allowSupervisor: boolean }): SignOnInput | Err {
+// Or (a late sign-on only, 15 Dec 2026) Lobos crew from the project's last 30 days who isn't signed in (`resourceId`).
+// The day a record is for is set when it's started - a sign-on never carries one (and a SWMS sign-on never does).
+export type SignOnInput = { attendanceId: string | null; resourceId: string | null; supervisor: boolean; sub: SubbieInput | null; understood: true; signature: string };
+export function parseSignOn(b: Record<string, unknown>, o: { allowSupervisor: boolean; allowProjectCrew?: boolean }): SignOnInput | Err {
   const supervisor = b.supervisor === true;
-  const hasSub = b.subcontractor !== undefined && b.subcontractor !== null;
+  const hasSub = given(b.subcontractor);
+  const hasRes = given(b.resourceId);
+  if (given(b.forDate)) return { error: "The day is set when the talk is started - not on a sign-on." };
   if (supervisor && !o.allowSupervisor) return { error: "Pick the person from today's crew." };
-  if (hasSub && (supervisor || (b.attendanceId !== undefined && b.attendanceId !== null))) return { error: "Pick the person from today's crew, or add them by name - not both." };
+  if (hasRes && !o.allowProjectCrew) return { error: "Pick the person from today's crew." };
+  if ([hasSub, hasRes, supervisor || given(b.attendanceId)].filter(Boolean).length > 1) return { error: "Pick the person from today's crew, or add them by name - not both." };
   let sub: SubbieInput | null = null;
   if (hasSub) {
     const s = parseSubbie(b.subcontractor);
     if ("error" in s) return s;
     sub = s;
+  } else if (hasRes) {
+    if (!isId(b.resourceId)) return { error: "Pick the person from the list." };
   } else if (!supervisor && !isId(b.attendanceId)) return { error: "Pick the person from today's crew." };
   if (b.understood !== true) return { error: "Tick \"I've read and understand\" before signing." };
   if (typeof b.signature !== "string") return { error: "Sign in the white box." };
-  return { attendanceId: supervisor || sub ? null : (b.attendanceId as string), supervisor, sub, understood: true, signature: b.signature };
+  const resourceId = hasRes ? (b.resourceId as string) : null;
+  return { attendanceId: supervisor || sub || resourceId ? null : (b.attendanceId as string), resourceId, supervisor, sub, understood: true, signature: b.signature };
 }
 
 // IL-011 (Ilies approved 9 Dec 2026): "Others involved" refuses hidden characters - UNSAFE_TEXT and every \p{Cf}
@@ -717,11 +835,11 @@ export function currentSwms<T extends { id: string; version: number | null }>(ve
 
 // The link's jobs today a late sign-on may use for a sent record: a pre-start - its own job only (same day); a toolbox
 // talk - any of the link's jobs that day on the same project (or the same job, with no project) in the record's Sydney
-// week (Monday to Sunday).
+// week (Monday to Sunday). A record for an earlier day (forDate, 15 Dec 2026) - its own job only, either kind.
 export function lateSignOnJobs<J extends { id: string; projectId: string | null; day: string }>(
-  rec: { kind: string; jobId: string; projectId: string | null; week: string }, jobs: J[],
+  rec: { kind: string; jobId: string; projectId: string | null; week: string; forDate?: string | null }, jobs: J[],
 ): J[] {
-  if (rec.kind !== "TOOLBOX") return jobs.filter((j) => j.id === rec.jobId);
+  if (rec.kind !== "TOOLBOX" || rec.forDate) return jobs.filter((j) => j.id === rec.jobId);
   return jobs.filter((j) => (rec.projectId ? j.projectId === rec.projectId : j.id === rec.jobId) && mondayOf(j.day) === rec.week);
 }
 

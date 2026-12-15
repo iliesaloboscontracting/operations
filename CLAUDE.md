@@ -1433,6 +1433,48 @@ business, without becoming unnecessarily complicated.
     the phone checks a name when it's added (`POST /api/site/<link>/documents/subcontractor`, `checkSubbieOnLink` - the
     same rules and counting, optional recordId or jobId + fileId for "already signed"; nothing signed) so nobody signs
     and is then refused at Send - Send and the sign-ons still check everything again.
+  - **"This talk is for" + crew not signed in** (15 Dec 2026, Ilies: "we need to adjust the system to have some freedom
+    to sign today for that date without have to reallocate etc", then "yes build it, deploy once it passes"; rules in
+    `rules.ts` - `readForDate`, `projectCrewList`; store `projectCrewOf`): (1) starting a pre-start or toolbox talk the
+    supervisor picks today or an EARLIER Sydney day, up to 30 days back (`FOR_DATE_DAYS`; never a later day; a real date;
+    pre-starts / toolbox talks only - a SWMS or late sign-on carrying a date is 400). The record stays on the link's job
+    (`day` = the job's day, its own seq); the day goes in `SiteDocRecord.forDate` (nullable; null = the job's own day)
+    and `week` is that day's week - so a talk for last week never marks this week's talk done, one for earlier this week
+    does. The topic of the week is this week's only (an earlier week types its own topic, 400 otherwise). Late sign-ons
+    on such a record: its own job only (SD-010's any-job-that-week is for ordinary talks). It reads "Toolbox talk for Fri
+    4 Dec 2026 - signed Tue 15 Dec 2026" (`forText`) on the link ("Sent for an earlier day" list - not today's pre-start
+    tile), the office list, the record page and the A4 print. **Signatures always keep their real time** (`createdAt` =
+    the database's now; nothing from the phone is read as a time). (2) For pre-starts / toolbox talks and their late
+    sign-ons the supervisor may also pick Lobos crew on that project in the 30 days up to today - on the board on one of
+    its jobs (not cancelled) or signed in on one (not removed / rejected); a job with no project = that job - Labour-
+    register PERSONNEL, active, never the link's own person or anyone on today's crew list (pick them there). Stored as
+    CREW, personKey R:<id>, attendanceId null, `SiteDocSignature.notSignedIn` = true (nullable), shown "Not signed in on
+    the day" on the office pages and the print. Same signature checks and caps. The link gets names + ids only
+    (`projectCrew`, `linkSafe`). Touches nothing else: no sign-in, allocation, timesheet, JobActual, payroll, hours or
+    cost. SWMS sign-on, incidents and add-by-name unchanged. Release check `109-site-documents` (5c).
+    Security fixes (Ilies approved SFD-001..SFD-006, 15 Dec 2026: "approve all, deploy once it passes"; no schema
+    change): on a record for an earlier day the lines read "Not signed in on site when they signed" / "Signed in on site
+    Tue 15 Dec", each R: signer "On site Fri 4 Dec: yes / no record" (sign-ins on the project that day; the list "On site
+    <day>: N of M"), and nobody signed in today on ANY of the link's jobs on the project, or only on a NOT_RUN /
+    cancelled job, is offered (SFD-001, SFD-006); forDate is never later than the job's day - 400 "Pick <day> or an
+    earlier day", the phone's choices start at the job's day (SFD-002); the office record flags "Same signature as
+    <record>, <day> / <project>" when the same personKey + sha256 is on another record - never refused (SFD-003 (b));
+    the label's number counts the same job + kind + forDate only, stored seq unchanged (SFD-005). SFD-003 (a) accepted
+    by Ilies 15 Dec 2026. SFD-004 accepted (no change). SFD-007 (Ilies, 15 Dec 2026: "approve SFD-007, deploy tonight"):
+    "signed in today on the project" = the same project AND the same day (`sameSiteSameDay`) - before midday the link
+    also has yesterday's jobs, whose sign-ins don't count.
+    **Catch-up talk + sign on your own link** (15 Dec 2026, Ilies: "no it needs to be signed tonight", "like now on the
+    app", "just make a tempory path for this to happen"; `store.ts` `recentProjectJobs` / `catchUpJob` / `waitingFor` /
+    `selfSign`, route `POST /api/site/<link>/documents/records/:id/self`): (A) a SUPERVISOR link (never HANDOVER) offers
+    "Catch-up toolbox talk / pre-start" on a project its person was on in the last 30 days (board or sign-in; not
+    NOT_RUN / cancelled; not Yard / TEST; today's projects use the normal flow) - `catchUpProjectId`, the record goes on
+    their latest job of it, forDate required (kept even on that job's day; SFD-002 applies), crew from the project list
+    or by name only, none needed. (B) the same link lists "Toolbox talks waiting for your signature" (forDate set, made
+    in the last 7 days, on one of those projects, not yet signed by R:<them>); they read it, tick and sign as
+    themselves only (any attendanceId / resourceId / name in the body 400; twice 409; the late sign-on cap) - a CREW
+    signature with `SiteDocSignature.viaLinkId` (new nullable column) = their link, shown "Signed on their own phone
+    (own link)" on the office record and print, the On site line as above. No sign-in, allocation, hours or cost.
+    Release check `109-site-documents` (5d).
   - **SWMS sign-off** (8 Dec 2026, Ilies: "a tab that allows me to see whos signed the swms and who needs to.. any new
     allocation ... flagged ... me and the onsite supervisor ... or if they already have a link a alert sent to them" ->
     "5pm day before + 6am on the day", "Hasn't signed the current version", "Managers, Admins and Alex";

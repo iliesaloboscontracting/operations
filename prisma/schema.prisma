@@ -3341,6 +3341,10 @@ model SiteDocRecord {
   supervisorResourceId String?
   siteLinkId           String
   linkKind             String // SUPERVISOR | HANDOVER
+  // "This talk is for" (Ilies, 15 Dec 2026): an EARLIER Sydney day (YYYY-MM-DD, up to 30 days back) picked when it was
+  // started - null = the job's own day (`day`). The record stays on the link's job; its signatures keep their real
+  // times (createdAt). When set, `week` is the Monday of this day.
+  forDate              String?
   createdAt            DateTime           @default(now())
   signatures           SiteDocSignature[]
 
@@ -3366,6 +3370,13 @@ model SiteDocSignature {
   trade        String? // SUBCONTRACTOR: the trade the supervisor typed (optional)
   understood   Boolean
   late         Boolean       @default(false)
+  // true = Lobos crew picked from the project's last 30 days (board or sign-ins) who were NOT signed in on the job
+  // (Ilies, 15 Dec 2026) - shown "Not signed in on the day". No sign-in is made or changed. null = from the day's
+  // sign-ins, the supervisor, or a subcontractor added by name (SUBCONTRACTOR has its own label).
+  notSignedIn  Boolean?
+  // A catch-up talk signed by the person on their OWN supervisor link (Ilies, 15 Dec 2026: "just make a tempory path for
+  // this to happen") - that link's id; shown "Signed on their own phone (own link)". null = signed on the supervisor's phone.
+  viaLinkId    String?
   png          Bytes
   bytes        Int
   sha256       String
