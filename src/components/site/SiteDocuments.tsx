@@ -97,6 +97,16 @@ export default function SiteDocumentsScreen({ api, onHome }: { api: string; onHo
                 text={job.toolboxDone ? "Toolbox talk done this week ✓" : view.topic ? `Due this week - topic: ${view.topic.title}` : "Due this week"}
                 onClick={() => { if (job.toolboxes.length) { setRec(job.toolboxes[job.toolboxes.length - 1]); go("record"); } else go("toolbox"); }} />
               {job.toolboxDone && <button className="-mt-1 w-full text-right text-sm text-brand-300" onClick={() => go("toolbox")}>+ Another toolbox talk</button>}
+              {job.earlier.length > 0 && (
+                <section className={card}>
+                  <h2 className={h2}>Sent for an earlier day</h2>
+                  <div className="space-y-2">
+                    {job.earlier.map((r) => (
+                      <button key={r.id} type="button" onClick={() => { setRec(r); go("record"); }} className="block w-full rounded-xl border border-edge bg-panel2 px-3 py-2 text-left text-sm text-amber-200 active:bg-panel">{r.forText ?? r.label}</button>
+                    ))}
+                  </div>
+                </section>
+              )}
               <Tile icon={<AlertTriangle size={22} />} title="Incident report" tone="red" text="Injury, near miss, hazard, damage - straight to the owner" onClick={() => go("incident")} />
               <Tile icon={<Truck size={22} />} title="Truck & plant pre-starts" text="Today's checks on this job's trucks and machines" onClick={() => go("checks")} />
             </div>

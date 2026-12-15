@@ -4,6 +4,8 @@
 // the day, what was covered (or the topic and points), the notes, then a table of everyone who signed - name, company,
 // "I understand", the signature, the time (late sign-ons marked) - and the supervisor. Read only: a sent record is never
 // changed. Managers, Admins and the coordinator (the Building Agent login sees the names, "Signature hidden").
+// A record for an earlier day (15 Dec 2026) heads with "Toolbox talk for Fri 4 Dec 2026 - signed Tue 15 Dec 2026"; each
+// signature keeps its real time; Lobos crew who weren't signed in on the day are marked "Not signed in on the day".
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
 import { Printer } from "lucide-react";
@@ -11,7 +13,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
 import type { recordDetail } from "@/lib/siteDocs/office";
 import { PRINT_CSS } from "@/lib/siteDocs/browser";
-import { SUBBIE_LABEL } from "@/lib/siteDocs/rules";
+import { NOT_SIGNED_IN_LABEL, SUBBIE_LABEL } from "@/lib/siteDocs/rules";
 import { siteDocumentsHref } from "@/lib/documentsTabs"; // back to the Documents page's Site documents (26 Nov 2026)
 
 type Rec = NonNullable<Awaited<ReturnType<typeof recordDetail>>>;
@@ -49,8 +51,9 @@ export default function RecordPage({ params: paramsP }: { params: Promise<{ id: 
               <div className="text-xs text-gray-600">Lobos Contracting Pty Ltd</div>
             </div>
           </div>
-          <div className="text-right text-sm"><div>{day(r.day)}</div><div className="text-xs text-gray-600">Sent {when(r.sentAt)}</div></div>
+          <div className="text-right text-sm"><div>{day(r.forDate ?? r.day)}</div><div className="text-xs text-gray-600">{r.forDate ? "Signed and sent" : "Sent"} {when(r.sentAt)}</div></div>
         </header>
+        {r.forText && <p className="keep mb-3 rounded border border-amber-600 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">{r.forText}. Every signature below shows when it was actually signed.</p>}
         <table className="keep mb-4 w-full border-collapse"><tbody>
           <tr><th className={`${th} w-36`}>Project</th><td className={td}>{r.project}{r.jobNo ? ` / ${r.jobNo}` : ""}</td></tr>
           <tr><th className={th}>Supervisor</th><td className={td}>{r.supervisor}{r.linkKind === "HANDOVER" ? " (hand-over link)" : ""}</td></tr>
@@ -78,7 +81,7 @@ export default function RecordPage({ params: paramsP }: { params: Promise<{ id: 
           <tbody>
             {r.signatures.map((s) => (
               <tr key={s.id}>
-                <td className={td}>{s.name}{s.role === "SUPERVISOR" ? " (supervisor)" : ""}{s.subcontractor ? <span className="block text-[10px] font-semibold text-gray-700">{SUBBIE_LABEL}</span> : null}{s.late ? <span className="block text-[10px] font-semibold text-red-700">Late sign-on</span> : null}{s.afterSignOut ? <span className="block text-[10px] font-semibold text-red-700">Signed after they signed out</span> : null}</td>
+                <td className={td}>{s.name}{s.role === "SUPERVISOR" ? " (supervisor)" : ""}{s.subcontractor ? <span className="block text-[10px] font-semibold text-gray-700">{SUBBIE_LABEL}</span> : null}{s.notSignedIn ? <span className="block text-[10px] font-semibold text-amber-800">{NOT_SIGNED_IN_LABEL}</span> : null}{s.late ? <span className="block text-[10px] font-semibold text-red-700">Late sign-on</span> : null}{s.afterSignOut ? <span className="block text-[10px] font-semibold text-red-700">Signed after they signed out</span> : null}</td>
                 <td className={td}>{s.company ?? (s.role === "SUPERVISOR" ? "Lobos" : "")}{s.trade ? <span className="block text-xs text-gray-600">{s.trade}</span> : null}</td>
                 <td className={td}>{s.understood ? "✓" : ""}</td>
                 {/* eslint-disable-next-line @next/next/no-img-element */}

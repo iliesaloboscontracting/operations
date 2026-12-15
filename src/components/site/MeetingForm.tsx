@@ -5,20 +5,25 @@ import { Check, ChevronLeft, Loader2, Send, UserPlus } from "lucide-react";
 import { serverErrorMessage } from "@/lib/apiFetch";
 import SignaturePad from "./SignaturePad";
 import { openDoc } from "./openDoc";
-import { AddByNameButton, AddByNameForm, CrewPicker, checkByName, SignOnPanel, card, h2, input, primary, sameSubbie, secondary, subbieText, type Subbie } from "./CrewSignOn";
-import { LIMITS, PRESTART_TOPICS } from "@/lib/siteDocs/rules";
+import { AddByNameButton, AddByNameForm, CrewPicker, ProjectCrewPicker, checkByName, SignOnPanel, card, h2, input, primary, sameSubbie, secondary, subbieText, type Subbie } from "./CrewSignOn";
+import { LIMITS, PRESTART_TOPICS, dayWords, forDateChoices, mondayOf } from "@/lib/siteDocs/rules";
 import type { LinkJobDTO, LinkRecordDTO, LinkViewDTO } from "@/lib/siteDocs/store";
 
 // The pre-start meeting (daily) and the toolbox talk (weekly) on the supervisor's phone (Ilies, 25 Nov 2026): what was
 // covered, then each crew member taps their name (today's sign-ins on the job), reads it, ticks "I understand" and
 // signs; then the supervisor signs; then Send. Locked once sent - a late arrival signs on afterwards (LateSignOn).
+// 15 Dec 2026 (Ilies: "freedom to sign today for that date without have to reallocate"): "This talk is for" today or an
+// earlier day (30 back - the server checks it again), and Lobos crew on the project in the last 30 days who aren't
+// signed in today can sign too (marked "not signed in on the day"). The phone never sends a signing time.
 
 type Kind = "PRESTART" | "TOOLBOX";
-// A crew member from today's sign-ins (attendanceId), or a subcontractor added by name (sub, 3 Dec 2026).
-type Signed = { attendanceId: string | null; sub: Subbie | null; name: string; signature: string };
-type Signing = { id: string | null; name: string; sub?: Subbie };
+// A crew member from today's sign-ins (attendanceId), Lobos crew from the project not signed in (resourceId, 15 Dec
+// 2026), or a subcontractor added by name (sub, 3 Dec 2026).
+type Signed = { attendanceId: string | null; resourceId: string | null; sub: Subbie | null; name: string; signature: string };
+type Signing = { id: string | null; name: string; sub?: Subbie; resourceId?: string };
 
 export function MeetingForm({ api, view, job, kind, onCancel, onSent }: { api: string; view: LinkViewDTO; job: LinkJobDTO; kind: Kind; onCancel: () => void; onSent: (r: LinkRecordDTO) => void }) {
+  const [forDate, setForDate] = useState(view.today);
   const [ticks, setTicks] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState("");
   const [source, setSource] = useState<"OFFICE" | "OWN">(view.topic ? "OFFICE" : "OWN");
@@ -33,26 +38,32 @@ export function MeetingForm({ api, view, job, kind, onCancel, onSent }: { api: s
   const [error, setError] = useState<string | null>(null);
   const toolbox = kind === "TOOLBOX";
   const done = new Set(signed.map((s) => s.attendanceId).filter((x): x is string => !!x));
+  const donePeople = new Set(signed.map((s) => s.resourceId).filter((x): x is string => !!x));
   const n = job.prestarts.length;
+  const earlier = forDate !== view.today;
+  // The topic of the week is this week's - a talk for an earlier week types its own topic (the server says the same).
+  const officeTopic = view.topic && mondayOf(forDate) === view.week ? view.topic : null;
+  const src = officeTopic ? source : "OWN";
+  const full = () => signed.length >= view.limits.crewPerSend ? (setError(`Send it with ${view.limits.crewPerSend}, then the rest sign on after.`), true) : false;
 
   const missing = !toolbox
     ? (!Object.keys(ticks).length ? "Tick what was covered." : ticks.OTHER !== undefined && ticks.OTHER.trim().length < 2 ? "Other: say what it was." : null)
-    : (source === "OWN" && title.trim().length < 3 ? "What's the topic?" : points.trim().length < 3 ? "Write the points you went through." : null)
+    : (src === "OWN" && title.trim().length < 3 ? "What's the topic?" : points.trim().length < 3 ? "Write the points you went through." : null)
     ?? null;
   const blocker = missing ?? (!supSig ? "Sign it yourself as the supervisor." : null);
 
   // What each crew member reads before they tick and sign.
   const summary = toolbox ? (
     <div className={card}>
-      <p className="text-sm text-gray-400">Toolbox talk</p>
-      <p className="text-base font-semibold text-gray-100">{source === "OFFICE" && view.topic ? view.topic.title : title || "-"}</p>
-      {source === "OFFICE" && view.topic?.points.length ? <ul className="mt-1 list-disc pl-5 text-sm text-gray-300">{view.topic.points.map((p, i) => <li key={i}>{p}</li>)}</ul> : null}
+      <p className="text-sm text-gray-400">Toolbox talk{earlier ? ` for ${dayWords(forDate)}` : ""}</p>
+      <p className="text-base font-semibold text-gray-100">{src === "OFFICE" && officeTopic ? officeTopic.title : title || "-"}</p>
+      {src === "OFFICE" && officeTopic?.points.length ? <ul className="mt-1 list-disc pl-5 text-sm text-gray-300">{officeTopic.points.map((p, i) => <li key={i}>{p}</li>)}</ul> : null}
       {points && <p className="mt-2 whitespace-pre-wrap text-sm text-gray-300">{points}</p>}
       {sitePoints && <p className="mt-2 whitespace-pre-wrap text-sm text-gray-300"><span className="text-gray-500">On this site: </span>{sitePoints}</p>}
     </div>
   ) : (
     <div className={card}>
-      <p className="mb-1 text-sm text-gray-400">Pre-start - what was covered</p>
+      <p className="mb-1 text-sm text-gray-400">Pre-start{earlier ? ` for ${dayWords(forDate)}` : ""} - what was covered</p>
       <ul className="space-y-1 text-sm text-gray-200">
         {PRESTART_TOPICS.filter((t) => ticks[t.key] !== undefined).map((t) => <li key={t.key}><span className="font-semibold">{t.label}</span>{ticks[t.key] ? ` - ${ticks[t.key]}` : ""}</li>)}
       </ul>
@@ -70,7 +81,7 @@ export function MeetingForm({ api, view, job, kind, onCancel, onSent }: { api: s
     return (
       <SignOnPanel who={signing.name} tickText={toolbox ? "I was at this toolbox talk and I understand it." : "I was at this pre-start and I understand it."}
         onCancel={() => { setSigning(null); setAdding(false); }}
-        onSave={(png) => { setSigned((xs) => [...xs, { attendanceId: signing.sub ? null : signing.id, sub: signing.sub ?? null, name: signing.name, signature: png }]); setSigning(null); setAdding(false); window.scrollTo(0, 0); }}>
+        onSave={(png) => { setSigned((xs) => [...xs, { attendanceId: signing.sub || signing.resourceId ? null : signing.id, resourceId: signing.resourceId ?? null, sub: signing.sub ?? null, name: signing.name, signature: png }]); setSigning(null); setAdding(false); window.scrollTo(0, 0); }}>
         {summary}
       </SignOnPanel>
     );
@@ -80,9 +91,9 @@ export function MeetingForm({ api, view, job, kind, onCancel, onSent }: { api: s
     if (blocker) return;
     setBusy(true); setError(null);
     const body = {
-      kind, jobId: job.id, notes,
-      ...(toolbox ? { source, topicId: source === "OFFICE" ? view.topic?.id : null, title, points, sitePoints } : { topics: Object.entries(ticks).map(([key, v]) => ({ key, notes: v })) }),
-      crew: signed.map((s) => (s.sub ? { subcontractor: s.sub, understood: true, signature: s.signature } : { attendanceId: s.attendanceId, understood: true, signature: s.signature })), supervisorSignature: supSig,
+      kind, jobId: job.id, notes, ...(earlier ? { forDate } : {}),
+      ...(toolbox ? { source: src, topicId: src === "OFFICE" ? officeTopic?.id : null, title, points, sitePoints } : { topics: Object.entries(ticks).map(([key, v]) => ({ key, notes: v })) }),
+      crew: signed.map((s) => (s.sub ? { subcontractor: s.sub, understood: true, signature: s.signature } : s.resourceId ? { resourceId: s.resourceId, understood: true, signature: s.signature } : { attendanceId: s.attendanceId, understood: true, signature: s.signature })), supervisorSignature: supSig,
     };
     const r = await fetch(`${api}/documents/records`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
     setBusy(false);
@@ -94,30 +105,38 @@ export function MeetingForm({ api, view, job, kind, onCancel, onSent }: { api: s
   return (
     <div className="space-y-4 pb-24">
       <button onClick={onCancel} className="flex items-center gap-1 py-2 text-sm text-gray-400"><ChevronLeft size={16} /> Back - nothing is sent</button>
-      <h1 className="text-xl font-semibold text-gray-100">{toolbox ? "Toolbox talk" : n ? `Pre-start ${n + 1}` : "Pre-start meeting"}</h1>
+      <h1 className="text-xl font-semibold text-gray-100">{toolbox ? "Toolbox talk" : n && !earlier ? `Pre-start ${n + 1}` : "Pre-start meeting"}{earlier ? ` for ${dayWords(forDate)}` : ""}</h1>
       <p className="text-sm text-gray-400">{job.label}</p>
+      {earlier && <p className="rounded-xl bg-amber-500/15 px-3 py-2 text-sm text-amber-200">For {dayWords(forDate)} - everyone&apos;s signature keeps today&apos;s date and time.</p>}
 
       {/* Once someone has signed, what they signed for is locked on this phone (take them off to change it). */}
       <fieldset disabled={signed.length > 0} className="space-y-4 disabled:opacity-80">
       {signed.length > 0 && <p className="text-xs text-amber-300">Locked - {signed.length} signed for this. Take them off below to change it.</p>}
+      <section className={card}>
+        <label className="block"><span className={`${h2} block`}>This {toolbox ? "talk" : "pre-start"} is for</span>
+          <select className={input} value={forDate} onChange={(e) => setForDate(e.target.value)} aria-label="This talk is for">
+            {forDateChoices(view.today).slice(0, view.limits.forDateDays + 1).map((d, i) => <option key={d} value={d}>{i === 0 ? `Today - ${dayWords(d)}` : dayWords(d)}</option>)}
+          </select></label>
+        <p className="mt-1 text-xs text-gray-500">Pick an earlier day if it was held then and is being signed now (up to {view.limits.forDateDays} days back).</p>
+      </section>
       {toolbox ? (
         <section className={card}>
           <h2 className={h2}>1. The topic</h2>
-          {view.topic && (
+          {officeTopic && (
             <div className="mb-2 grid grid-cols-2 gap-2">
               {(["OFFICE", "OWN"] as const).map((s) => (
-                <button key={s} type="button" onClick={() => setSource(s)} aria-pressed={source === s}
-                  className={`min-h-[3.25rem] rounded-xl border px-3 py-2 text-sm font-semibold ${source === s ? "border-brand-500 bg-brand-600/25 text-white" : "border-edge bg-panel2 text-gray-300"}`}>
+                <button key={s} type="button" onClick={() => setSource(s)} aria-pressed={src === s}
+                  className={`min-h-[3.25rem] rounded-xl border px-3 py-2 text-sm font-semibold ${src === s ? "border-brand-500 bg-brand-600/25 text-white" : "border-edge bg-panel2 text-gray-300"}`}>
                   {s === "OFFICE" ? "Topic of the week" : "My own topic"}
                 </button>
               ))}
             </div>
           )}
-          {source === "OFFICE" && view.topic ? (
+          {src === "OFFICE" && officeTopic ? (
             <div className="rounded-xl border border-edge/70 bg-panel2/40 p-3">
-              <p className="font-semibold text-gray-100">{view.topic.title}</p>
-              {view.topic.points.length > 0 && <ul className="mt-1 list-disc pl-5 text-sm text-gray-300">{view.topic.points.map((p, i) => <li key={i}>{p}</li>)}</ul>}
-              {view.topic.hasPdf && <button type="button" className="mt-2 inline-block text-sm text-brand-300 underline" onClick={async () => { if (view.topic) setError(await openDoc(api, "topic", view.topic.id)); }}>Open the topic PDF</button>}
+              <p className="font-semibold text-gray-100">{officeTopic.title}</p>
+              {officeTopic.points.length > 0 && <ul className="mt-1 list-disc pl-5 text-sm text-gray-300">{officeTopic.points.map((p, i) => <li key={i}>{p}</li>)}</ul>}
+              {officeTopic.hasPdf && <button type="button" className="mt-2 inline-block text-sm text-brand-300 underline" onClick={async () => { setError(await openDoc(api, "topic", officeTopic.id)); }}>Open the topic PDF</button>}
             </div>
           ) : (
             <input className={input} maxLength={LIMITS.title} placeholder="Topic - e.g. Working at heights" value={title} onChange={(e) => setTitle(e.target.value)} />
@@ -156,11 +175,12 @@ export function MeetingForm({ api, view, job, kind, onCancel, onSent }: { api: s
 
       <section className={card}>
         <h2 className={h2}>3. Crew sign on</h2>
-        <p className="mb-2 text-sm text-gray-400">Each person taps their name, reads it, ticks and signs. Only people signed in on this job today are listed.</p>
+        <p className="mb-2 text-sm text-gray-400">Each person taps their name, reads it, ticks and signs. People signed in on this job today are listed first.</p>
         {missing ? <p className="text-sm text-amber-300">{missing} Then the crew can sign.</p> : (
           <>
-            <CrewPicker crew={job.crew} done={done} onPick={(c) => { if (signed.length >= view.limits.crewPerSend) return setError(`Send it with ${view.limits.crewPerSend}, then the rest sign on after.`); setSigning({ id: c.id, name: c.name }); window.scrollTo(0, 0); }} />
-            <AddByNameButton onClick={() => { if (signed.length >= view.limits.crewPerSend) return setError(`Send it with ${view.limits.crewPerSend}, then the rest sign on after.`); setError(null); setAdding(true); window.scrollTo(0, 0); }} />
+            <CrewPicker crew={job.crew} done={done} onPick={(c) => { if (full()) return; setSigning({ id: c.id, name: c.name }); window.scrollTo(0, 0); }} />
+            <ProjectCrewPicker people={job.projectCrew} done={donePeople} onPick={(p) => { if (full()) return; setSigning({ id: null, name: `${p.name} (not signed in today)`, resourceId: p.id }); window.scrollTo(0, 0); }} />
+            <AddByNameButton onClick={() => { if (full()) return; setError(null); setAdding(true); window.scrollTo(0, 0); }} />
           </>
         )}
         {signed.length > 0 && <p className="mt-2 text-sm text-emerald-300">{signed.length} signed: {signed.map((s) => s.name).join(", ")}</p>}
@@ -191,6 +211,7 @@ export function SentRecord({ api, job, rec, onBack, onChanged }: { api: string; 
   const [flash, setFlash] = useState<string | null>(null);
   // Who's already on it (the server matches by person, not by the sign-in row).
   const onIt = new Set(rec.signedCrew);
+  const onItPeople = new Set(rec.signedPeople);
   if (adding && !signing) {
     return <AddByNameForm check={(sub) => checkByName(api, sub, { recordId: rec.id })} onCancel={() => setAdding(false)} onNext={(sub) => { setError(null); setSigning({ id: null, name: subbieText(sub), sub }); window.scrollTo(0, 0); }} />;
   }
@@ -200,7 +221,7 @@ export function SentRecord({ api, job, rec, onBack, onChanged }: { api: string; 
         onCancel={() => { setSigning(null); setAdding(false); setError(null); }}
         onSave={async (png) => {
           setBusy(true); setError(null);
-          const who = signing.sub ? { subcontractor: signing.sub } : { attendanceId: signing.id };
+          const who = signing.sub ? { subcontractor: signing.sub } : signing.resourceId ? { resourceId: signing.resourceId } : { attendanceId: signing.id };
           const r = await fetch(`${api}/documents/records/${rec.id}/sign`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...who, understood: true, signature: png }) }).catch(() => null);
           setBusy(false);
           if (!r) return setError("Couldn't save - no signal? Try again.");
@@ -215,15 +236,17 @@ export function SentRecord({ api, job, rec, onBack, onChanged }: { api: string; 
     <div className="space-y-4">
       <button onClick={onBack} className="flex items-center gap-1 py-2 text-sm text-gray-400"><ChevronLeft size={16} /> Back</button>
       <h1 className="text-xl font-semibold text-gray-100">{rec.label}{rec.title ? ` - ${rec.title}` : ""}</h1>
+      {rec.forText && <p className="rounded-xl bg-amber-500/15 px-3 py-2 text-sm font-semibold text-amber-200">{rec.forText}</p>}
       <p className="text-sm text-gray-400">Sent {new Date(rec.sentAt).toLocaleString("en-AU", { timeZone: "Australia/Sydney", weekday: "short", hour: "numeric", minute: "2-digit" })} · locked</p>
       {flash && <div className="rounded-xl bg-emerald-500/15 px-4 py-3 text-sm text-emerald-300">✓ {flash}</div>}
       <section className={card}>
         <h2 className={h2}>Signed</h2>
-        <ul className="space-y-1 text-sm text-gray-200">{rec.signed.map((s, i) => <li key={i}>✓ {s.name}{s.late ? <span className="text-amber-300"> (late sign-on)</span> : null}</li>)}</ul>
+        <ul className="space-y-1 text-sm text-gray-200">{rec.signed.map((s, i) => <li key={i}>✓ {s.name}{s.notSignedIn ? <span className="text-amber-300"> (not signed in on the day)</span> : null}{s.late ? <span className="text-amber-300"> (late sign-on)</span> : null}</li>)}</ul>
       </section>
       <section className={card}>
         <h2 className={`${h2} flex items-center gap-2`}><UserPlus size={18} /> Late arrival signs on</h2>
         <CrewPicker crew={job.crew} done={onIt} onPick={(c) => setSigning({ id: c.id, name: c.name })} empty="Nobody else is signed in on this job." />
+        <ProjectCrewPicker people={job.projectCrew} done={onItPeople} onPick={(p) => { setFlash(null); setError(null); setSigning({ id: null, name: `${p.name} (not signed in today)`, resourceId: p.id }); window.scrollTo(0, 0); }} />
         <AddByNameButton onClick={() => { setFlash(null); setError(null); setAdding(true); window.scrollTo(0, 0); }} />
       </section>
       <button className={secondary} onClick={onBack}><ChevronLeft size={18} /> Back</button>

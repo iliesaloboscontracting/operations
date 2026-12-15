@@ -38,6 +38,36 @@ export function CrewPicker({ crew, done, onPick, empty }: { crew: LinkCrewDTO[];
   );
 }
 
+// Lobos crew on this project in the last 30 days who aren't on today's sign-ins (Ilies, 15 Dec 2026: "freedom to sign
+// today for that date without have to reallocate"). Pre-starts and toolbox talks only (and their late sign-ons) - their
+// line is marked "Not signed in on the day"; nothing is signed in. Folded away until the supervisor opens it.
+export function ProjectCrewPicker({ people, done, onPick }: { people: { id: string; name: string }[]; done: Set<string>; onPick: (p: { id: string; name: string }) => void }) {
+  const [open, setOpen] = useState(false);
+  if (!people.length) return null;
+  return (
+    <div className="mt-3">
+      <button type="button" onClick={() => setOpen((x) => !x)} aria-expanded={open} className={`${secondary} text-sm`}>
+        <UserPlus size={18} /> {open ? "Hide" : "Someone from this project not signed in today"} ({people.length})
+      </button>
+      {open && (
+        <div className="mt-2 space-y-2">
+          <p className="text-xs text-amber-300">Lobos crew on this project in the last 30 days. Their line is marked &quot;not signed in on the day&quot; - it doesn&apos;t sign them in.</p>
+          {people.map((p) => {
+            const signed = done.has(p.id);
+            return (
+              <button key={p.id} type="button" disabled={signed} onClick={() => onPick(p)}
+                className={`flex min-h-[3.25rem] w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left ${signed ? "border-emerald-500/40 bg-emerald-500/10" : "border-amber-500/40 bg-panel2 active:bg-panel"}`}>
+                <span className="min-w-0"><span className="block truncate text-base font-semibold text-gray-100">{p.name}</span><span className="block text-xs text-amber-300">Not signed in today</span></span>
+                {signed ? <span className="flex shrink-0 items-center gap-1 text-sm text-emerald-300"><Check size={18} /> Signed</span> : <span className="flex shrink-0 items-center gap-1 text-sm text-brand-300"><PenLine size={18} /> Sign</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // A subcontractor added by name (Ilies, 3 Dec 2026: "Add by name" - SWMS, Pre-start, Toolbox talk): someone who is
 // part of the works but never signs in on our QR. The supervisor types name + company (+ trade), then hands the phone
 // over and they read, tick and sign like crew. No sign-in is made. Lobos staff are refused by the server (sign them in).

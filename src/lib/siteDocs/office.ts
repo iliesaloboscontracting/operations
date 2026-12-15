@@ -6,6 +6,8 @@
 // a record, a signature or a version. No price anywhere. Incidents are NOT here - they're owner / DIRECTOR only.
 // Subcontractors added by name on the link (3 Dec 2026) come back with subcontractor: true, their company and trade -
 // shown "Subcontractor - not signed in". They are never on sign-ins, so "on site today and not signed" never lists them.
+// A record for an earlier day (15 Dec 2026) comes back with forDate and forText ("Toolbox talk for Fri 4 Dec 2026 -
+// signed Tue 15 Dec 2026"); Lobos crew picked from the project who weren't signed in come back notSignedIn: true.
 import { createHash } from "crypto";
 import { prisma } from "../prisma";
 import { todaySydney } from "../today";
@@ -16,7 +18,7 @@ import { checkUpload } from "./checks";
 import { newFileName, readSiteDocFile, writeSiteDocFile } from "./files";
 import { crewOf, jsonList, projectSwms, serial, sydneyMidnight } from "./store";
 import {
-  LIMITS, SUBBIE_ROLE, allocateNumber, isAgentEmail, newSwmsAlert, newSwmsRecipients, signedAfterSignOut, siteDocsOn, isRecordKind, mondayOf, parseArchive, parseFileMeta, parseTopic, personKey, recordLabel, safeFileName, signerKeys, sydneyDay, topicLabel,
+  LIMITS, SUBBIE_ROLE, allocateNumber, forText, isAgentEmail, newSwmsAlert, newSwmsRecipients, signedAfterSignOut, siteDocsOn, isRecordKind, mondayOf, parseArchive, parseFileMeta, parseTopic, personKey, recordLabel, safeFileName, signerKeys, sydneyDay, topicLabel,
 } from "./rules";
 
 type Fail = { error: string; status: number };
@@ -185,21 +187,25 @@ export async function recordList(f: { projectId?: string; kind?: string }) {
   const rows = await prisma.siteDocRecord.findMany({
     where: { ...(f.projectId ? { projectId: f.projectId } : {}), ...(isRecordKind(f.kind) ? { kind: f.kind } : {}) },
     orderBy: { createdAt: "desc" }, take: 300,
-    select: { id: true, kind: true, seq: true, day: true, projectId: true, projectName: true, jobNo: true, supervisorName: true, topicTitle: true, createdAt: true, signatures: { select: { role: true, late: true } } },
+    select: { id: true, kind: true, seq: true, day: true, forDate: true, projectId: true, projectName: true, jobNo: true, supervisorName: true, topicTitle: true, createdAt: true, signatures: { select: { role: true, late: true, notSignedIn: true } } },
   });
-  return rows.map((r) => ({
-    id: r.id, kind: r.kind, label: recordLabel(r.kind, r.seq), day: r.day, projectId: r.projectId, project: r.projectName, jobNo: r.jobNo, supervisor: r.supervisorName,
-    title: r.kind === "TOOLBOX" ? r.topicTitle : null, sentAt: r.createdAt.toISOString(),
-    crew: r.signatures.filter((s) => s.role === "CREW").length, subbies: r.signatures.filter((s) => s.role === SUBBIE_ROLE).length, late: r.signatures.filter((s) => s.late).length,
-  }));
+  return rows.map((r) => {
+    const label = recordLabel(r.kind, r.seq);
+    return {
+      id: r.id, kind: r.kind, label, day: r.day, forDate: r.forDate, forText: forText(label, r.forDate, r.createdAt), projectId: r.projectId, project: r.projectName, jobNo: r.jobNo, supervisor: r.supervisorName,
+      title: r.kind === "TOOLBOX" ? r.topicTitle : null, sentAt: r.createdAt.toISOString(),
+      crew: r.signatures.filter((s) => s.role === "CREW").length, subbies: r.signatures.filter((s) => s.role === SUBBIE_ROLE).length, late: r.signatures.filter((s) => s.late).length,
+      notSignedIn: r.signatures.filter((s) => s.notSignedIn === true).length,
+    };
+  });
 }
 export async function recordDetail(id: string, who: Who) {
   if (!ID.test(id)) return null;
   const r = await prisma.siteDocRecord.findUnique({
     where: { id },
     select: {
-      id: true, kind: true, seq: true, day: true, week: true, projectId: true, projectName: true, jobNo: true, content: true, notes: true, topicTitle: true, supervisorName: true, linkKind: true, createdAt: true,
-      signatures: { orderBy: { createdAt: "asc" }, select: { id: true, role: true, name: true, company: true, trade: true, understood: true, late: true, createdAt: true, attendanceId: true } },
+      id: true, kind: true, seq: true, day: true, week: true, forDate: true, projectId: true, projectName: true, jobNo: true, content: true, notes: true, topicTitle: true, supervisorName: true, linkKind: true, createdAt: true,
+      signatures: { orderBy: { createdAt: "asc" }, select: { id: true, role: true, name: true, company: true, trade: true, understood: true, late: true, notSignedIn: true, createdAt: true, attendanceId: true } },
     },
   });
   if (!r) return null;
@@ -209,12 +215,13 @@ export async function recordDetail(id: string, who: Who) {
     ? (content as { key?: string; notes?: string | null }[]).filter((t) => typeof t.key === "string").map((t) => ({ key: t.key!, label: topicLabel(t.key!), notes: t.notes ?? null }))
     : [];
   const tb = r.kind === "TOOLBOX" && content && typeof content === "object" && !Array.isArray(content) ? (content as { source?: string; title?: string; officePoints?: string[]; points?: string; sitePoints?: string | null }) : null;
+  const label = recordLabel(r.kind, r.seq);
   return {
-    id: r.id, kind: r.kind, label: recordLabel(r.kind, r.seq), day: r.day, week: r.week, projectId: r.projectId, project: r.projectName, jobNo: r.jobNo,
+    id: r.id, kind: r.kind, label, day: r.day, week: r.week, forDate: r.forDate, forText: forText(label, r.forDate, r.createdAt), projectId: r.projectId, project: r.projectName, jobNo: r.jobNo,
     notes: r.notes, supervisor: r.supervisorName, linkKind: r.linkKind, sentAt: r.createdAt.toISOString(),
     topics,
     toolbox: tb ? { source: tb.source === "OFFICE" ? "OFFICE" : "OWN", title: tb.title ?? r.topicTitle ?? "", officePoints: Array.isArray(tb.officePoints) ? tb.officePoints.filter((x) => typeof x === "string") : [], points: tb.points ?? "", sitePoints: tb.sitePoints ?? null } : null,
-    signatures: (await withAfterSignOut(r.signatures)).map((s) => ({ id: s.id, role: s.role, name: s.name, company: s.company, trade: s.trade, subcontractor: s.role === SUBBIE_ROLE, understood: s.understood, late: s.late, at: s.createdAt.toISOString(), afterSignOut: s.afterSignOut })),
+    signatures: (await withAfterSignOut(r.signatures)).map((s) => ({ id: s.id, role: s.role, name: s.name, company: s.company, trade: s.trade, subcontractor: s.role === SUBBIE_ROLE, notSignedIn: s.notSignedIn === true, understood: s.understood, late: s.late, at: s.createdAt.toISOString(), afterSignOut: s.afterSignOut })),
     signaturesHidden: isAgent(who),
   };
 }

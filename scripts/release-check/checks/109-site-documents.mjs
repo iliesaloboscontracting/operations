@@ -22,6 +22,10 @@
 //       "FirstSurname" 400; company "Lobos Contracting" 400; staff / Lobos refusals are counted (SubbieRefusal) toward the
 //       60 a day - a link with 60 added by name gets 429 on the 61st (check route, pre-start, SWMS); the check route
 //       answers like Send (200 / 400 / 409) and saves no signature; DRIVER / OFFICE / POSTER links 404 with { subcontractor }.
+//  (5c) "This talk is for" + crew not signed in (15 Dec 2026): a pre-start for 5 days back (201, forDate stored, the record on
+//       today's job, week = that day's week, "... for <day> - signed <day>"); a future date, 31 days back, a made-up date 400;
+//       project crew not signed in signs (CREW, R: key, notSignedIn stored, no sign-in) and late; another project's person,
+//       someone signed in today, the supervisor 400; signatures keep the real time; SWMS / late sign-on with a date 400.
 //   (6) Incident: sent (201) -> the link gets number, date and type ONLY, never the words again; its photo through the
 //       fake bucket is readable on the link only until it's sent. Classed by the law (9 Dec 2026): the legal questions
 //       must be answered; a lost-time injury is NOT notifiable (no SafeWork answer kept, "Handled in-house", email
@@ -474,6 +478,78 @@ export default {
       const refSup2 = await db.subbieRefusal.count({ where: { siteLinkId: L.sup2.id } });
       t.status((await ck(L.sup2, { subcontractor: { name: W1.name, company: "X Co" } })).status, 429, "SS-004: at the cap a staff name gets the cap answer...");
       t.ok((await db.subbieRefusal.count({ where: { siteLinkId: L.sup2.id } })) === refSup2, "...and no more refusal rows are written past the cap");
+
+      // ---- (5c) "This talk is for" an earlier day + Lobos crew not signed in (Ilies, 15 Dec 2026: "we need to adjust the
+      // system to have some freedom to sign today for that date without have to reallocate etc") ----
+      const dayAdd = (d0, n) => { const d = new Date(`${d0}T00:00:00.000Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+      const mondayOfDay = (d0) => { const d = new Date(`${d0}T00:00:00.000Z`); return dayAdd(d0, -((d.getUTCDay() + 6) % 7)); };
+      const d5 = dayAdd(c.today, -5), d10 = dayAdd(c.today, -10);
+      const W6 = await mk("RC Doc board only W6"), W7 = await mk("RC Doc signed in last week W7"), W8 = await mk("RC Doc other project W8");
+      // W6: on the board on an earlier job of this project (not signed in); W7: signed in on one 10 days ago; W8: on the other
+      // project's earlier job only. None is signed in today.
+      const Jold = await db.job.create({ data: { projectId: P.id, title: P.name, date: new Date(`${d5}T00:00:00.000Z`), shift: "DAY", status: "ACTIVE", startTime: "7am", endTime: "3:30pm" } });
+      const Jold10 = await db.job.create({ data: { projectId: P.id, title: P.name, date: new Date(`${d10}T00:00:00.000Z`), shift: "DAY", status: "ACTIVE", startTime: "7am", endTime: "3:30pm" } });
+      const Qold = await db.job.create({ data: { projectId: Q.id, title: Q.name, date: new Date(`${d5}T00:00:00.000Z`), shift: "DAY", status: "ACTIVE", startTime: "7am", endTime: "3:30pm" } });
+      await db.assignment.create({ data: { jobId: Jold.id, resourceId: W6.id, role: "Labourer" } });
+      await db.assignment.create({ data: { jobId: Qold.id, resourceId: W8.id, role: "Labourer" } });
+      await signIn(Jold10, { resourceId: W7.id, workerName: W7.name, date: d10, signInAt: new Date(Date.now() - 10 * 864e5) });
+      const attFD = await db.siteAttendance.count(), asgFD = await db.assignment.count();
+      const vFD = (await call("GET", L.sup, "/documents")).body;
+      const jFD = vFD?.jobs?.find?.((j) => j.id === J.id);
+      const pcIds = (jFD?.projectCrew ?? []).map((p) => p.id);
+      t.ok(pcIds.includes(W6.id) && pcIds.includes(W7.id), "the link lists Lobos crew on the project in the last 30 days who aren't signed in today (board and sign-ins)", JSON.stringify(jFD?.projectCrew));
+      t.ok(!pcIds.includes(W8.id) && !pcIds.includes(W1.id) && !pcIds.includes(S.id), "...never another project's person, someone signed in today (on the crew list) or the supervisor");
+      t.ok((jFD?.projectCrew ?? []).every((p) => JSON.stringify(Object.keys(p).sort()) === '["id","name"]'), "...names and ids only", JSON.stringify(jFD?.projectCrew?.[0]));
+      t.ok(vFD?.today === c.today && vFD?.limits?.forDateDays === 30, "the link is told today (Sydney) and the 30-day limit", `${vFD?.today} ${vFD?.limits?.forDateDays}`);
+      const nFD = await counts();
+      t.status((await rec(L.sup, pre({ forDate: dayAdd(c.today, 1) }))).status, 400, "a pre-start for a future date is refused");
+      t.status((await rec(L.sup, pre({ forDate: dayAdd(c.today, -31) }))).status, 400, "a pre-start for 31 days back is refused");
+      t.status((await rec(L.sup, pre({ forDate: "2026-02-30" }))).status, 400, "a date that doesn't exist is refused");
+      t.status((await rec(L.sup, pre({ crew: [{ resourceId: W8.id, understood: true, signature: sig() }] }))).status, 400, "a person from another project can't be picked");
+      t.status((await rec(L.sup, pre({ crew: [{ resourceId: W1.id, understood: true, signature: sig() }] }))).status, 400, "someone signed in today is picked from today's crew, not as not-signed-in");
+      t.status((await rec(L.sup, pre({ crew: [{ resourceId: S.id, understood: true, signature: sig() }] }))).status, 400, "the supervisor can't be picked as crew");
+      t.status((await call("POST", L.sup, "/documents/swms", { jobId: J.id, fileId: v3?.id, resourceId: W6.id, understood: true, signature: sig() })).status, 400, "a SWMS sign-on can't pick someone not signed in (SWMS unchanged)");
+      t.status((await call("POST", L.sup, `/documents/records/${pid}/sign`, { attendanceId: aHire.id, understood: true, signature: sig(), forDate: d5 })).status, 400, "a late sign-on never carries a date");
+      t.ok((await counts()) === nFD, "nothing saved by any refused send");
+      // An earlier date, with a crew member who isn't signed in - the phone also sends a made-up time, which is ignored.
+      const t0 = Date.now();
+      const fd = await rec(L.sup, pre({ forDate: d5, crew: [{ attendanceId: a1.id, understood: true, signature: sig() }, { resourceId: W6.id, understood: true, signature: sig(), signedAt: `${d5}T07:00:00.000Z`, createdAt: `${d5}T07:00:00.000Z` }] }));
+      const t1 = Date.now();
+      t.ok(fd.status === 201 && fd.body?.record?.forDate === d5 && / for .+ - signed .+/.test(fd.body?.record?.forText ?? ""), "a pre-start for 5 days back (201) - \"Pre-start for <day> - signed <today>\"", `${fd.status} ${fd.body?.error ?? fd.body?.record?.forText}`);
+      const fdRow = await db.siteDocRecord.findUnique({ where: { id: fd.body?.record?.id ?? "-" }, select: { jobId: true, day: true, week: true, forDate: true, createdAt: true } });
+      t.ok(fdRow?.jobId === J.id && fdRow.day === c.today && fdRow.forDate === d5 && fdRow.week === mondayOfDay(d5), "stored on today's job, its day kept, forDate the earlier day, the week that day's week", JSON.stringify(fdRow));
+      const fdSigs = await db.siteDocSignature.findMany({ where: { recordId: fd.body?.record?.id ?? "-" }, select: { role: true, resourceId: true, attendanceId: true, personKey: true, notSignedIn: true, createdAt: true } });
+      const w6Sig = fdSigs.find((s) => s.resourceId === W6.id);
+      t.ok(!!w6Sig && w6Sig.role === "CREW" && w6Sig.attendanceId === null && w6Sig.personKey === `R:${W6.id}` && w6Sig.notSignedIn === true, "the project crew member not signed in signs: CREW, R: key, no sign-in, notSignedIn stored", JSON.stringify(w6Sig));
+      t.ok(fdSigs.filter((s) => s.notSignedIn === true).length === 1, "...only that line is marked not signed in");
+      t.ok(fdSigs.length === 3 && fdSigs.every((s) => s.createdAt.getTime() >= t0 - 5_000 && s.createdAt.getTime() <= t1 + 5_000), "every signature keeps its real time (now), never the earlier day or a time from the phone", JSON.stringify(fdSigs.map((s) => s.createdAt)));
+      t.ok(fd.body?.record?.signedPeople?.includes?.(W6.id) && fd.body.record.signed.some((s) => s.notSignedIn), "the link shows them on it, marked not signed in on the day");
+      t.status((await call("POST", L.sup, `/documents/records/${fd.body?.record?.id}/sign`, { resourceId: W6.id, understood: true, signature: sig() })).status, 409, "the same person can't sign twice");
+      // A late sign-on by someone on the project 10 days ago (sign-in), not signed in today.
+      const fdLate = await call("POST", L.sup, `/documents/records/${fd.body?.record?.id}/sign`, { resourceId: W7.id, understood: true, signature: sig() });
+      t.ok(fdLate.status === 201 && fdLate.body?.record?.signedPeople?.includes?.(W7.id), "a late sign-on by project crew not signed in (201)", `${fdLate.status} ${fdLate.body?.error ?? ""}`);
+      const w7Sig = await db.siteDocSignature.findFirst({ where: { recordId: fd.body?.record?.id ?? "-", resourceId: W7.id }, select: { late: true, notSignedIn: true, attendanceId: true } });
+      t.ok(w7Sig?.late === true && w7Sig.notSignedIn === true && w7Sig.attendanceId === null, "...marked late and not signed in", JSON.stringify(w7Sig));
+      t.status((await call("POST", L.sup, `/documents/records/${pid}/sign`, { resourceId: W8.id, understood: true, signature: sig() })).status, 400, "a late sign-on by another project's person is refused");
+      t.status((await call("POST", L.sup2, `/documents/records/${fd.body?.record?.id}/sign`, { attendanceId: aOther.id, understood: true, signature: sig() })).status, 403, "a record for an earlier day takes late sign-ons on its own job only");
+      // Toolbox talks: today's week is still due after a talk for last week; the topic of the week is this week's only.
+      const wkTbx = mondayOfDay(c.today);
+      const lastWeekDay = dayAdd(wkTbx, -3);
+      t.status((await rec(L.sup, { kind: "TOOLBOX", jobId: J.id, forDate: lastWeekDay, source: "OFFICE", topicId: vt?.topic?.id, points: "Went through it", crew: [], supervisorSignature: sig() })).status, 400, "a talk for last week can't use this week's topic of the week");
+      const tbOld = await rec(L.sup, { kind: "TOOLBOX", jobId: J.id, forDate: lastWeekDay, source: "OWN", title: "Ladders", points: "Three points of contact", crew: [{ resourceId: W6.id, understood: true, signature: sig() }], supervisorSignature: sig() });
+      t.ok(tbOld.status === 201 && tbOld.body?.record?.forDate === lastWeekDay, "a toolbox talk for last week with crew not signed in (201)", `${tbOld.status} ${tbOld.body?.error ?? ""}`);
+      t.ok((await db.siteDocRecord.findUnique({ where: { id: tbOld.body?.record?.id ?? "-" }, select: { week: true } }))?.week === mondayOfDay(lastWeekDay), "...it counts for last week, not this week");
+      const vFD2 = (await call("GET", L.sup, "/documents")).body?.jobs?.find?.((j) => j.id === J.id);
+      t.ok(!vFD2?.prestarts?.some?.((r) => r.id === fd.body?.record?.id) && vFD2?.earlier?.some?.((r) => r.id === fd.body?.record?.id) && vFD2?.earlier?.some?.((r) => r.id === tbOld.body?.record?.id),
+        "the link lists them under \"Sent for an earlier day\", not as today's pre-start", JSON.stringify(vFD2?.earlier?.map?.((r) => r.forText)));
+      t.ok(!vFD2?.toolboxes?.some?.((r) => r.id === tbOld.body?.record?.id), "a talk for last week isn't this week's toolbox talk");
+      // The office: the list, the record and the printable page.
+      const lstFD = (await c.json(`/api/site-documents?projectId=${P.id}`, "MANAGER")).body?.records?.find?.((r) => r.id === fd.body?.record?.id);
+      t.ok(lstFD?.forDate === d5 && /^Pre-start( \d+)? for \w{3} \d{1,2} \w{3} \d{4} - signed \w{3} \d{1,2} \w{3} \d{4}$/.test(lstFD.forText ?? "") && lstFD.notSignedIn === 2, "the office list: \"Pre-start for <day> - signed <day>\" and 2 not signed in on the day", JSON.stringify(lstFD));
+      const rdFD = (await c.json(`/api/site-documents/records/${fd.body?.record?.id}`, "COORDINATOR")).body?.record;
+      t.ok(rdFD?.forDate === d5 && rdFD.forText === lstFD?.forText && rdFD.signatures?.filter?.((s) => s.notSignedIn).length === 2, "the office record: the earlier day and the not-signed-in marks", JSON.stringify(rdFD?.signatures?.map?.((s) => [s.name, s.notSignedIn])));
+      t.status(await c.get(`/site-documents/records/${fd.body?.record?.id}`, "MANAGER"), 200, "the printable record page loads");
+      t.ok((await db.siteAttendance.count()) === attFD && (await db.assignment.count()) === asgFD, "no sign-in and no board allocation made by any of it");
 
       // ---- (6) incidents ----
       const inc = (link, x = {}) => call("POST", link, "/documents/incident", {
