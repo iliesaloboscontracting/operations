@@ -57,7 +57,7 @@ export default function UnsignedDrafts() {
           {list.signLinks && list.rows.length > 0 && !picking && (
             <div className="px-4 pt-2"><button className="flex items-center gap-2 rounded-lg border border-brand-500/50 px-3 py-2 text-sm font-semibold text-brand-200 hover:bg-panel2" onClick={() => setPicking(true)}><Link2 size={16} /> Send to client to sign</button></div>
           )}
-          {picking && <p className="mx-4 mt-2 rounded-lg bg-brand-600/10 px-3 py-2 text-xs text-brand-200">Tick the dockets for one project, then sign for Lobos below and make the link.</p>}
+          {picking && <p className="mx-4 mt-2 rounded-lg bg-brand-600/10 px-3 py-2 text-xs text-brand-200">Tick the dockets for one project, then make the link below - no Lobos signature from the office.</p>}
           {list.rows.length === 0 ? <p className="px-4 py-3 text-sm text-gray-500">None - every docket started has been signed or discarded.</p> : (
             <ul className="mt-2 divide-y divide-edge/60">
               {list.rows.map((d) => (
