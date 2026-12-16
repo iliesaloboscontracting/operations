@@ -2864,6 +2864,7 @@ model MediaObject {
   slot         String? // walk-around slot / HOUR_METER
   checkKind    String? // PRE | POST (pre-start)
   takenBy      String? // the person's name on the link / sign-in
+  userId       String? // an office login's upload (variation docket photos from the office, 16 Dec 2026) - its own day caps
   deviceId     String?
   sha256       String? // the phone's own hash of the file, when it sent one
   durationSec  Float? // a video's length as the phone read it
@@ -3117,6 +3118,7 @@ model VariationDocket {
   siteLinkId       String
   linkKind         String // SUPERVISOR | HANDOVER
   resourceId       String? // the link's person
+  officePreparedBy String? // prepared in the office (16 Dec 2026): the office login's name - no supervisor; siteLinkId "office:<id>", linkKind OFFICE
   createdAt        DateTime             @default(now())
   tasks            VariationTask[]
   items            VariationItem[]
@@ -3235,8 +3237,14 @@ model VariationDraft {
   closedAt    DateTime? // when it was sent or discarded
   remindedAt  DateTime? // the one reminder to get it signed (3 days after the last save): set before it goes, so it can't go twice. null = none yet
   createdAt   DateTime  @default(now())
+  // An office draft (Ilies, 16 Dec 2026: "no supervisors. come from office (alex r)"): made in the office by the owner or a
+  // COORDINATOR login, never on any site link and never reminded on one. Set = an office draft; then resourceId / siteLinkId
+  // are "office:<user id>" and linkKind "OFFICE" - values no link or person can have (lib/variations/officeDrafts.ts).
+  officeUserId   String?
+  officeUserName String?
 
   @@index([resourceId, status, savedAt])
+  @@index([officeUserId, createdAt])
   @@index([status, linkKind])
   @@index([status, createdAt])
 }

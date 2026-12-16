@@ -66,13 +66,14 @@ export type SnapshotItem = { n: number; quantity: number | null; unit: string; t
 export type Snapshot = {
   v: 1;
   job: { id: string; projectId: string | null; day: string; night: boolean; projectName: string; jobNo: string | null; address: string | null; client: string | null };
-  supervisor: string; // whose draft it is (the person on site)
+  supervisor: string; // whose draft it is (the person on site) - or, office: true, the office login that prepared it
+  office?: true; // prepared in the office (16 Dec 2026) - "Prepared in the office by <supervisor>"; absent on a phone's draft
   ticks: string[]; otherText: string | null; tasks: SnapshotTask[]; items: SnapshotItem[]; note: string | null; photoIds: string[]; replaces: number | null;
 };
 export type SnapshotJob = Snapshot["job"];
 
 // A draft's content + its job -> the snapshot, or what's still missing (the words a Send would give).
-export function buildSnapshot(c: DraftContent, job: SnapshotJob, supervisor: string, mode?: ItemMode): Snapshot | { error: string } {
+export function buildSnapshot(c: DraftContent, job: SnapshotJob, supervisor: string, mode?: ItemMode, office = false): Snapshot | { error: string } {
   const p = parseDocket({
     jobId: job.id, ticks: c.ticks, otherText: c.otherText, tasks: c.tasks, items: c.items, note: c.note, photoIds: c.photoIds, replaces: c.replaces,
     customerName: "Client", customerPosition: "", lobosPosition: "", customerSignature: "data:image/png;base64,x", lobosSignature: "data:image/png;base64,x",
@@ -82,7 +83,8 @@ export function buildSnapshot(c: DraftContent, job: SnapshotJob, supervisor: str
   return {
     v: 1,
     job: { id: job.id, projectId: job.projectId, day: job.day, night: job.night, projectName: linkLabel(job.projectName, "Job").slice(0, 200), jobNo: label(job.jobNo), address: label(job.address), client: label(job.client) },
-    supervisor: linkLabel(supervisor, "the supervisor").slice(0, 80),
+    supervisor: linkLabel(supervisor, office ? "the office" : "the supervisor").slice(0, 80),
+    ...(office ? { office: true as const } : {}),
     ticks: p.ticks, otherText: p.otherText,
     tasks: p.tasks.map((t) => ({ n: t.n, description: t.description, men: t.men, start: t.start, finish: t.finish, hours: t.hours, hoursCalc: t.hoursCalc })),
     items: p.items.map((x) => ({ n: x.n, quantity: x.quantity, unit: x.unit, type: x.type, comment: x.comment })),
@@ -227,7 +229,8 @@ export type SentLinkDTO = { url: string; expiresAt: string; dockets: number; pro
 
 export type ClientDocketDTO = {
   n: number; state: ItemState; mark: string;
-  supervisor: string; // the Lobos supervisor on site (the draft's person)
+  supervisor: string; // the Lobos supervisor on site (the draft's person) - or who prepared it in the office
+  preparedInOffice: boolean; // 16 Dec 2026: no supervisor - "Prepared in the office by <supervisor>"
   day: string; night: boolean; ticks: string[]; otherText: string | null; replaces: string | null;
   tasks: { n: number; description: string; men: number | null; start: string | null; finish: string | null; hours: number | null }[];
   totalHours: number;
@@ -251,7 +254,7 @@ export const closedPage = (state: Exclude<RequestState, "OPEN">): ClientPageDTO 
 // One docket for the client's page, from its snapshot.
 export function clientDocket(s: Snapshot, n: number, state: ItemState, mark: string, photos: string[], signedBy: string | null, number: number | null): ClientDocketDTO {
   return {
-    n, state, mark, supervisor: s.supervisor, day: s.job.day, night: s.job.night, ticks: s.ticks.map((k) => (k === "OTHER" && s.otherText ? `Other: ${s.otherText}` : tickLabel(k))),
+    n, state, mark, supervisor: s.supervisor, preparedInOffice: s.office === true, day: s.job.day, night: s.job.night, ticks: s.ticks.map((k) => (k === "OTHER" && s.otherText ? `Other: ${s.otherText}` : tickLabel(k))),
     otherText: s.otherText, replaces: s.replaces ? docketNo(s.replaces) : null,
     tasks: s.tasks.map((t) => ({ n: t.n, description: t.description, men: t.men, start: t.start, finish: t.finish, hours: t.hours })),
     totalHours: r2(s.tasks.reduce((a, t) => a + (t.hours ?? 0), 0)),

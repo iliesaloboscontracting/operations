@@ -44,16 +44,16 @@ type Form = {
 // One opening of the form: a new docket (draft null) or a saved draft. `seen` = the draft version the phone loaded;
 // `formKey` = this form's own mark (lib/variations/draftRules.ts formKeyOf); `saved` = what the server has, to know if
 // anything isn't saved yet.
-type Open = { draft: DraftOpenDTO | null; seen: number; formKey: string; form: Form; saved: string };
-const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`);
+export type Open = { draft: DraftOpenDTO | null; seen: number; formKey: string; form: Form; saved: string };
+export const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`);
 // The words on a form as one line, to tell if anything changed (a list, so the order never matters; blank rows don't count).
-const shape = (f: Form) => JSON.stringify([
+export const shape = (f: Form) => JSON.stringify([
   f.jobId, f.ticks, f.otherText, f.note, f.photos, f.replaces, f.customerName, f.customerPosition, f.lobosPosition,
   f.tasks.filter(usedTask).map((t) => [t.description, t.men, t.start, t.finish, t.hours, t.edited]), f.items.filter(usedItem).map((x) => [x.quantity, x.unit, x.type, x.comment]),
 ]);
 const usedTask = (t: Task) => !!(t.description.trim() || t.start || t.finish || t.men || (t.edited && t.hours));
 const usedItem = (x: Item) => !!(x.type.trim() || x.quantity || x.comment.trim());
-const blankForm = (jobId: string): Form => ({ jobId, ticks: [], otherText: "", tasks: [blankTask()], items: [], note: "", photos: [], replaces: "", customerName: "", customerPosition: "", lobosPosition: "Site supervisor" });
+export const blankForm = (jobId: string): Form => ({ jobId, ticks: [], otherText: "", tasks: [blankTask()], items: [], note: "", photos: [], replaces: "", customerName: "", customerPosition: "", lobosPosition: "Site supervisor" });
 const str = (n: number | null) => (n === null ? "" : String(n));
 function formOf(d: DraftOpenDTO, loads: boolean): Form {
   const c = d.content;
@@ -67,7 +67,7 @@ function formOf(d: DraftOpenDTO, loads: boolean): Form {
       : { key: nextKey++, quantity: "", unit: loads ? LOADS : "M3", type: x.type, comment: [x.quantity !== null ? `was ${itemQty(x.quantity, x.unit)}` : "", x.comment].filter(Boolean).join(" - ").slice(0, LIMITS.comment) }),
   };
 }
-const opened = (d: DraftOpenDTO, loads: boolean): Open => { const form = formOf(d, loads); return { draft: d, seen: d.version, formKey: newKey(), form, saved: shape(form) }; };
+export const opened = (d: DraftOpenDTO, loads: boolean): Open => { const form = formOf(d, loads); return { draft: d, seen: d.version, formKey: newKey(), form, saved: shape(form) }; };
 
 // What's typed and not saved yet, kept in this browser tab only (as the incident form does) - never a signature. `who` = the
 // person's id (VDR-008: two people can share a name); it goes as soon as someone else opens a form in this tab.
@@ -211,14 +211,18 @@ function SentCard({ d }: { d: LinkDocketDTO }) {
   );
 }
 
-function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onSent }: {
-  api: string; view: LinkViewDTO; open: Open; problem: string | null; onCancel: () => void; onReopen: (id: string) => void; onSaved: () => void; onSent: (number: string, already: boolean) => void;
+// office: the same form in the office (Ilies, 16 Dec 2026: the owner and Alex, any job of the last 30 days, "no supervisors.
+// come from office (alex r)") - no signing here: it's saved as a draft and sent to the client to sign from the unsigned list.
+export function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onSent, office = false }: {
+  api: string; view: LinkViewDTO; open: Open; problem: string | null; onCancel: () => void; onReopen: (id: string) => void; onSaved: () => void; onSent: (number: string, already: boolean) => void; office?: boolean;
 }) {
   const { draft, form: start } = open;
   // A draft whose job is past the days a docket can be started for stays on that job.
   const jobs = draft?.jobLocked ? [draft.job] : draft && !view.jobs.some((j) => j.id === draft.job.id) ? [draft.job, ...view.jobs] : view.jobs;
   const [jobId, putJobId] = useState(start.jobId);
   const job = jobs.find((j) => j.id === jobId) ?? null;
+  const [find, setFind] = useState(""); // the office's long job list: type to narrow it
+  const shownJobs = find.trim() ? jobs.filter((j) => j.id === jobId || j.label.toLowerCase().includes(find.trim().toLowerCase())) : jobs;
   const [ticks, putTicks] = useState<string[]>(start.ticks);
   const [otherText, putOtherText] = useState(start.otherText);
   const [tasks, putTasks] = useState<Task[]>(start.tasks);
@@ -344,9 +348,10 @@ function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onS
   return (
     <div className="space-y-4 pb-24">
       <button onClick={back} className="flex items-center gap-1 py-2 text-sm text-gray-400"><ChevronLeft size={16} /> Back - nothing is sent</button>
-      <h1 className="text-xl font-semibold text-gray-100">{draft ? "Variation docket - draft" : "New variation docket"}</h1>
-      <p className="rounded-xl bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
-        {draft ? <>Waiting for the client&apos;s signature. Started {when(draft.startedAt)}{draft.startedBy ? ` by ${draft.startedBy}` : ""}. Check it, change anything, then you both sign and send it.</>
+      <h1 className="text-xl font-semibold text-gray-100">{draft ? "Variation docket - draft" : "New variation docket"}{office ? " (office)" : ""}</h1>
+      <p className="rounded-xl bg-amber-500/10 px-4 py-3 text-sm text-amber-200" data-testid={office ? "office-form-note" : undefined}>
+        {office ? <>Prepared in the office by {draft?.startedBy ?? view.lobosName}. Any job from today or the last 30 days. Save it, then send it to the client to sign from Unsigned drafts - no Lobos signature from the office.</>
+          : draft ? <>Waiting for the client&apos;s signature. Started {when(draft.startedAt)}{draft.startedBy ? ` by ${draft.startedBy}` : ""}. Check it, change anything, then you both sign and send it.</>
           : <>Client not here? Save a draft and get it signed later.</>}
       </p>
 
@@ -355,10 +360,11 @@ function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onS
         <h2 className={h2}>1. The job</h2>
         {draft?.jobCancelled && <p className="mb-2 text-sm text-amber-300">{JOB_CANCELLED} You can still get this signed and send it.</p>}
         {draft?.jobLocked && <p className="mb-2 text-xs text-gray-500">This draft stays on this job. The docket keeps the day of the work.</p>}
+        {office && jobs.length > 8 && <input className={`${input} mb-2`} placeholder="Find a job - project or day" value={find} onChange={(e) => setFind(e.target.value)} aria-label="Find a job" />}
         {jobs.length > 1 && (
           <select className={input} aria-label="Which job?" value={jobId} onChange={(e) => { setJobId(e.target.value); setPhotos([]); setReplaces(""); }}>
             <option value="">Which job?</option>
-            {jobs.map((j) => <option key={j.id} value={j.id}>{j.label}</option>)}
+            {shownJobs.map((j) => <option key={j.id} value={j.id}>{j.label}</option>)}
           </select>
         )}
         {job && (
@@ -514,6 +520,7 @@ function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onS
         )}
       </section>
 
+      {!office && <>
       <section className={`${card} border-amber-500/40`}>
         <h2 className={h2}>6. Customer sign-off</h2>
         <p className="mb-3 text-sm text-gray-400">Hand the phone to the client. They check the whole docket from the top, type their name and sign.</p>
@@ -540,6 +547,7 @@ function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onS
           <SignaturePad key={`lobos-${pads}`} label="Your signature" onChange={setLobosSig} />
         </div>
       </section>
+      </>}
 
       {(error ?? problem) && <div className="rounded-xl bg-red-900/30 px-4 py-3 text-sm text-red-300">
         {problem ?? error}
@@ -557,6 +565,11 @@ function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onS
         </div>
       )}
       <div className="sticky bottom-0 -mx-4 border-t border-edge bg-panel/95 px-4 pb-4 pt-3 backdrop-blur">
+        {office ? (
+          <button className={`${primary} whitespace-nowrap`} disabled={!job || uploading || busy || withClient} onClick={saveDraft} data-testid="office-save">
+            {doing === "save" ? <Loader2 size={20} className="animate-spin" /> : <Save size={20} />} {doing === "save" ? "Saving…" : "Save draft"}
+          </button>
+        ) : (
         <div className="grid grid-cols-[2fr_3fr] gap-2">
           <button className={`${secondary} whitespace-nowrap !px-2`} disabled={!job || uploading || busy || withClient} onClick={saveDraft}>
             {doing === "save" ? <Loader2 size={20} className="animate-spin" /> : <Save size={20} />} {doing === "save" ? "Saving…" : "Save draft"}
@@ -565,7 +578,9 @@ function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onS
             {doing === "send" ? <Loader2 size={20} className="animate-spin" /> : <Send size={20} />} {doing === "send" ? "Sending…" : "Send to the office"}
           </button>
         </div>
-        <p className={`mt-1.5 text-center text-xs ${missing ? "text-amber-300" : "text-gray-500"}`}>{missing ?? `It gets its docket number (like ${docketNo(12)}) when it's sent. It can't be changed after.`}</p>
+        )}
+        {office ? <p className="mt-1.5 text-center text-xs text-gray-500">{withClient ? DRAFT_WITH_CLIENT : !job ? "Pick the job." : "It gets its docket number when the client signs it."}</p>
+          : <p className={`mt-1.5 text-center text-xs ${missing ? "text-amber-300" : "text-gray-500"}`}>{missing ?? `It gets its docket number (like ${docketNo(12)}) when it's sent. It can't be changed after.`}</p>}
       </div>
     </div>
   );

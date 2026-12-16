@@ -28,6 +28,7 @@ import { serial } from "./serial";
 import { isOfficeSend, signLinksOn, type RemoteSignDTO } from "./signLinkRules";
 import { liveItemFor } from "./signLinkLock";
 import { IDENTICAL_SIGNATURES, identicalSignatures, parseSignature } from "./signature";
+import { preparedWords } from "./officeDraftRules";
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 export const sydneyDay = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney" }).format(d);
@@ -238,9 +239,10 @@ export async function sendDocket(link: ResolvedLink, body: Record<string, unknow
 // phones (the devices they turned alerts on for; none, nothing sent). Words only, no money. -> devices reached.
 export async function alertSigned(docketId: string): Promise<number> {
   if (!variationsOn()) return 0;
-  const d = await prisma.variationDocket.findUnique({ where: { id: docketId }, select: { id: true, number: true, projectName: true, lobosName: true } });
+  const d = await prisma.variationDocket.findUnique({ where: { id: docketId }, select: { id: true, number: true, projectName: true, lobosName: true, officePreparedBy: true } });
   if (!d) return 0;
-  const msg = signedAlert({ id: d.id, number: d.number, projectName: d.projectName, supervisor: d.lobosName });
+  // Prepared in the office (16 Dec 2026): no supervisor - "(Prepared in the office by Alex R)".
+  const msg = signedAlert({ id: d.id, number: d.number, projectName: d.projectName, supervisor: d.officePreparedBy ? preparedWords(d.officePreparedBy) : d.lobosName });
   if (!msg) return 0;
   const users = await prisma.user.findMany({ where: { active: true, OR: [{ role: "COORDINATOR" }, { email: OWNER_EMAIL }] }, select: { id: true, role: true, email: true, active: true } });
   const to = alertRecipients(users, OWNER_EMAIL);
@@ -253,7 +255,7 @@ type Who = { id: string; name: string; role: string; email: string };
 // VD-002: the Building Agent login (Operations AI) looks only - no status change, no signature, no photo.
 export const isAgent = (who: { email: string }) => isAgentEmail(who.email, BUILDING_AGENT_EMAIL);
 const OFFICE_ROW = {
-  id: true, number: true, day: true, projectId: true, projectName: true, jobNo: true, client: true, ticks: true, lobosName: true,
+  id: true, number: true, day: true, projectId: true, projectName: true, jobNo: true, client: true, ticks: true, lobosName: true, officePreparedBy: true,
   customerName: true, createdAt: true, replacesId: true, photoIds: true,
   tasks: { select: { hours: true } }, _count: { select: { items: true } },
 } as const;
@@ -287,7 +289,7 @@ async function correctionsOf(ids: string[]): Promise<Map<string, { id: string; n
   return m;
 }
 
-type Row = { id: string; number: number; day: string; projectId: string | null; projectName: string; jobNo: string | null; client: string | null; ticks: string; lobosName: string; customerName: string; createdAt: Date; replacesId: string | null; photoIds: string; tasks: { hours: number | null }[]; _count: { items: number } };
+type Row = { id: string; number: number; day: string; projectId: string | null; projectName: string; jobNo: string | null; client: string | null; ticks: string; lobosName: string; officePreparedBy: string | null; customerName: string; createdAt: Date; replacesId: string | null; photoIds: string; tasks: { hours: number | null }[]; _count: { items: number } };
 // Dockets sent to the client from the office (no Lobos signature - Ilies, 16 Dec 2026: "no signature require from office").
 // VSL-011: by the link's kind (signLinkRules.ts isOfficeSend), never by an empty name.
 async function officeSentOf(ids: string[]): Promise<Set<string>> {
@@ -300,7 +302,7 @@ function officeRow(r: Row, status: Status, repl: Map<string, string>, by: Map<st
   const fixes = by.get(r.id) ?? [];
   return {
     id: r.id, number: docketNo(r.number), day: r.day, projectId: r.projectId ?? "", project: r.projectName, jobNo: r.jobNo, client: r.client,
-    ticks: jsonList(r.ticks), supervisor: office.has(r.id) ? officeSentWords(r.lobosName) : r.lobosName, customerName: r.customerName, sentAt: r.createdAt.toISOString(),
+    ticks: jsonList(r.ticks), supervisor: r.officePreparedBy ? preparedWords(r.officePreparedBy) : office.has(r.id) ? officeSentWords(r.lobosName) : r.lobosName, customerName: r.customerName, sentAt: r.createdAt.toISOString(),
     status, statusLabel: STATUS_LABEL[status], replaces: r.replacesId ? repl.get(r.replacesId) ?? null : null, replacedBy: fixes.length ? fixes.map((x) => x.number).join(", ") : null,
     tasks: r.tasks.length, items: r._count.items, photos: jsonList(r.photoIds).length, hours: totalHours(r.tasks),
   };
@@ -363,7 +365,8 @@ export async function officeDetail(id: string, who: Who): Promise<OfficeDetailDT
     jobId: d.jobId, address: d.address, otherText: d.otherText, note: d.note, customerPosition: d.customerPosition,
     lobosName: d.lobosName, lobosPosition: d.lobosPosition, signedAt: d.signedAt.toISOString(), linkKind: d.linkKind,
     draftStartedAt: draft && startedEarlier(sydneyDay(draft.createdAt), sydneyDay(d.signedAt)) ? draft.createdAt.toISOString() : null,
-    draftStartedBy: draft && draft.resourceId !== d.resourceId ? draft.personName : null, jobNote: jobSays,
+    draftStartedBy: draft && !d.officePreparedBy && draft.resourceId !== d.resourceId ? draft.personName : null, jobNote: jobSays,
+    officePreparedBy: d.officePreparedBy,
     replacesId: d.replacesId, corrections: by.get(id) ?? [],
     taskRows: d.tasks.map((t) => ({ ...t, edited: t.hours != null && t.hoursCalc != null && Math.abs(t.hours - t.hoursCalc) > 0.001 })),
     itemRows: d.items,
@@ -387,13 +390,14 @@ async function remoteSign(docketId: string): Promise<RemoteSignDTO | null> {
   if (!i?.signedAt) return null;
   const q = i.request;
   // VSL-010: the supervisor the draft belongs to (its resourceId), else the name stored on the draft.
-  const draft = await prisma.variationDraft.findUnique({ where: { id: i.draftId }, select: { resourceId: true, personName: true } });
-  const person = draft?.resourceId ? await prisma.resource.findUnique({ where: { id: draft.resourceId }, select: { name: true } }) : null;
+  const draft = await prisma.variationDraft.findUnique({ where: { id: i.draftId }, select: { resourceId: true, personName: true, officeUserId: true } });
+  // An office draft has no supervisor (16 Dec 2026) - the docket says who prepared it instead.
+  const person = draft?.resourceId && !draft.officeUserId ? await prisma.resource.findUnique({ where: { id: draft.resourceId }, select: { name: true } }) : null;
   return {
     clientSignedAt: i.signedAt.toISOString(), lobosSignedAt: q.createdAt.toISOString(), lobosWhere: q.createdKind === "OFFICE" ? "OFFICE" : "SITE",
     lobosName: q.lobosName ?? q.createdByName, lobosPosition: q.lobosPosition, sentBy: q.createdByName, photosShown: q.includePhotos,
     noLobosSignature: isOfficeSend(q), // VSL-011
-    supervisor: person?.name ?? draft?.personName ?? null,
+    supervisor: draft?.officeUserId ? null : person?.name ?? draft?.personName ?? null,
     sameIp: !!i.ip && !!q.createdIp && i.ip === q.createdIp, // VSL-005: information only, never blocks
   };
 }

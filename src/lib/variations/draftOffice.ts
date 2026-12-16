@@ -13,6 +13,7 @@ import { closedReason, draftJob, type Draft, type DraftFail } from "./draftAcces
 import { linkJob } from "./store";
 import { signLinkStates } from "./signLinkLock";
 import { projectKeyOf, signLinksOn, type SignLinkStateDTO } from "./signLinkRules";
+import { officeDraftsOn, preparedWords } from "./officeDraftRules";
 
 export const OFFICE_DRAFT_PAGE = 20;
 const OPEN: Prisma.VariationDraftWhereInput = { status: "OPEN" };
@@ -20,9 +21,9 @@ const who = (name: string) => linkLabel(name, "the supervisor");
 
 export const unsignedDrafts = () => prisma.variationDraft.count({ where: OPEN });
 
-type RowFrom = Pick<Draft, "id" | "version" | "jobId" | "projectId" | "projectName" | "day" | "night" | "personName" | "linkKind" | "savedBy" | "savedAt" | "createdAt" | "content">;
+type RowFrom = Pick<Draft, "id" | "version" | "jobId" | "projectId" | "projectName" | "day" | "night" | "personName" | "linkKind" | "savedBy" | "savedAt" | "createdAt" | "content" | "officeUserId" | "officeUserName">;
 const row = (d: RowFrom, now: Date, signLink: SignLinkStateDTO | null): OfficeDraftRowDTO => ({
-  id: d.id, version: d.version, projectKey: projectKeyOf({ id: d.jobId, projectId: d.projectId }), signLink, project: linkLabel(d.projectName, "Job"), day: d.day, night: d.night, supervisor: who(d.personName), standIn: d.linkKind === "HANDOVER",
+  id: d.id, version: d.version, projectKey: projectKeyOf({ id: d.jobId, projectId: d.projectId }), signLink, project: linkLabel(d.projectName, "Job"), day: d.day, night: d.night, supervisor: d.officeUserId ? preparedWords(linkLabel(d.officeUserName ?? "", "the office")) : who(d.personName), standIn: d.linkKind === "HANDOVER", office: !!d.officeUserId,
   savedBy: who(d.savedBy), startedAt: d.createdAt.toISOString(), savedAt: d.savedAt.toISOString(), ageDays: draftAge(d.createdAt, now), summary: draftSummary(readDraft(d.content)),
 });
 
@@ -34,13 +35,13 @@ export async function officeDraftList(after: unknown = null, now = new Date()): 
     prisma.variationDraft.findMany({
       where: c ? { AND: [OPEN, { OR: [{ createdAt: { gt: c.at } }, { createdAt: c.at, id: { gt: c.id } }] }] } : OPEN,
       orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: OFFICE_DRAFT_PAGE + 1,
-      select: { id: true, version: true, jobId: true, projectId: true, projectName: true, day: true, night: true, personName: true, linkKind: true, savedBy: true, savedAt: true, createdAt: true, content: true },
+      select: { id: true, version: true, jobId: true, projectId: true, projectName: true, day: true, night: true, personName: true, linkKind: true, savedBy: true, savedAt: true, createdAt: true, content: true, officeUserId: true, officeUserName: true },
     }),
   ]);
   const page = rows.slice(0, OFFICE_DRAFT_PAGE);
   const last = page[page.length - 1];
   const links = await signLinkStates(page.map((r) => r.id), now);
-  return { rows: page.map((r) => row(r, now, links.get(r.id) ?? null)), total, next: rows.length > page.length ? cursorOf({ savedAt: last.createdAt, id: last.id }) : null, signLinks: signLinksOn() };
+  return { rows: page.map((r) => row(r, now, links.get(r.id) ?? null)), total, next: rows.length > page.length ? cursorOf({ savedAt: last.createdAt, id: last.id }) : null, signLinks: signLinksOn(), officeDrafts: officeDraftsOn() };
 }
 
 // One draft's words and hours. Sent or discarded since the list was loaded -> says so (409).

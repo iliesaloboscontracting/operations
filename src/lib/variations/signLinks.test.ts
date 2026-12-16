@@ -273,7 +273,7 @@ test("VSL-009: noindex on the client's page and its API", () => {
 test("VSL-005 / VSL-010 and the office send: what the docket page shows (source)", () => {
   const st = src("src/lib/variations/store.ts");
   assert.match(st, /sameIp: !!i\.ip && !!q\.createdIp && i\.ip === q\.createdIp/);
-  assert.match(st, /supervisor: person\?\.name \?\? draft\?\.personName \?\? null/);
+  assert.match(st, /supervisor: draft\?\.officeUserId \? null : person\?\.name \?\? draft\?\.personName \?\? null/); // an office draft: no supervisor (16 Dec 2026)
   assert.match(st, /noLobosSignature: isOfficeSend\(q\)/);
   const page = src("src/app/variations/[id]/page.tsx");
   assert.match(page, /Signed from the same internet address that made the link\./);

@@ -122,7 +122,7 @@ function Docket(p: {
       {p.open && (
         <div className="mt-3 space-y-3">
           <div>
-            {row("Lobos supervisor", d.supervisor)}
+            {row(d.preparedInOffice ? "Prepared in the office by" : "Lobos supervisor", d.supervisor)}
             {d.replaces && row("Corrects", `Docket ${d.replaces}`)}
             {d.ticks.length > 0 && row("Work type", d.ticks.join(", "))}
             {d.tasks.length > 0 && row("Work done", (

@@ -1,11 +1,13 @@
 "use client";
 
 // "Unsigned drafts" on /variations (Ilies, 14 Dec 2026: "yes to all 4") - variation dockets filled in on site that the
-// client hasn't signed yet, oldest first. To read only: finishing, sending or discarding one stays with the supervisor's
-// own link. The owner and the coordinator only (the page shows it to them; the API refuses everyone else). No prices, no
+// client hasn't signed yet, oldest first. A phone's draft is to read only here: finishing or discarding it stays with the
+// supervisor's own link. Office drafts (16 Dec 2026: "New variation docket" - "no supervisors. come from office (alex r)")
+// are made, changed and discarded here, on any job of the last 30 days. The owner and the coordinator only (the page shows it to them; the API refuses everyone else). No prices, no
 // photos. What's written was typed on a site phone - shown as words, nothing more.
 import { useCallback, useEffect, useState } from "react";
-import { Check, ChevronDown, ChevronRight, Link2, PenLine } from "lucide-react";
+import { Building2, Check, ChevronDown, ChevronRight, Link2, PenLine, Plus } from "lucide-react";
+import OfficeDocket from "@/components/variations/OfficeDocket";
 import { SignLinkBadge, SignLinkSend } from "@/components/variations/SignLinkSend";
 import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
 import { hoursText, itemQty, tickLabel } from "@/lib/variations/rules";
@@ -24,6 +26,9 @@ export default function UnsignedDrafts() {
   // "Send to client to sign" from the office (Ilies, 16 Dec 2026: "myself and alex") - tick drafts of one project, sign, link.
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
+  // The office's own docket form: "new", an office draft's id, or closed.
+  const [editing, setEditing] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
 
   const load = useCallback(async (after: string | null) => {
     setBusy(true); setError(null);
@@ -43,6 +48,20 @@ export default function UnsignedDrafts() {
   const key = pickedRows[0]?.projectKey ?? null;
   const stopPicking = () => { setPicking(false); setPicked([]); };
   const reload = () => { stopPicking(); setOpenId(null); load(null); };
+  const closeForm = (message: string | null) => { setEditing(null); setDone(message); reload(); };
+  async function discard(d: OfficeDraftRowDTO) {
+    if (!window.confirm(`Discard the office draft for ${d.project} (${day(d.day)})? It comes off the list (it's kept, not deleted).`)) return;
+    const r = await apiFetch(`/api/variations/office/variation/drafts/${d.id}/discard`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version: d.version }) });
+    if (!r.ok) return setError(await serverErrorMessage(r, "Couldn't discard it - try again."));
+    setDone("Draft discarded."); reload();
+  }
+  if (editing) {
+    return (
+      <section id="unsigned-drafts" className="mb-4 overflow-hidden rounded-xl border border-edge bg-panel pb-2">
+        <OfficeDocket draftId={editing === "new" ? null : editing} onClose={closeForm} />
+      </section>
+    );
+  }
   return (
     <section id="unsigned-drafts" className="mb-4 overflow-hidden rounded-xl border border-edge bg-panel">
       <button className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-semibold text-gray-100 hover:bg-panel2/60" aria-expanded={shown} onClick={() => setShown((s) => !s)}>
@@ -51,9 +70,14 @@ export default function UnsignedDrafts() {
         {!!list?.rows.length && <span className="ml-auto text-xs font-normal text-gray-500">oldest: {age(list.rows[0].ageDays)}</span>}
       </button>
       {error && <p className="px-4 pb-3 text-sm text-red-400">{error}</p>}
+      {done && <p className="px-4 pb-3 text-sm text-emerald-300">✓ {done}</p>}
       {shown && list && (
         <div className="border-t border-edge/60">
-          <p className="px-4 pt-3 text-xs text-gray-500">Filled in on site, waiting for the client&apos;s signature. The supervisor finishes and sends it from their own link{list.signLinks ? ", or you send it to the client to sign" : " - to read only here"}.</p>
+          {list.officeDrafts && !picking && (
+            <div className="px-4 pt-3"><button className="flex items-center gap-2 rounded-lg bg-brand-600 px-3 py-2 text-sm font-semibold text-white hover:bg-brand-500" onClick={() => { setDone(null); setEditing("new"); }} data-testid="office-new-docket"><Plus size={16} /> New variation docket</button>
+              <p className="mt-1 text-xs text-gray-500">Fill one in here for any job from today or the last 30 days - prepared in the office, no supervisor.</p></div>
+          )}
+          <p className="px-4 pt-3 text-xs text-gray-500">Filled in on site or in the office, waiting for the client&apos;s signature. The supervisor finishes and sends it from their own link{list.signLinks ? ", or you send it to the client to sign" : " - to read only here"}.</p>
           {list.signLinks && list.rows.length > 0 && !picking && (
             <div className="px-4 pt-2"><button className="flex items-center gap-2 rounded-lg border border-brand-500/50 px-3 py-2 text-sm font-semibold text-brand-200 hover:bg-panel2" onClick={() => setPicking(true)}><Link2 size={16} /> Send to client to sign</button></div>
           )}
@@ -73,6 +97,12 @@ export default function UnsignedDrafts() {
                   <button className="w-full px-4 py-3 text-left hover:bg-panel2/60" aria-expanded={openId === d.id} onClick={() => setOpenId((x) => (x === d.id ? null : d.id))}>
                     <Head d={d} />
                   </button>
+                  {d.office && list.officeDrafts && !picking && !withClient(d) && (
+                    <div className="-mt-1 flex gap-3 px-4 pb-3 text-sm">
+                      <button className="font-semibold text-brand-300 hover:underline" onClick={() => { setDone(null); setEditing(d.id); }}>Open and change</button>
+                      <button className="text-gray-400 hover:underline" onClick={() => discard(d)}>Discard</button>
+                    </div>
+                  )}
                   {d.signLink && <div className="px-4 pb-3 -mt-2"><SignLinkBadge s={d.signLink} cancelEndpoint={list.signLinks ? `/api/variations/sign-links/${d.signLink.requestId}/cancel` : null} onCancelled={reload} /></div>}
                   {openId === d.id && <ReadDraft id={d.id} />}
                 </li>
@@ -95,7 +125,7 @@ export default function UnsignedDrafts() {
 function Head({ d }: { d: OfficeDraftRowDTO }) {
   return (
     <span className="flex items-start gap-3">
-      <PenLine size={14} className="mt-1 shrink-0 text-amber-300" />
+      {d.office ? <Building2 size={14} className="mt-1 shrink-0 text-sky-300" /> : <PenLine size={14} className="mt-1 shrink-0 text-amber-300" />}
       <span className="min-w-0 flex-1 break-words">
         <span className="block text-sm font-semibold text-gray-100">{d.project}</span>
         <span className="block text-xs text-gray-400">{day(d.day)}{d.night ? " (night)" : ""} · {d.supervisor}{d.standIn ? " (hand-over)" : ""}</span>

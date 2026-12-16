@@ -27,7 +27,8 @@ import { matchesClaim, mp4DurationSec } from "./magic";
 import { getMediaStore, MediaStoreError, type MediaStore } from "./store";
 
 export type { MediaObject };
-export type Source = { siteLinkId?: string | null; attendanceId?: string | null; sessionId?: string | null; deviceId?: string | null; takenBy: string };
+// userId: an office login (variation docket photos from the office - the owner / the coordinator, 16 Dec 2026).
+export type Source = { siteLinkId?: string | null; attendanceId?: string | null; sessionId?: string | null; userId?: string | null; deviceId?: string | null; takenBy: string };
 // The row fields an area sets at the start (who / what it's for).
 export type OwnerFields = Partial<Pick<MediaObject, "jobId" | "phase" | "slot" | "checkKind" | "resourceId" | "faultId">>;
 export type Attached = { linkedId?: string | null; reply: Record<string, unknown> };
@@ -48,7 +49,7 @@ const OFF: Reply = { status: 404, body: { error: "Large uploads aren't switched 
 
 const sydneyMidnight = () => fromSydneyLocal(`${todaySydney()}T00:00`) ?? new Date(Date.now() - 24 * 3600_000);
 const sourceWhere = (s: Source) =>
-  s.siteLinkId ? { siteLinkId: s.siteLinkId } : s.attendanceId ? { attendanceId: s.attendanceId } : s.sessionId ? { sessionId: s.sessionId } : { id: "-none-" };
+  s.siteLinkId ? { siteLinkId: s.siteLinkId } : s.attendanceId ? { attendanceId: s.attendanceId } : s.sessionId ? { sessionId: s.sessionId } : s.userId ? { userId: s.userId } : { id: "-none-" };
 
 // One start at a time on this server: the row is made and the caps counted together, so a burst can't all slip under.
 // PS-046: the queue and the "being completed" set live on globalThis - every route bundle (the link's, the pre-start's)
@@ -134,7 +135,7 @@ export async function startUpload(party: Party, body: Record<string, unknown>): 
       data: {
         area: prep.area, kind: ask.kind, mime: ask.mime, bytes: ask.size, objectKey: objectKey(prep.area, ask.ext, now, randomBytes(16).toString("hex")),
         partCount: plan.partCount, siteLinkId: party.source.siteLinkId ?? null, attendanceId: party.source.attendanceId ?? null,
-        sessionId: party.source.sessionId ?? null, deviceId: party.source.deviceId ?? null, takenBy: party.source.takenBy.slice(0, 80),
+        sessionId: party.source.sessionId ?? null, userId: party.source.userId ?? null, deviceId: party.source.deviceId ?? null, takenBy: party.source.takenBy.slice(0, 80),
         sha256: ask.sha256, durationSec: ask.durationSec, ...prep.fields,
       },
     });

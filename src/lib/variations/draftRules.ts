@@ -217,8 +217,9 @@ export type OfficeDraftRowDTO = {
   // version + projectKey: for "Send to client to sign" (one project a link); signLink: its latest link, null = none
   id: string; version: number; projectKey: string; signLink: SignLinkStateDTO | null; project: string; day: string; night: boolean; supervisor: string; standIn: boolean; // standIn: started on a hand-over link
   savedBy: string; startedAt: string; savedAt: string; ageDays: number; summary: string;
+  office: boolean; // prepared in the office (16 Dec 2026) - the owner / coordinator open and change it; supervisor = "Prepared in the office by <name>"
 };
-export type OfficeDraftListDTO = { rows: OfficeDraftRowDTO[]; total: number; next: string | null; signLinks: boolean; signer?: string }; // signLinks: "Send to client to sign" is on
+export type OfficeDraftListDTO = { rows: OfficeDraftRowDTO[]; total: number; next: string | null; signLinks: boolean; signer?: string; officeDrafts?: boolean }; // officeDrafts: "New variation docket" in the office is on // signLinks: "Send to client to sign" is on
 export type OfficeDraftDTO = OfficeDraftRowDTO & Omit<DraftContent, "v" | "photoIds" | "replaces" | "tasks"> & {
   job: LinkJobDTO; jobCancelled: boolean; photos: number; replaces: string | null; hours: number; tasks: (DraftTask & { hoursCalc: number | null; edited: boolean })[];
 };

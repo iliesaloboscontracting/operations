@@ -361,6 +361,7 @@ export type OfficeRowDTO = {
 export type OfficeDetailDTO = OfficeRowDTO & {
   jobId: string; address: string | null; otherText: string | null; note: string | null; customerPosition: string | null;
   lobosName: string; lobosPosition: string | null; signedAt: string; draftStartedAt: string | null; draftStartedBy: string | null; jobNote: string | null; linkKind: string; replacesId: string | null;
+  officePreparedBy: string | null; // prepared in the office (16 Dec 2026): no supervisor - "Prepared in the office by <name>"
   // draftStartedAt: it came from a draft started on an earlier day than it was signed (14 Dec 2026) - else null. draftStartedBy:
   // who started it, when that isn't who signed (screen only). jobNote: its job was cancelled or merged since (screen only).
   corrections: { id: string; number: string }[]; // every docket that replaces this one, oldest first (VD-001)
