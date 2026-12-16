@@ -113,6 +113,10 @@ export const AUDIT_EXCEPTIONS = [
       { pkg: "zip-stream", maxSeverity: "moderate", via: ["archiver-utils"], effectsWithin: [], nodes: [/^node_modules\/zip-stream$/] },
       { pkg: "archiver", maxSeverity: "moderate", via: ["archiver-utils", "readdir-glob", "zip-stream"], effectsWithin: ["exceljs"], nodes: [/^node_modules\/archiver$/] },
       { pkg: "rimraf", maxSeverity: "moderate", via: ["glob"], effectsWithin: [], nodes: [/^node_modules\/fstream\/node_modules\/rimraf$/] },
+      // GHSA-rfgr-cjwv-66j6 (semver ReDoS in range parsing): added 16 Dec 2026, Ilies accepted ("yes accept semver exception").
+      // Production path only next -> sharp -> semver 7.8.5 (sharp compares its own fixed libvips version strings; the image
+      // optimiser is refused in middleware). Nothing user-supplied reaches semver. Pinned to that one install path.
+      { pkg: "semver", maxSeverity: "moderate", ghsa: { "GHSA-rfgr-cjwv-66j6": "moderate" }, effectsWithin: [], nodes: [/^node_modules\/semver$/] },
     ],
   },
 ];

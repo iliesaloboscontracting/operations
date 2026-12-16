@@ -57,6 +57,20 @@ event named, or as soon as the reason stops being true - whichever comes first.
 - **Accepted by:** Ilies (owner), 9 Dec 2026: "approve, do it" (override unzipper to the fixed version, accept the glob
   advisory). Same expiry and end conditions as EX-001.
 
+### EX-001 addition, 16 Dec 2026 - semver GHSA-rfgr-cjwv-66j6
+
+- **What:** a new moderate advisory turned the gated audit red: semver 6.0.0 - 6.3.1 || 7.0.0 - 7.8.5, "Regular Expression
+  Denial of Service (ReDoS) in range parsing" (GHSA-rfgr-cjwv-66j6). In production it comes in only through next 15.5.29
+  -> sharp 0.35.5 -> semver 7.8.5 (`node_modules/semver`); the other copies are dev-only (eslint-config-next and its
+  plugins), outside the gated `--omit=dev` audit. No package or lockfile change on the release that raised it.
+- **Why accepted:** security review (lobos-security-assurance, 16 Dec 2026, VSL review): sharp only compares its own
+  fixed libvips version strings at load; the Next image optimiser (`/_next/image`) is refused in middleware; Operations
+  never calls semver and no user-supplied or remote string reaches a semver range parser.
+- **Accepted by:** Ilies (owner), 16 Dec 2026: "yes accept semver exception". Same expiry and end conditions as EX-001,
+  and it ends at once if Operations calls semver directly, turns the image optimiser on, or passes any outside string to
+  a version comparison. Meanwhile: pin a fixed semver with an npm `overrides` entry (or take the next / sharp release
+  that carries it) as a small separate change.
+
 ## EX-002 - the owner may approve Operations AI's admin-kind change proposals (SEC-008, accepted 28 Oct 2026)
 
 - **What:** `SAME_PERSON` (`lib/samePerson.ts`) pairs the owner's login with the Building Agent's, so neither
