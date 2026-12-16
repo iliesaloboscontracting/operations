@@ -30,7 +30,8 @@ export async function remindUnsignedDrafts(now = new Date(), force = false): Pro
   g.__variationReminderBusy = true;
   g.__variationReminderAt = now.getTime();
   try {
-    const due = { status: "OPEN", remindedAt: null, savedAt: { lte: new Date(now.getTime() - REMIND_AFTER_MS) } };
+    // Never an office draft (16 Dec 2026: no supervisor - it's the office's; draftWhere refuses it too).
+    const due = { status: "OPEN", officeUserId: null, remindedAt: null, savedAt: { lte: new Date(now.getTime() - REMIND_AFTER_MS) } };
     if (!(await prisma.variationDraft.count({ where: due }))) return none;
 
     const found = new Map<string, { id: string; version: number; projectName: string; day: string }>();

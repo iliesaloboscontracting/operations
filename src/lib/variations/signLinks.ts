@@ -37,7 +37,7 @@ import { alertSigned, dayStart } from "./store";
 import { liveItemFor } from "./signLinkLock";
 import {
   ALREADY_ON_LINK, CLIENT_DECLARATION, CLIENT_TOO_FAST, LINK_GONE, LINK_NOT_VALID, ONE_PROJECT, SENDER_DAY_FULL, SIGN_LINKS_OFF, SIGN_LINK_LIMITS,
-  buildSnapshot, clientDocket, closedPage, declinedAlert, itemState, linkExpiry, parseCancel, parseClient, parseSend, projectKeyOf,
+  buildSnapshot, clientDocket, clientLobosLine, isOfficeSend, closedPage, declinedAlert, itemState, linkExpiry, parseCancel, parseClient, parseSend, projectKeyOf,
   readSnapshot, requestState, signLinksOn, snapshotJson, type ClientPageDTO, type SentLinkDTO, type Snapshot,
 } from "./signLinkRules";
 
@@ -90,7 +90,7 @@ async function create(sender: Sender, load: (id: string) => Promise<Draft | null
     if (d.version !== want.version) return { error: DRAFT_CHANGED, status: 409, conflict: true };
     const job = await draftJob(d);
     const label = `${linkLabel(job.projectName, "Job")} (${dayText(job.day)})`;
-    const snap = buildSnapshot(readDraft(d.content), { id: job.id, projectId: job.projectId, day: job.day, night: job.night, projectName: job.projectName, jobNo: job.jobNo, address: job.address, client: job.client }, d.personName);
+    const snap = buildSnapshot(readDraft(d.content), { id: job.id, projectId: job.projectId, day: job.day, night: job.night, projectName: job.projectName, jobNo: job.jobNo, address: job.address, client: job.client }, d.personName, undefined, !!d.officeUserId);
     if ("error" in snap) return { error: `${label}: ${snap.error}`, status: 400 };
     // VD-001: a correction only of a docket the same person sent - the person the docket will be under.
     if (snap.replaces !== null) {
@@ -208,7 +208,7 @@ export async function clientPage(secret: unknown, now = new Date(), tooFast?: To
   return {
     page: {
       state: "OPEN", message: null, project: head.job.projectName, jobNo: head.job.jobNo, address: head.job.address, client: head.job.client,
-      lobos: q.lobosName ? { name: linkLabel(q.lobosName, "Lobos Contracting"), position: q.lobosPosition } : null, expiresAt: q.expiresAt.toISOString(),
+      lobos: clientLobosLine(q), expiresAt: q.expiresAt.toISOString(),
       declaration: CLIENT_DECLARATION, dockets,
     },
   };
@@ -257,7 +257,7 @@ export async function clientAct(secret: unknown, body: Record<string, unknown>, 
   if (q.lobosSha256 && client.sha256 === q.lobosSha256) return { error: "Your signature can't be the same picture as the Lobos one - sign it yourself.", status: 400 };
   const made = await serial(async (): Promise<{ id: string; number: number } | Fail> => {
     const lobos = await prisma.variationSignRequest.findUnique({ where: { id: q.id }, select: { lobosPng: true, lobosBytes: true, lobosSha256: true } });
-    const draft = await prisma.variationDraft.findUnique({ where: { id: item.draftId }, select: { id: true, status: true, version: true, siteLinkId: true, linkKind: true, resourceId: true } });
+    const draft = await prisma.variationDraft.findUnique({ where: { id: item.draftId }, select: { id: true, status: true, version: true, siteLinkId: true, linkKind: true, resourceId: true, officeUserId: true, officeUserName: true } });
     if (!lobos || !draft || draft.status !== "OPEN" || draft.version !== item.draftVersion) return { error: "This docket can't be signed on this link any more - ask Lobos Contracting for a new link.", status: 409 };
     const replaced = snap.replaces !== null ? await prisma.variationDocket.findUnique({ where: { number: snap.replaces }, select: { id: true } }) : null;
     try {
@@ -277,10 +277,12 @@ export async function clientAct(secret: unknown, body: Record<string, unknown>, 
               projectName: snap.job.projectName.slice(0, 200), jobNo: snap.job.jobNo, address: snap.job.address, client: snap.job.client,
               ticks: JSON.stringify(snap.ticks), otherText: snap.otherText, note: snap.note, photoIds: JSON.stringify(snap.photoIds),
               // An office send: the office user is the Lobos person on the docket, with no Lobos signature.
-              customerName: a.name, customerPosition: a.position, lobosName: (q.lobosName ?? q.createdByName).slice(0, 80), lobosPosition: q.lobosName ? q.lobosPosition : null,
+              customerName: a.name, customerPosition: a.position, lobosName: (q.lobosName ?? q.createdByName).slice(0, 80), lobosPosition: isOfficeSend(q) ? null : q.lobosPosition,
               signedAt: now, replacesId: replaced?.id ?? null,
               siteLinkId: q.createdLinkId ?? draft.siteLinkId, linkKind: q.createdLinkKind ?? draft.linkKind,
-              resourceId: q.createdKind === "LINK" ? q.createdById : draft.resourceId, createdAt: now,
+              // An office draft (16 Dec 2026): no supervisor - no person on the docket, "Prepared in the office by <name>".
+              resourceId: q.createdKind === "LINK" ? q.createdById : draft.officeUserId ? null : draft.resourceId, createdAt: now,
+              officePreparedBy: draft.officeUserId ? (draft.officeUserName ?? "the office").slice(0, 80) : null,
               tasks: { create: snap.tasks.map((t) => ({ n: t.n, description: t.description, men: t.men, start: t.start, finish: t.finish, hours: t.hours, hoursCalc: t.hoursCalc })) },
               items: { create: snap.items.map((x) => ({ n: x.n, quantity: x.quantity, unit: x.unit, type: x.type, comment: x.comment })) },
               signatures: {

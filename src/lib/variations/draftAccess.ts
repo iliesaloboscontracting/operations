@@ -10,6 +10,8 @@
 //                      that link could open it too, so it never shows the stand-in's own drafts - from their supervisor
 //                      link, VDR-001 - or from other sites).
 //   DRIVER, POSTER, OFFICE, the yard -> never (resolveVariationLink). Anything else is a 404.
+//   An office draft (officeUserId set - Ilies, 16 Dec 2026: "no supervisors. come from office (alex r)") -> never, on any
+//   link: every answer here carries officeUserId null, and its person / link columns are "office:<id>", which no link has.
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../prisma";
 import type { Tx } from "../history/store";
@@ -50,6 +52,10 @@ async function withSupervisorLink(ids: string[], now: Date): Promise<string[]> {
 }
 
 export async function draftWhere(link: ResolvedLink, now = new Date()): Promise<Prisma.VariationDraftWhereInput> {
+  return { AND: [NOT_OFFICE, await linkDrafts(link, now)] };
+}
+export const NOT_OFFICE: Prisma.VariationDraftWhereInput = { officeUserId: null };
+async function linkDrafts(link: ResolvedLink, now: Date): Promise<Prisma.VariationDraftWhereInput> {
   const me = link.person.id;
   if (!me) return { id: "-" };
   if (link.kind === "HANDOVER") {

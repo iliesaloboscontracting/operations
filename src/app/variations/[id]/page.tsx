@@ -80,6 +80,8 @@ export default function VariationDocketPage({ params: paramsP }: { params: Promi
                 <tr><th className={th}>Project name / #</th><td className={td} colSpan={3}>{d.project}{d.jobNo ? ` / ${d.jobNo}` : ""}</td></tr>
                 <tr><th className={th}>Address</th><td className={td} colSpan={3}>{d.address || ""}</td></tr>
                 <tr><th className={th}>Client</th><td className={td} colSpan={3}>{d.client || ""}</td></tr>
+                {/* Prepared in the office (Ilies, 16 Dec 2026: "no supervisors. come from office (alex r)"). Printed. */}
+                {d.officePreparedBy && <tr data-testid="office-prepared"><th className={th}>Prepared by</th><td className={td} colSpan={3}>Prepared in the office by {d.officePreparedBy}</td></tr>}
               </tbody>
             </table>
           </section>
