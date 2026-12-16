@@ -14,6 +14,7 @@ import { dayStart, linkJob, variationJobs } from "./store";
 import { serial } from "./serial";
 import { tellOwnerManyDrafts } from "./draftWatch";
 import { OLD_PAGE, signedMark } from "./signedMark";
+import { signLinkStates } from "./signLinkLock";
 
 type Saved = { draft: DraftSavedDTO };
 const NO: DraftFail = { error: "This link can't keep variation dockets.", status: 403 };
@@ -113,12 +114,13 @@ export async function openDraft(link: ResolvedLink, id: string, now = new Date()
   const d = await findDraft(link, id, now);
   if (!d) return { error: DRAFT_GONE, status: 404 };
   if (d.status !== "OPEN") return closedReason(d);
-  const [job, allowed] = await Promise.all([draftJob(d), variationJobs(link, now)]);
+  const [job, allowed, links] = await Promise.all([draftJob(d), variationJobs(link, now), signLinkStates([d.id], now)]);
   return {
     draft: {
       id: d.id, version: d.version, savedAt: d.savedAt.toISOString(), startedAt: d.createdAt.toISOString(),
       job: linkJob(job), jobLocked: !allowed.some((j) => j.id === job.id), jobCancelled: !!job.cancelled,
       startedBy: d.resourceId === link.person.id ? null : personLabel(d.personName), content: readDraft(d.content),
+      signLink: links.get(d.id) ?? null,
     },
   };
 }

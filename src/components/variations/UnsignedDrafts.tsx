@@ -5,7 +5,8 @@
 // own link. The owner and the coordinator only (the page shows it to them; the API refuses everyone else). No prices, no
 // photos. What's written was typed on a site phone - shown as words, nothing more.
 import { useCallback, useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, PenLine } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Link2, PenLine } from "lucide-react";
+import { SignLinkBadge, SignLinkSend } from "@/components/variations/SignLinkSend";
 import { apiFetch, serverErrorMessage } from "@/lib/apiFetch";
 import { hoursText, itemQty, tickLabel } from "@/lib/variations/rules";
 import { JOB_CANCELLED, type OfficeDraftDTO, type OfficeDraftListDTO, type OfficeDraftRowDTO } from "@/lib/variations/draftRules";
@@ -20,6 +21,9 @@ export default function UnsignedDrafts() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // "Send to client to sign" from the office (Ilies, 16 Dec 2026: "myself and alex") - tick drafts of one project, sign, link.
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
 
   const load = useCallback(async (after: string | null) => {
     setBusy(true); setError(null);
@@ -33,6 +37,12 @@ export default function UnsignedDrafts() {
 
   if (!list && !error) return null;
   const Arrow = shown ? ChevronDown : ChevronRight;
+  const rows = list?.rows ?? [];
+  const withClient = (d: OfficeDraftRowDTO) => d.signLink?.state === "WITH_CLIENT";
+  const pickedRows = rows.filter((r) => picked.includes(r.id));
+  const key = pickedRows[0]?.projectKey ?? null;
+  const stopPicking = () => { setPicking(false); setPicked([]); };
+  const reload = () => { stopPicking(); setOpenId(null); load(null); };
   return (
     <section id="unsigned-drafts" className="mb-4 overflow-hidden rounded-xl border border-edge bg-panel">
       <button className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-semibold text-gray-100 hover:bg-panel2/60" aria-expanded={shown} onClick={() => setShown((s) => !s)}>
@@ -43,18 +53,37 @@ export default function UnsignedDrafts() {
       {error && <p className="px-4 pb-3 text-sm text-red-400">{error}</p>}
       {shown && list && (
         <div className="border-t border-edge/60">
-          <p className="px-4 pt-3 text-xs text-gray-500">Filled in on site, waiting for the client&apos;s signature. To read only - the supervisor finishes and sends it from their own link.</p>
+          <p className="px-4 pt-3 text-xs text-gray-500">Filled in on site, waiting for the client&apos;s signature. The supervisor finishes and sends it from their own link{list.signLinks ? ", or you send it to the client to sign" : " - to read only here"}.</p>
+          {list.signLinks && list.rows.length > 0 && !picking && (
+            <div className="px-4 pt-2"><button className="flex items-center gap-2 rounded-lg border border-brand-500/50 px-3 py-2 text-sm font-semibold text-brand-200 hover:bg-panel2" onClick={() => setPicking(true)}><Link2 size={16} /> Send to client to sign</button></div>
+          )}
+          {picking && <p className="mx-4 mt-2 rounded-lg bg-brand-600/10 px-3 py-2 text-xs text-brand-200">Tick the dockets for one project, then make the link below - no Lobos signature from the office.</p>}
           {list.rows.length === 0 ? <p className="px-4 py-3 text-sm text-gray-500">None - every docket started has been signed or discarded.</p> : (
             <ul className="mt-2 divide-y divide-edge/60">
               {list.rows.map((d) => (
                 <li key={d.id}>
+                  {picking && (
+                    <button type="button" aria-pressed={picked.includes(d.id)} disabled={withClient(d) || (!!key && key !== d.projectKey)}
+                      onClick={() => setPicked((xs) => (xs.includes(d.id) ? xs.filter((x) => x !== d.id) : [...xs, d.id]))}
+                      className="flex w-full items-center gap-2 px-4 pt-3 text-left text-xs text-gray-200 disabled:opacity-40">
+                      <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border ${picked.includes(d.id) ? "border-brand-400 bg-brand-500 text-white" : "border-gray-500"}`}>{picked.includes(d.id) && <Check size={14} />}</span>
+                      {withClient(d) ? "Already with the client" : key && key !== d.projectKey ? "Another project" : "Put on the link"}
+                    </button>
+                  )}
                   <button className="w-full px-4 py-3 text-left hover:bg-panel2/60" aria-expanded={openId === d.id} onClick={() => setOpenId((x) => (x === d.id ? null : d.id))}>
                     <Head d={d} />
                   </button>
+                  {d.signLink && <div className="px-4 pb-3 -mt-2"><SignLinkBadge s={d.signLink} cancelEndpoint={list.signLinks ? `/api/variations/sign-links/${d.signLink.requestId}/cancel` : null} onCancelled={reload} /></div>}
                   {openId === d.id && <ReadDraft id={d.id} />}
                 </li>
               ))}
             </ul>
+          )}
+          {picking && (
+            <div className="border-t border-edge/60 p-4">
+              <SignLinkSend endpoint="/api/variations/sign-links" picks={pickedRows.map((r) => ({ id: r.id, version: r.version, label: `${r.project} - ${day(r.day)} (${r.supervisor})` }))}
+                signer={list.signer ?? "You"} office defaultPosition="" onClose={stopPicking} onDone={reload} />
+            </div>
           )}
           {list.next && <button className="w-full border-t border-edge/60 px-4 py-3 text-sm text-brand-300 hover:underline disabled:opacity-50" disabled={busy} onClick={() => load(list.next)}>Show more ({list.total - list.rows.length})</button>}
         </div>

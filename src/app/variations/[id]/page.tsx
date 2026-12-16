@@ -145,8 +145,24 @@ export default function VariationDocketPage({ params: paramsP }: { params: Promi
 
           <section className="vd-block mb-4 grid grid-cols-2 gap-4">
             <SignOff title="Customer sign-off" name={d.customerName} position={d.customerPosition} date={sydDay(d.signedAt)} img={d.signatures.customer ? `${base}/signature/customer` : null} hidden={d.filesHidden} />
-            <SignOff title="Lobos sign-off" name={d.lobosName} position={d.lobosPosition} date={sydDay(d.signedAt)} img={d.signatures.lobos ? `${base}/signature/lobos` : null} hidden={d.filesHidden} />
+            {d.remote?.noLobosSignature
+              ? <OfficeSent name={d.remote.sentBy} date={sydDay(d.remote.lobosSignedAt)} />
+              : <SignOff title="Lobos sign-off" name={d.lobosName} position={d.lobosPosition} date={sydDay(d.remote ? d.remote.lobosSignedAt : d.signedAt)} img={d.signatures.lobos ? `${base}/signature/lobos` : null} hidden={d.filesHidden} />}
           </section>
+
+          {/* Signed by the client on a "Send to client to sign" link (Ilies, 16 Dec 2026). Printed. */}
+          {d.remote && (
+            <p className="vd-block mb-4 text-sm" data-testid="vsign-record">
+              <span className="font-semibold">Client signed remotely by link on {when(d.remote.clientSignedAt)}.</span>{" "}
+              {d.remote.noLobosSignature
+                ? <span data-testid="vsign-office-sent">Sent from the office by {d.remote.sentBy} on {when(d.remote.lobosSignedAt)} - no Lobos signature.</span>
+                : <>Signed for Lobos by {d.remote.lobosName}{d.remote.lobosPosition ? ` (${d.remote.lobosPosition})` : ""}
+                  {d.remote.lobosWhere === "OFFICE" ? " in the office" : " on site"} on {when(d.remote.lobosSignedAt)}, before the link was sent.</>}
+              {d.photoIds.length > 0 && !d.remote.photosShown ? " The photos were not shown to the client." : ""}
+              {d.remote.supervisor ? <><br />Supervisor on site: {d.remote.supervisor}.</> : null}
+              {d.remote.sameIp ? <><br /><span data-testid="vsign-same-ip">Signed from the same internet address that made the link.</span></> : null}
+            </p>
+          )}
 
           {/* Started as a draft on an earlier day, signed later (Ilies, 14 Dec 2026; the words: VDR-005). */}
           {d.draftStartedAt && <p className="vd-block mb-4 text-sm"><span className="font-semibold">Draft started {sydDay(d.draftStartedAt)}, signed {sydDay(d.signedAt)}.</span></p>}
@@ -159,7 +175,9 @@ export default function VariationDocketPage({ params: paramsP }: { params: Promi
         <aside className="w-full shrink-0 space-y-3 lg:w-72">
           <StatusPanel d={d} onChanged={load} />
           <div className="rounded-xl border border-edge bg-panel p-4 text-xs text-gray-400">
-            <p>Sent {when(d.signedAt)} from {d.linkKind === "HANDOVER" ? "a hand-over link" : "the supervisor's link"} by {d.lobosName}.</p>
+            {d.remote
+              ? <p>Sent to the client to sign by {d.remote.sentBy}{d.remote.lobosWhere === "OFFICE" ? " (office)" : ""}; the client signed it by link {when(d.remote.clientSignedAt)}.</p>
+              : <p>Sent {when(d.signedAt)} from {d.linkKind === "HANDOVER" ? "a hand-over link" : "the supervisor's link"} by {d.lobosName}.</p>}
             {/* On the screen only, never printed (VDR-005, VDR-007). */}
             {d.draftStartedBy && <p className="mt-1">The draft was started by {d.draftStartedBy}.</p>}
             {d.jobNote && <p className="mt-1 text-amber-300">{d.jobNote}</p>}
@@ -174,6 +192,17 @@ export default function VariationDocketPage({ params: paramsP }: { params: Promi
         </aside>
       </div>
     </div>
+    </div>
+  );
+}
+
+// An office send (Ilies, 16 Dec 2026: "no signature require from office"): the Lobos box says who sent it, no signature.
+function OfficeSent({ name, date }: { name: string; date: string }) {
+  return (
+    <div className="border border-gray-400 p-2" data-testid="vsign-office-box">
+      <div className="mb-1 text-xs font-bold uppercase tracking-wide text-gray-700">Lobos</div>
+      <p className="text-sm">Sent from the office by {name} - no Lobos signature</p>
+      <dl className="mt-1 grid grid-cols-[5rem_1fr] gap-y-1 text-sm"><dt className="text-gray-600">Date</dt><dd>{date}</dd></dl>
     </div>
   );
 }

@@ -209,6 +209,22 @@ export function readDocTicket(ticket: unknown, now = Date.now()): { kind: "F" | 
   if (k !== "SD" || (kind !== "F" && kind !== "T") || !fileId || !linkId || !Number.isFinite(e)) return null;
   return e >= now && e - now <= DOC_TICKET_MAX_MS ? { kind, fileId, linkId } : null;
 }
+// --- a client's variation docket photo (Ilies, 16 Dec 2026: "Send to client to sign", photos "an option") ------------
+// The client's page gets one ticket per photo: bound to that link's request, that docket on it and that photo, 10
+// minutes. /api/site/vsign/photo/<ticket> re-checks everything (the link still open, photos ticked, the photo in that
+// docket's snapshot) - the ticket only says which. The link's secret is never in the address.
+export function makeVSignPhotoTicket(requestId: string, itemId: string, mediaId: string, now = Date.now()) {
+  return sign(`VS|${requestId}|${itemId}|${mediaId}|${now + DOC_TICKET_MS}`);
+}
+export function readVSignPhotoTicket(ticket: unknown, now = Date.now()): { requestId: string; itemId: string; mediaId: string } | null {
+  const p = unsign(ticket);
+  if (!p) return null;
+  const [k, requestId, itemId, mediaId, exp] = p.split("|");
+  const e = Number(exp);
+  const id = (s: string | undefined) => !!s && /^[a-z0-9]{10,40}$/.test(s);
+  if (k !== "VS" || !id(requestId) || !id(itemId) || !id(mediaId) || !Number.isFinite(e)) return null;
+  return e >= now && e - now <= DOC_TICKET_MAX_MS ? { requestId, itemId, mediaId } : null;
+}
 // --- which jobs are open for sign-in -----------------------------------------
 // Today's running jobs, plus last night's night shift (crew sign out after
 // midnight). Stood-down / inactive / completed jobs don't take sign-ins.

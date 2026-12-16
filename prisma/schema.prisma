@@ -3241,6 +3241,69 @@ model VariationDraft {
   @@index([status, createdAt])
 }
 
+// "Send to client to sign" (Ilies, 16 Dec 2026: "send them a link they click on ... they sign and the links closes"; "from
+// the office as well. myself and alex"). One link for one client + project, holding one or more OPEN drafts. Whoever sends
+// signs for Lobos first (a supervisor on their link, or the owner / coordinator in the office) - that signature is kept
+// here, never on a draft. Only the secret's sha256 is stored; 7 days. Never deleted: a link is only ever marked closed or
+// cancelled (lib/variations/signLinks*.ts).
+model VariationSignRequest {
+  id               String                     @id @default(cuid())
+  tokenHash        String                     @unique
+  projectKey       String // the project's id, or "JOB:<job id>" for a board job with no project - one project per link
+  projectId        String?
+  projectName      String
+  createdKind      String // LINK (a supervisor / hand-over link) | OFFICE (the owner or the coordinator)
+  createdById      String // LINK: the link's person (resource id); OFFICE: the user id
+  createdByName    String
+  createdLinkId    String? // LINK: the site link it was sent from
+  createdLinkKind  String? // LINK: SUPERVISOR | HANDOVER
+  createdIp        String? // VSL-005: the sender's cf-connecting-ip when the link was made (information only)
+  // Who signed for Lobos (a phone send). An office send has no Lobos signature (Ilies, 16 Dec 2026: "no signature require
+  // from office") - these are null and the office user is createdById / createdByName.
+  lobosName        String?
+  lobosPosition    String?
+  lobosPng         Bytes? // the Lobos signature (checked PNG) - one for every docket on the link
+  lobosBytes       Int?
+  lobosSha256      String?
+  includePhotos    Boolean                    @default(false)
+  createdAt        DateTime                   @default(now())
+  expiresAt        DateTime
+  closedAt         DateTime? // every docket on it signed or declined
+  cancelledAt      DateTime?
+  cancelledById    String?
+  cancelledByName  String?
+  cancelReason     String?
+  items            VariationSignRequestItem[]
+
+  @@index([createdKind, createdById, createdAt])
+  @@index([projectKey, createdAt])
+}
+
+model VariationSignRequestItem {
+  id               String               @id @default(cuid())
+  requestId        String
+  request          VariationSignRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  n                Int // 1, 2, 3 ... on the link (what the client's page calls it - never an id)
+  draftId          String
+  draftVersion     Int // the draft's version once it was put on the link (the link claims it)
+  snapshot         String // JSON: exactly what the client is shown and signs (signLinkRules.ts Snapshot)
+  snapshotSha256   String
+  clientName       String?
+  clientPosition   String?
+  clientPng        Bytes?
+  clientBytes      Int?
+  clientSha256     String?
+  signedAt         DateTime?
+  declinedAt       DateTime?
+  declineReason    String?
+  ip               String? // cf-connecting-ip of the client's sign / decline
+  docketId         String?              @unique // the docket the client's signature made
+  createdAt        DateTime             @default(now())
+
+  @@unique([requestId, n])
+  @@index([draftId, createdAt])
+}
+
 // Site documents (Ilies approved 25 Nov 2026: "yes build it, deploy once it passes") - src/lib/siteDocs/. Everything
 // runs on the supervisor's link (SUPERVISOR, or a HANDOVER link on its own job): plans & drawings (read only), the
 // SWMS with crew sign-on, the daily pre-start meeting, the weekly toolbox talk and the incident report. Crew sign on

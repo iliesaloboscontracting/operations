@@ -12,6 +12,18 @@ import { Prisma } from "@prisma/client";
 // page loading and the request landing (P2025 "record not found").
 //
 // Usage: export const PATCH = withErrorHandling(async (req, { params }) => { ... });
+// The path as it goes in the log: every secret in an address is masked - a site link's token, a sign-in code, and
+// (VSL-002, Ilies approved 16 Dec 2026) the client's "Send to client to sign" secret, its photo ticket and the incident
+// "Get it signed" secret.
+export function logPath(pathname: string): string {
+  return pathname
+    .replace(/^\/api\/site\/vsign\/photo\/[^/]+/, "/api/site/vsign/photo/[ticket]")
+    .replace(/^\/api\/site\/vsign\/(?!photo\/\[ticket\])[^/]+/, "/api/site/vsign/[secret]")
+    .replace(/^\/api\/site\/sign\/[^/]+/, "/api/site/sign/[secret]")
+    .replace(/^\/api\/site\/(?!in\/|vsign\/|sign\/)[^/]+/, "/api/site/[link]")
+    .replace(/^\/api\/site\/in\/[^/]+/, "/api/site/in/[code]");
+}
+
 export function withErrorHandling<Ctx = unknown>(
   handler: (req: NextRequest, ctx: Ctx) => Promise<NextResponse>
 ) {
@@ -40,7 +52,7 @@ export function withErrorHandling<Ctx = unknown>(
         }
       }
       // eslint-disable-next-line no-console
-      console.error(`[api] ${req.method} ${req.nextUrl.pathname.replace(/^\/api\/site\/(?!in\/)[^/]+/, "/api/site/[link]").replace(/^\/api\/site\/in\/[^/]+/, "/api/site/in/[code]")} failed:`, err);
+      console.error(`[api] ${req.method} ${logPath(req.nextUrl.pathname)} failed:`, err);
       return NextResponse.json({ error: "Something went wrong. Try again." }, { status: 500 });
     }
   };

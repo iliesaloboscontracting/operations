@@ -14,6 +14,7 @@ import { assertNoMoney } from "../moneyGuard";
 import { linkLabel, stripMoney } from "../dailyLog/money";
 import { WASTE_CLASSES } from "../activityCodes";
 import type { DraftListDTO } from "./draftRules";
+import type { RemoteSignDTO } from "./signLinkRules";
 
 // Kill switch: VARIATION_DOCKETS=off turns off the link side (the tile, the link routes and their photo uploads - 503)
 // and the phone alerts. The office still reads, prints and prices the dockets already sent (/variations and
@@ -345,6 +346,7 @@ export type LinkViewDTO = {
   media: { on: true; kinds: readonly string[]; photoMaxBytes: number } | { on: false };
   limits: { tasks: number; items: number; photos: number };
   itemMode: ItemMode; // LOADS = "How many loads" + "Material type" (28 Nov 2026); DETAILED = the old quantity + unit rows
+  signLinks: boolean; // "Send to client to sign" is on (16 Dec 2026, signLinkRules.ts)
 };
 // The money guard for everything a link gets back - no dollar figure anywhere in it.
 export const linkSafe = (x: unknown) => assertNoMoney(JSON.stringify(x));
@@ -369,4 +371,5 @@ export type OfficeDetailDTO = OfficeRowDTO & {
   filesHidden: boolean; // VD-002: the Building Agent login - "Signature hidden", no photos
   history: { status: string; label: string; from: string; note: string | null; by: string; at: string }[];
   canSetStatus: boolean;
+  remote: RemoteSignDTO | null; // signed by the client on a "Send to client to sign" link (16 Dec 2026) - else null
 };

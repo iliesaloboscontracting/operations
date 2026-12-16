@@ -25,6 +25,8 @@ import { formKeyOf, startedEarlier } from "./draftRules";
 import { closedReason, draftForSend, draftList, draftPhotoProblem, jobForDraft, jobNote, sentWithKey } from "./draftAccess";
 import { SIGNED_CHANGED, signedMark } from "./signedMark";
 import { serial } from "./serial";
+import { signLinksOn, type RemoteSignDTO } from "./signLinkRules";
+import { liveItemFor } from "./signLinkLock";
 import { IDENTICAL_SIGNATURES, identicalSignatures, parseSignature } from "./signature";
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
@@ -118,6 +120,7 @@ export async function linkView(link: ResolvedLink, now = new Date()): Promise<Li
     media: mediaOn() ? { on: true, kinds: ["PHOTO"], photoMaxBytes: MEDIA_LIMITS.photoMaxBytes } : { on: false },
     limits: { tasks: LIMITS.tasks, items: LIMITS.items, photos: LIMITS.photos },
     itemMode: variationItemMode(),
+    signLinks: signLinksOn(),
   };
 }
 
@@ -200,7 +203,8 @@ export async function sendDocket(link: ResolvedLink, body: Record<string, unknow
           if (formKey) await tx.variationDocketForm.create({ data: { formKey, docketId: docket.id } });
           // A save of this very form that got in while it was being sent (VDR-003): that draft is this docket too.
           const stray = formKey ? await tx.variationDraft.findFirst({ where: { formKey, status: "OPEN", resourceId: link.person.id!, id: { not: draft?.id ?? "-" } }, select: { id: true, version: true } }) : null;
-          if (stray) await tx.variationDraft.updateMany({
+          // VSL-004 (Ilies approved 16 Dec 2026): never a draft that is with the client on a live link - it stays for the client.
+          if (stray && !(await liveItemFor(stray.id, now, tx))) await tx.variationDraft.updateMany({
             where: { id: stray.id, status: "OPEN", version: stray.version },
             data: { status: "SENT", docketId: draft ? null : docket.id, closedAt: now, version: { increment: 1 }, savedById: link.person.id!, savedBy: link.person.name.slice(0, 80), savedLinkId: link.id },
           });
@@ -284,11 +288,18 @@ async function correctionsOf(ids: string[]): Promise<Map<string, { id: string; n
 }
 
 type Row = { id: string; number: number; day: string; projectId: string | null; projectName: string; jobNo: string | null; client: string | null; ticks: string; lobosName: string; customerName: string; createdAt: Date; replacesId: string | null; photoIds: string; tasks: { hours: number | null }[]; _count: { items: number } };
-function officeRow(r: Row, status: Status, repl: Map<string, string>, by: Map<string, { id: string; number: string }[]>): OfficeRowDTO {
+// Dockets sent to the client from the office (no Lobos signature - Ilies, 16 Dec 2026: "no signature require from office").
+async function officeSentOf(ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const rows = await prisma.variationSignRequestItem.findMany({ where: { docketId: { in: ids }, request: { lobosName: null } }, select: { docketId: true } });
+  return new Set(rows.map((x) => x.docketId!));
+}
+export const officeSentWords = (name: string) => `Sent from the office by ${name} - no Lobos signature`;
+function officeRow(r: Row, status: Status, repl: Map<string, string>, by: Map<string, { id: string; number: string }[]>, office: Set<string> = new Set()): OfficeRowDTO {
   const fixes = by.get(r.id) ?? [];
   return {
     id: r.id, number: docketNo(r.number), day: r.day, projectId: r.projectId ?? "", project: r.projectName, jobNo: r.jobNo, client: r.client,
-    ticks: jsonList(r.ticks), supervisor: r.lobosName, customerName: r.customerName, sentAt: r.createdAt.toISOString(),
+    ticks: jsonList(r.ticks), supervisor: office.has(r.id) ? officeSentWords(r.lobosName) : r.lobosName, customerName: r.customerName, sentAt: r.createdAt.toISOString(),
     status, statusLabel: STATUS_LABEL[status], replaces: r.replacesId ? repl.get(r.replacesId) ?? null : null, replacedBy: fixes.length ? fixes.map((x) => x.number).join(", ") : null,
     tasks: r.tasks.length, items: r._count.items, photos: jsonList(r.photoIds).length, hours: totalHours(r.tasks),
   };
@@ -305,12 +316,13 @@ export async function officeList(f: { projectId?: string; status?: string }) {
     orderBy: { number: "desc" }, take: LIST_MAX, select: OFFICE_ROW,
   });
   const rowIds = rows.map((r) => r.id);
-  const [st, repl, by, projects] = await Promise.all([
+  const [st, repl, by, projects, office] = await Promise.all([
     status ? Promise.resolve(new Map(rowIds.map((id) => [id, status] as const))) : statusesOf(rowIds), numbersOf(rows.map((r) => r.replacesId)), correctionsOf(rowIds),
     prisma.variationDocket.findMany({ where: { projectId: { not: null } }, distinct: ["projectId"], select: { projectId: true, projectName: true }, orderBy: { projectName: "asc" } }),
+    officeSentOf(rowIds),
   ]);
   return {
-    rows: rows.map((r) => officeRow(r, st.get(r.id) ?? "TO_PRICE", repl, by)),
+    rows: rows.map((r) => officeRow(r, st.get(r.id) ?? "TO_PRICE", repl, by, office)),
     projects: projects.map((p) => ({ id: p.projectId!, label: p.projectName })), statuses: Object.entries(STATUS_LABEL).map(([key, label]) => ({ key, label })),
   };
 }
@@ -319,8 +331,8 @@ export async function officeList(f: { projectId?: string; status?: string }) {
 export async function toPriceCard(latest = 5) {
   const [count, ids] = await Promise.all([countWithStatus("TO_PRICE"), idsWithStatus("TO_PRICE", undefined, latest)]);
   const rows = ids.length ? await prisma.variationDocket.findMany({ where: { id: { in: ids } }, orderBy: { number: "desc" }, select: OFFICE_ROW }) : [];
-  const repl = await numbersOf(rows.map((r) => r.replacesId));
-  return { count, latest: rows.map((r) => officeRow(r, "TO_PRICE", repl, new Map())) };
+  const [repl, office] = await Promise.all([numbersOf(rows.map((r) => r.replacesId)), officeSentOf(rows.map((r) => r.id))]);
+  return { count, latest: rows.map((r) => officeRow(r, "TO_PRICE", repl, new Map(), office)) };
 }
 
 // One docket, for the printable page.
@@ -336,16 +348,17 @@ export async function officeDetail(id: string, who: Who): Promise<OfficeDetailDT
     },
   });
   if (!d) return null;
-  const [events, repl, by, draft, jobSays] = await Promise.all([
+  const [events, repl, by, draft, jobSays, remote] = await Promise.all([
     prisma.variationStatusEvent.findMany({ where: { docketId: id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
     numbersOf([d.replacesId]), correctionsOf([id]),
     prisma.variationDraft.findUnique({ where: { docketId: id }, select: { createdAt: true, resourceId: true, personName: true } }),
     jobNote(d.jobId),
+    remoteSign(id),
   ]);
   const status = currentStatus(events);
   const agent = isAgent(who);
   return {
-    ...officeRow(d, status, repl, by),
+    ...officeRow(d, status, repl, by, remote?.noLobosSignature ? new Set([d.id]) : new Set()),
     jobId: d.jobId, address: d.address, otherText: d.otherText, note: d.note, customerPosition: d.customerPosition,
     lobosName: d.lobosName, lobosPosition: d.lobosPosition, signedAt: d.signedAt.toISOString(), linkKind: d.linkKind,
     draftStartedAt: draft && startedEarlier(sydneyDay(draft.createdAt), sydneyDay(d.signedAt)) ? draft.createdAt.toISOString() : null,
@@ -358,6 +371,29 @@ export async function officeDetail(id: string, who: Who): Promise<OfficeDetailDT
     filesHidden: agent,
     history: events.map((e) => ({ status: e.status, label: STATUS_LABEL[e.status as Status] ?? e.status, from: STATUS_LABEL[e.fromStatus as Status] ?? e.fromStatus, note: e.note, by: e.byName, at: e.createdAt.toISOString() })),
     canSetStatus: mayReadVariations(who.role) && !agent,
+    remote,
+  };
+}
+
+// How a docket signed by the client on a "Send to client to sign" link was signed (16 Dec 2026): when the client signed,
+// who signed for Lobos (in the office or on site) and when, who sent it, whether the photos were shown. null = signed on
+// the phone as before.
+async function remoteSign(docketId: string): Promise<RemoteSignDTO | null> {
+  const i = await prisma.variationSignRequestItem.findUnique({
+    where: { docketId },
+    select: { signedAt: true, ip: true, draftId: true, request: { select: { createdKind: true, createdByName: true, createdAt: true, createdIp: true, lobosName: true, lobosPosition: true, includePhotos: true } } },
+  });
+  if (!i?.signedAt) return null;
+  const q = i.request;
+  // VSL-010: the supervisor the draft belongs to (its resourceId), else the name stored on the draft.
+  const draft = await prisma.variationDraft.findUnique({ where: { id: i.draftId }, select: { resourceId: true, personName: true } });
+  const person = draft?.resourceId ? await prisma.resource.findUnique({ where: { id: draft.resourceId }, select: { name: true } }) : null;
+  return {
+    clientSignedAt: i.signedAt.toISOString(), lobosSignedAt: q.createdAt.toISOString(), lobosWhere: q.createdKind === "OFFICE" ? "OFFICE" : "SITE",
+    lobosName: q.lobosName ?? q.createdByName, lobosPosition: q.lobosPosition, sentBy: q.createdByName, photosShown: q.includePhotos,
+    noLobosSignature: !q.lobosName,
+    supervisor: person?.name ?? draft?.personName ?? null,
+    sameIp: !!i.ip && !!q.createdIp && i.ip === q.createdIp, // VSL-005: information only, never blocks
   };
 }
 

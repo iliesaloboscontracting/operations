@@ -14,6 +14,7 @@ import { UNSAFE_TEXT } from "../unsafeText";
 import { linkLabel, stripMoney } from "../dailyLog/money";
 import { isOwner } from "../owner";
 import { assertNoMoney } from "../moneyGuard";
+import type { SignLinkStateDTO } from "./signLinkRules";
 import { LIMITS, LOADS, MONEY_REFUSED, TICKS, UNITS, clockMinutes, hasMoney, line, lines, parseDocketNo, r2, tickLabel, type LinkJobDTO } from "./rules";
 
 export const DRAFT_LIMITS = {
@@ -189,13 +190,15 @@ export function parseCursor(v: unknown): { at: Date; id: string } | null {
 
 // ---------- what a link gets back ----------
 
-export type DraftRowDTO = { id: string; version: number; project: string; day: string; night: boolean; savedAt: string; summary: string; startedBy: string | null };
+// signLink: the draft's latest "Send to client to sign" link (signLinkRules.ts) - WITH_CLIENT locks it. null = none.
+export type DraftRowDTO = { id: string; version: number; projectKey: string; project: string; day: string; night: boolean; savedAt: string; summary: string; startedBy: string | null; signLink: SignLinkStateDTO | null };
 export type DraftListDTO = { rows: DraftRowDTO[]; total: number; next: string | null };
 export type DraftSavedDTO = { id: string; version: number; savedAt: string };
 export type DraftOpenDTO = DraftSavedDTO & {
   job: LinkJobDTO; jobLocked: boolean; // locked: the job is outside the days a docket can be started for - it can't be switched
   startedBy: string | null; // another person's (a hand-over's) - else null
   startedAt: string; jobCancelled: boolean; content: DraftContent; // jobCancelled: it can still be signed and sent (VDR-007)
+  signLink: SignLinkStateDTO | null; // WITH_CLIENT: read only on the phone until the link is cancelled or answered
 };
 export const personLabel = (name: string) => linkLabel(name, "the stand-in");
 
@@ -211,10 +214,11 @@ const SYDNEY_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydne
 export const draftAge = (started: Date, now: Date) => Math.max(0, Math.round((Date.parse(SYDNEY_DAY.format(now)) - Date.parse(SYDNEY_DAY.format(started))) / 86_400_000));
 
 export type OfficeDraftRowDTO = {
-  id: string; project: string; day: string; night: boolean; supervisor: string; standIn: boolean; // standIn: started on a hand-over link
+  // version + projectKey: for "Send to client to sign" (one project a link); signLink: its latest link, null = none
+  id: string; version: number; projectKey: string; signLink: SignLinkStateDTO | null; project: string; day: string; night: boolean; supervisor: string; standIn: boolean; // standIn: started on a hand-over link
   savedBy: string; startedAt: string; savedAt: string; ageDays: number; summary: string;
 };
-export type OfficeDraftListDTO = { rows: OfficeDraftRowDTO[]; total: number; next: string | null };
+export type OfficeDraftListDTO = { rows: OfficeDraftRowDTO[]; total: number; next: string | null; signLinks: boolean; signer?: string }; // signLinks: "Send to client to sign" is on
 export type OfficeDraftDTO = OfficeDraftRowDTO & Omit<DraftContent, "v" | "photoIds" | "replaces" | "tasks"> & {
   job: LinkJobDTO; jobCancelled: boolean; photos: number; replaces: string | null; hours: number; tasks: (DraftTask & { hoursCalc: number | null; edited: boolean })[];
 };

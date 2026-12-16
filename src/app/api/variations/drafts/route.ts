@@ -9,5 +9,6 @@ import { draftReply } from "@/lib/variations/draftRoute";
 export const GET = withErrorHandling(async (req: NextRequest) => {
   const g = await guardUnsignedDrafts();
   if ("denied" in g) return g.denied;
-  return draftReply(await officeDraftList(req.nextUrl.searchParams.get("after")));
+  // signer: who signs for Lobos when this login sends a docket to the client (16 Dec 2026) - their own name.
+  return draftReply({ ...(await officeDraftList(req.nextUrl.searchParams.get("after"))), signer: g.user.name });
 });

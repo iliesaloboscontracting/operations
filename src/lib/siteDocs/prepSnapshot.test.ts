@@ -108,3 +108,27 @@ test("the SafeWork notification record (9 Dec 2026) makes a copy not clean; prep
     assert.equal(isClean(sensitiveRows(f)), true);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("16 Dec 2026: the client's and the Lobos signatures on a 'Send to client to sign' link are emptied too, and the address", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "prep-vsign-"));
+  try {
+    const f = path.join(dir, "copy.db");
+    makeDb(f, `create table "VariationSignRequest"(id text primary key, lobosPng blob, createdIp text);
+      create table "VariationSignRequestItem"(id text primary key, clientPng blob, ip text);
+      insert into "VariationSignRequest" values ('r1', X'89504E47', '198.51.100.7');
+      insert into "VariationSignRequestItem" values ('i1', X'89504E47', '203.0.113.9'), ('i2', null, null);`);
+    const s = sensitiveRows(f) as Record<string, number>;
+    assert.equal(s["VariationSignRequest.lobosPng"], 1);
+    assert.equal(s["VariationSignRequestItem.clientPng"], 1);
+    assert.equal(s["VariationSignRequestItem.ip"], 1, "VSL-006: the client's address counts");
+    assert.equal(s["VariationSignRequest.createdIp"], 1, "VSL-006: the sender's address counts");
+    assert.equal(isClean(s), false);
+    const done = prepCopy(f) as Record<string, number>;
+    assert.equal(done["VariationSignRequestItem clientPng emptied"], 1);
+    assert.equal(done["VariationSignRequest createdIp emptied"], 1);
+    assert.equal(done["VariationSignRequestItem ip emptied"], 1);
+    assert.equal(isClean(sensitiveRows(f)), true);
+    const db = new (process.getBuiltinModule("node:sqlite") as unknown as { DatabaseSync: new (f: string) => { prepare(s: string): { get(): { n: number } }; close(): void } }).DatabaseSync(f);
+    try { assert.equal(db.prepare(`select count(*) as n from "VariationSignRequestItem" where ip is not null`).get().n, 0); } finally { db.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

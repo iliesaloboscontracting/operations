@@ -18,6 +18,8 @@ import type { ResolvedLink } from "../siteLinks";
 import { docketNo } from "./rules";
 import { DRAFT_CHANGED, DRAFT_DISCARDED, DRAFT_GONE, DRAFT_JOB_FIXED, DRAFT_LIMITS, DRAFT_NOT_ALLOWED, DRAFT_PHOTO_GONE, FORM_KEY_USED, JOB_CANCELLED, backupsFor, cursorOf, docketSent, draftSent, draftSummary, formKeyOf, isDraftId, parseCursor, personLabel, readDraft, type DraftListDTO } from "./draftRules";
 import { linkLabel } from "../dailyLog/money";
+import { liveItemFor, signLinkStates } from "./signLinkLock";
+import { DRAFT_WITH_CLIENT, projectKeyOf } from "./signLinkRules";
 
 export type Draft = NonNullable<Awaited<ReturnType<typeof prisma.variationDraft.findFirst>>>;
 // conflict: someone changed it since this phone opened it. sent: it's already a docket (its number). newKey: this form's mark
@@ -103,6 +105,8 @@ export async function draftToChange(link: ResolvedLink, id: unknown, seen: { ver
   const formKey = formKeyOf(seen.formKey);
   const mine = draft.version === seen.version || (formKey !== null && draft.savedKey === formKey);
   if (draft.status !== "OPEN" || !mine) return closedReason(draft);
+  // With the client on a live link (Ilies, 16 Dec 2026): not saved, discarded or sent the normal way until it comes back.
+  if (await liveItemFor(draft.id, now)) return { error: DRAFT_WITH_CLIENT, status: 409 };
   return { draft };
 }
 
@@ -150,14 +154,16 @@ export async function draftList(link: ResolvedLink, before: unknown = null, now 
     prisma.variationDraft.findMany({
       where: c ? { AND: [mine, { OR: [{ savedAt: { lt: c.at } }, { savedAt: c.at, id: { lt: c.id } }] }] } : mine,
       orderBy: [{ savedAt: "desc" }, { id: "desc" }], take: DRAFT_LIMITS.page + 1,
-      select: { id: true, version: true, projectName: true, day: true, night: true, savedAt: true, content: true, resourceId: true, personName: true },
+      select: { id: true, version: true, jobId: true, projectId: true, projectName: true, day: true, night: true, savedAt: true, content: true, resourceId: true, personName: true },
     }),
   ]);
   const page = rows.slice(0, DRAFT_LIMITS.page);
+  const links = await signLinkStates(page.map((r) => r.id), now);
   return {
     rows: page.map((r) => ({
-      id: r.id, version: r.version, project: linkLabel(r.projectName, "Job"), day: r.day, night: r.night, savedAt: r.savedAt.toISOString(),
+      id: r.id, version: r.version, projectKey: projectKeyOf({ id: r.jobId, projectId: r.projectId }), project: linkLabel(r.projectName, "Job"), day: r.day, night: r.night, savedAt: r.savedAt.toISOString(),
       summary: draftSummary(readDraft(r.content)), startedBy: r.resourceId === link.person.id ? null : personLabel(r.personName),
+      signLink: links.get(r.id) ?? null,
     })),
     total, next: rows.length > page.length ? cursorOf(page[page.length - 1]) : null,
   };

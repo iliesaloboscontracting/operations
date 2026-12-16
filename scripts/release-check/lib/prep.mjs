@@ -8,6 +8,13 @@ const SIG_TABLES = ["SwmsSignature", "SiteDocSignature", "IncidentSignature"];
 // + IncidentRegulatorEvent (9 Dec 2026): the SafeWork notification record (who notified, reference, inspector).
 // + IncidentClassEvent (IL-001, 9 Dec 2026): class changes after Send, with why.
 const INCIDENT_CHILDREN = ["IncidentSignOff", "IncidentSignRequest", "IncidentFile", "IncidentRegulatorEvent", "IncidentClassEvent"];
+// "Send to client to sign" (16 Dec 2026): the Lobos signature on each link and the client's signature on each docket of it
+// (+ the client's address, kept per answer).
+const VSIGN_PNGS = [["VariationSignRequest", "lobosPng"], ["VariationSignRequestItem", "clientPng"]];
+// VSL-006 (Ilies approved 16 Dec 2026): the internet addresses kept with a link - the client's (item ip) and the sender's
+// (createdIp) - count as sensitive and are emptied too.
+const VSIGN_IPS = [["VariationSignRequestItem", "ip"], ["VariationSignRequest", "createdIp"]];
+const hasCol = (db, t, c) => has(db, t) && db.prepare(`select count(*) as n from pragma_table_info('${t}') where name = ?`).get(c).n > 0;
 const has = (db, t) => !!db.prepare("select name from sqlite_master where type='table' and name = ?").get(t);
 const count = (db, sql) => Number(db.prepare(sql).get().n);
 
@@ -24,6 +31,8 @@ export function sensitiveRows(file) {
     // IS-001 (Ilies approved 8 Dec 2026): the report PDFs and the signing links / sign-offs kept with an incident.
     for (const t of INCIDENT_CHILDREN) out[t] = has(db, t) ? count(db, `select count(*) as n from "${t}"`) : 0;
     for (const t of SIG_TABLES) out[t] = has(db, t) ? count(db, `select count(*) as n from "${t}" where length("png") > 0`) : 0;
+    for (const [t, c] of VSIGN_PNGS) out[`${t}.${c}`] = has(db, t) ? count(db, `select count(*) as n from "${t}" where length("${c}") > 0`) : 0;
+    for (const [t, c] of VSIGN_IPS) out[`${t}.${c}`] = hasCol(db, t, c) ? count(db, `select count(*) as n from "${t}" where "${c}" is not null`) : 0;
     return out;
   } finally { db.close(); }
 }
@@ -41,6 +50,8 @@ export function prepCopy(file) {
     db.exec("BEGIN");
     for (const t of [...INCIDENT_CHILDREN, "IncidentEvent", "IncidentSignature", "IncidentReport"]) if (has(db, t)) done[`${t} deleted`] = Number(db.prepare(`delete from "${t}"`).run().changes);
     for (const t of [...SIG_TABLES, "VariationSignature"]) if (has(db, t)) done[`${t} png emptied`] = Number(db.prepare(`update "${t}" set "png" = X'' where length("png") > 0`).run().changes);
+    for (const [t, c] of VSIGN_PNGS) if (has(db, t)) done[`${t} ${c} emptied`] = Number(db.prepare(`update "${t}" set "${c}" = X'' where length("${c}") > 0`).run().changes);
+    for (const [t, c] of VSIGN_IPS) if (hasCol(db, t, c)) done[`${t} ${c} emptied`] = Number(db.prepare(`update "${t}" set "${c}" = null where "${c}" is not null`).run().changes);
     db.exec("COMMIT");
     db.exec("VACUUM");
   } catch (e) {

@@ -16,6 +16,7 @@ import { pushPublicKey, pushToSiteLinks, siteLinkDevices } from "../push";
 import { variationsOn } from "./rules";
 import { REMIND_AFTER_MS, draftRemindersOn, inReminderHours, reminderAlert } from "./draftRules";
 import { draftWhere } from "./draftAccess";
+import { liveItemFor } from "./signLinkLock";
 
 const g = globalThis as unknown as { __variationReminderAt?: number; __variationReminderBusy?: boolean };
 const EVERY_MS = 5 * 60_000;
@@ -63,6 +64,9 @@ export async function remindUnsignedDrafts(now = new Date(), force = false): Pro
 
     const claimed = new Set<string>();
     for (const d of found.values()) {
+      // VSL-008 (Ilies approved 16 Dec 2026): a draft that is with the client on a live link isn't the supervisor's to finish -
+      // no reminder (and not marked, so it's reminded later if the link is cancelled or runs out).
+      if (await liveItemFor(d.id, now)) continue;
       const r = await prisma.variationDraft.updateMany({ where: { id: d.id, status: "OPEN", version: d.version, remindedAt: null }, data: { remindedAt: now } });
       if (r.count === 1) claimed.add(d.id);
     }
