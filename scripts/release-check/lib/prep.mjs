@@ -8,6 +8,9 @@ const SIG_TABLES = ["SwmsSignature", "SiteDocSignature", "IncidentSignature"];
 // + IncidentRegulatorEvent (9 Dec 2026): the SafeWork notification record (who notified, reference, inspector).
 // + IncidentClassEvent (IL-001, 9 Dec 2026): class changes after Send, with why.
 const INCIDENT_CHILDREN = ["IncidentSignOff", "IncidentSignRequest", "IncidentFile", "IncidentRegulatorEvent", "IncidentClassEvent"];
+// "Send to client to sign" (16 Dec 2026): the Lobos signature on each link and the client's signature on each docket of it
+// (+ the client's address, kept per answer).
+const VSIGN_PNGS = [["VariationSignRequest", "lobosPng"], ["VariationSignRequestItem", "clientPng"]];
 const has = (db, t) => !!db.prepare("select name from sqlite_master where type='table' and name = ?").get(t);
 const count = (db, sql) => Number(db.prepare(sql).get().n);
 
@@ -24,6 +27,7 @@ export function sensitiveRows(file) {
     // IS-001 (Ilies approved 8 Dec 2026): the report PDFs and the signing links / sign-offs kept with an incident.
     for (const t of INCIDENT_CHILDREN) out[t] = has(db, t) ? count(db, `select count(*) as n from "${t}"`) : 0;
     for (const t of SIG_TABLES) out[t] = has(db, t) ? count(db, `select count(*) as n from "${t}" where length("png") > 0`) : 0;
+    for (const [t, c] of VSIGN_PNGS) out[`${t}.${c}`] = has(db, t) ? count(db, `select count(*) as n from "${t}" where length("${c}") > 0`) : 0;
     return out;
   } finally { db.close(); }
 }
@@ -41,6 +45,8 @@ export function prepCopy(file) {
     db.exec("BEGIN");
     for (const t of [...INCIDENT_CHILDREN, "IncidentEvent", "IncidentSignature", "IncidentReport"]) if (has(db, t)) done[`${t} deleted`] = Number(db.prepare(`delete from "${t}"`).run().changes);
     for (const t of [...SIG_TABLES, "VariationSignature"]) if (has(db, t)) done[`${t} png emptied`] = Number(db.prepare(`update "${t}" set "png" = X'' where length("png") > 0`).run().changes);
+    for (const [t, c] of VSIGN_PNGS) if (has(db, t)) done[`${t} ${c} emptied`] = Number(db.prepare(`update "${t}" set "${c}" = X'' where length("${c}") > 0`).run().changes);
+    if (has(db, "VariationSignRequestItem")) db.prepare(`update "VariationSignRequestItem" set "ip" = null where "ip" is not null`).run();
     db.exec("COMMIT");
     db.exec("VACUUM");
   } catch (e) {

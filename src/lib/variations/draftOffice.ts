@@ -11,6 +11,8 @@ import { docketNo, r2, taskHours } from "./rules";
 import { cursorOf, draftAge, draftSummary, isDraftId, parseCursor, readDraft, type OfficeDraftDTO, type OfficeDraftListDTO, type OfficeDraftRowDTO } from "./draftRules";
 import { closedReason, draftJob, type Draft, type DraftFail } from "./draftAccess";
 import { linkJob } from "./store";
+import { signLinkStates } from "./signLinkLock";
+import { projectKeyOf, signLinksOn, type SignLinkStateDTO } from "./signLinkRules";
 
 export const OFFICE_DRAFT_PAGE = 20;
 const OPEN: Prisma.VariationDraftWhereInput = { status: "OPEN" };
@@ -18,9 +20,9 @@ const who = (name: string) => linkLabel(name, "the supervisor");
 
 export const unsignedDrafts = () => prisma.variationDraft.count({ where: OPEN });
 
-type RowFrom = Pick<Draft, "id" | "projectName" | "day" | "night" | "personName" | "linkKind" | "savedBy" | "savedAt" | "createdAt" | "content">;
-const row = (d: RowFrom, now: Date): OfficeDraftRowDTO => ({
-  id: d.id, project: linkLabel(d.projectName, "Job"), day: d.day, night: d.night, supervisor: who(d.personName), standIn: d.linkKind === "HANDOVER",
+type RowFrom = Pick<Draft, "id" | "version" | "jobId" | "projectId" | "projectName" | "day" | "night" | "personName" | "linkKind" | "savedBy" | "savedAt" | "createdAt" | "content">;
+const row = (d: RowFrom, now: Date, signLink: SignLinkStateDTO | null): OfficeDraftRowDTO => ({
+  id: d.id, version: d.version, projectKey: projectKeyOf({ id: d.jobId, projectId: d.projectId }), signLink, project: linkLabel(d.projectName, "Job"), day: d.day, night: d.night, supervisor: who(d.personName), standIn: d.linkKind === "HANDOVER",
   savedBy: who(d.savedBy), startedAt: d.createdAt.toISOString(), savedAt: d.savedAt.toISOString(), ageDays: draftAge(d.createdAt, now), summary: draftSummary(readDraft(d.content)),
 });
 
@@ -32,12 +34,13 @@ export async function officeDraftList(after: unknown = null, now = new Date()): 
     prisma.variationDraft.findMany({
       where: c ? { AND: [OPEN, { OR: [{ createdAt: { gt: c.at } }, { createdAt: c.at, id: { gt: c.id } }] }] } : OPEN,
       orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: OFFICE_DRAFT_PAGE + 1,
-      select: { id: true, projectName: true, day: true, night: true, personName: true, linkKind: true, savedBy: true, savedAt: true, createdAt: true, content: true },
+      select: { id: true, version: true, jobId: true, projectId: true, projectName: true, day: true, night: true, personName: true, linkKind: true, savedBy: true, savedAt: true, createdAt: true, content: true },
     }),
   ]);
   const page = rows.slice(0, OFFICE_DRAFT_PAGE);
   const last = page[page.length - 1];
-  return { rows: page.map((r) => row(r, now)), total, next: rows.length > page.length ? cursorOf({ savedAt: last.createdAt, id: last.id }) : null };
+  const links = await signLinkStates(page.map((r) => r.id), now);
+  return { rows: page.map((r) => row(r, now, links.get(r.id) ?? null)), total, next: rows.length > page.length ? cursorOf({ savedAt: last.createdAt, id: last.id }) : null, signLinks: signLinksOn() };
 }
 
 // One draft's words and hours. Sent or discarded since the list was loaded -> says so (409).
@@ -46,10 +49,10 @@ export async function officeDraft(id: unknown, now = new Date()): Promise<{ draf
   if (!d) return { error: DRAFT_GONE_OFFICE, status: 404 };
   if (d.status !== "OPEN") return closedReason(d);
   const { photoIds, replaces, v: _v, tasks, ...words } = readDraft(d.content);
-  const job = await draftJob(d);
+  const [job, links] = await Promise.all([draftJob(d), signLinkStates([d.id], now)]);
   return {
     draft: {
-      ...row(d, now), job: linkJob(job), jobCancelled: !!job.cancelled, ...words, photos: photoIds.length, replaces: replaces === null ? null : docketNo(replaces),
+      ...row(d, now, links.get(d.id) ?? null), job: linkJob(job), jobCancelled: !!job.cancelled, ...words, photos: photoIds.length, replaces: replaces === null ? null : docketNo(replaces),
       tasks: tasks.map((t) => { const hoursCalc = taskHours(t); return { ...t, hours: t.hours ?? hoursCalc, hoursCalc, edited: t.hours !== null && t.hours !== hoursCalc }; }),
       hours: r2(tasks.reduce((a, t) => a + (t.hours ?? taskHours(t) ?? 0), 0)),
     },

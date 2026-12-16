@@ -8,6 +8,7 @@ import VariationDrafts from "./VariationDrafts";
 import { serverErrorMessage } from "@/lib/apiFetch";
 import { mediaIdOf, mediaRef } from "@/lib/media/rules";
 import { JOB_CANCELLED, tidyHidden, type DraftOpenDTO } from "@/lib/variations/draftRules";
+import { DRAFT_WITH_CLIENT } from "@/lib/variations/signLinkRules";
 import { ASK_CHANGE, signedMark } from "@/lib/variations/signedMark";
 import { LIMITS, LOADS, MATERIAL_SUGGESTIONS, TICKS, UNITS, docketNo, hoursText, itemQty, spanHours, taskHours, tickLabel, type LinkDocketDTO, type LinkViewDTO } from "@/lib/variations/rules";
 
@@ -169,7 +170,8 @@ export default function VariationDocketScreen({ api, onHome }: { api: string; on
         <button className={secondary} onClick={refresh}>Couldn&apos;t load your drafts - tap to try again</button>
       ) : stale ? (
         <div className="py-6 text-center text-gray-500"><Loader2 className="mx-auto animate-spin" /></div>
-      ) : <VariationDrafts key={loaded} api={api} first={view.drafts} opening={opening} onOpen={openDraft} onDiscarded={() => { setDone("Draft discarded."); refresh(); }} />}
+      ) : <VariationDrafts key={loaded} api={api} first={view.drafts} opening={opening} onOpen={openDraft} onDiscarded={() => { setDone("Draft discarded."); refresh(); }}
+        signLinks={view.signLinks} signer={view.lobosName} onChanged={refresh} />}
       <section>
         <h2 className={h2}>Sent from this link</h2>
         {view.sent.length === 0 ? <p className="text-sm text-gray-500">None in the last week.</p> : (
@@ -283,7 +285,9 @@ function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onS
   const sameJob = useMemo(() => view.sent.filter((d) => job && d.project === job.projectName), [view.sent, job]);
 
   // What still stops Send - in the order the screen asks for it.
-  const missing = view.sentToday >= view.perDay ? `That's ${view.perDay} dockets sent today - save a draft, or call the office.`
+  // With the client on a "Send to client to sign" link (16 Dec 2026): read only here until the link is cancelled or answered.
+  const withClient = draft?.signLink?.state === "WITH_CLIENT";
+  const missing = withClient ? DRAFT_WITH_CLIENT : view.sentToday >= view.perDay ? `That's ${view.perDay} dockets sent today - save a draft, or call the office.`
     : !job ? "Pick the job."
     : !ticks.length ? "Tick what the docket is for."
     : ticks.includes("OTHER") && otherText.trim().length < 2 ? "Say what \"Other\" is."
@@ -346,6 +350,7 @@ function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onS
           : <>Client not here? Save a draft and get it signed later.</>}
       </p>
 
+      {withClient && <p className="rounded-xl bg-sky-900/30 px-4 py-3 text-sm text-sky-200" data-testid="vsign-locked">{DRAFT_WITH_CLIENT}.</p>}
       <section className={card}>
         <h2 className={h2}>1. The job</h2>
         {draft?.jobCancelled && <p className="mb-2 text-sm text-amber-300">{JOB_CANCELLED} You can still get this signed and send it.</p>}
@@ -553,7 +558,7 @@ function DocketForm({ api, view, open, problem, onCancel, onReopen, onSaved, onS
       )}
       <div className="sticky bottom-0 -mx-4 border-t border-edge bg-panel/95 px-4 pb-4 pt-3 backdrop-blur">
         <div className="grid grid-cols-[2fr_3fr] gap-2">
-          <button className={`${secondary} whitespace-nowrap !px-2`} disabled={!job || uploading || busy} onClick={saveDraft}>
+          <button className={`${secondary} whitespace-nowrap !px-2`} disabled={!job || uploading || busy || withClient} onClick={saveDraft}>
             {doing === "save" ? <Loader2 size={20} className="animate-spin" /> : <Save size={20} />} {doing === "save" ? "Saving…" : "Save draft"}
           </button>
           <button className={`${primary} whitespace-nowrap !px-2`} disabled={!!missing || busy} onClick={send}>

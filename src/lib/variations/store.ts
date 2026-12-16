@@ -25,6 +25,7 @@ import { formKeyOf, startedEarlier } from "./draftRules";
 import { closedReason, draftForSend, draftList, draftPhotoProblem, jobForDraft, jobNote, sentWithKey } from "./draftAccess";
 import { SIGNED_CHANGED, signedMark } from "./signedMark";
 import { serial } from "./serial";
+import { signLinksOn, type RemoteSignDTO } from "./signLinkRules";
 import { IDENTICAL_SIGNATURES, identicalSignatures, parseSignature } from "./signature";
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
@@ -118,6 +119,7 @@ export async function linkView(link: ResolvedLink, now = new Date()): Promise<Li
     media: mediaOn() ? { on: true, kinds: ["PHOTO"], photoMaxBytes: MEDIA_LIMITS.photoMaxBytes } : { on: false },
     limits: { tasks: LIMITS.tasks, items: LIMITS.items, photos: LIMITS.photos },
     itemMode: variationItemMode(),
+    signLinks: signLinksOn(),
   };
 }
 
@@ -336,11 +338,12 @@ export async function officeDetail(id: string, who: Who): Promise<OfficeDetailDT
     },
   });
   if (!d) return null;
-  const [events, repl, by, draft, jobSays] = await Promise.all([
+  const [events, repl, by, draft, jobSays, remote] = await Promise.all([
     prisma.variationStatusEvent.findMany({ where: { docketId: id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
     numbersOf([d.replacesId]), correctionsOf([id]),
     prisma.variationDraft.findUnique({ where: { docketId: id }, select: { createdAt: true, resourceId: true, personName: true } }),
     jobNote(d.jobId),
+    remoteSign(id),
   ]);
   const status = currentStatus(events);
   const agent = isAgent(who);
@@ -358,6 +361,23 @@ export async function officeDetail(id: string, who: Who): Promise<OfficeDetailDT
     filesHidden: agent,
     history: events.map((e) => ({ status: e.status, label: STATUS_LABEL[e.status as Status] ?? e.status, from: STATUS_LABEL[e.fromStatus as Status] ?? e.fromStatus, note: e.note, by: e.byName, at: e.createdAt.toISOString() })),
     canSetStatus: mayReadVariations(who.role) && !agent,
+    remote,
+  };
+}
+
+// How a docket signed by the client on a "Send to client to sign" link was signed (16 Dec 2026): when the client signed,
+// who signed for Lobos (in the office or on site) and when, who sent it, whether the photos were shown. null = signed on
+// the phone as before.
+async function remoteSign(docketId: string): Promise<RemoteSignDTO | null> {
+  const i = await prisma.variationSignRequestItem.findUnique({
+    where: { docketId },
+    select: { signedAt: true, request: { select: { createdKind: true, createdByName: true, createdAt: true, lobosName: true, lobosPosition: true, includePhotos: true } } },
+  });
+  if (!i?.signedAt) return null;
+  const q = i.request;
+  return {
+    clientSignedAt: i.signedAt.toISOString(), lobosSignedAt: q.createdAt.toISOString(), lobosWhere: q.createdKind === "OFFICE" ? "OFFICE" : "SITE",
+    lobosName: q.lobosName, lobosPosition: q.lobosPosition, sentBy: q.createdByName, photosShown: q.includePhotos,
   };
 }
 
