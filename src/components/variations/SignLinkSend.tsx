@@ -7,8 +7,10 @@ import { serverErrorMessage } from "@/lib/apiFetch";
 import type { SentLinkDTO, SignLinkStateDTO } from "@/lib/variations/signLinkRules";
 
 // "Send to client to sign" (Ilies, 16 Dec 2026): the panel that makes the link - on a supervisor's phone and in the office
-// ("myself or alex" sign for Lobos). Whoever sends signs for Lobos first; the client gets the address by whatever the sender
-// shares it with (the system sends no email or SMS). Shared by the phone (VariationDrafts) and the office (UnsignedDrafts).
+// (the owner or Alex). On the phone the supervisor signs for Lobos first; from the office there is no Lobos signature (Ilies,
+// 16 Dec 2026: "no signature require from office") - the docket says "Sent from the office by <name>". The client gets the
+// address by whatever the sender shares it with (the system sends no email or SMS). Shared by the phone (VariationDrafts)
+// and the office (UnsignedDrafts).
 const primary = "flex w-full items-center justify-center gap-2 rounded-xl bg-brand-600 px-4 py-3 text-base font-semibold text-white disabled:opacity-50";
 const secondary = "flex w-full items-center justify-center gap-2 rounded-xl border border-edge bg-panel px-4 py-3 text-base font-semibold text-gray-200 disabled:opacity-50";
 const input = "mt-1 w-full rounded-xl border border-edge bg-panel2 px-3 py-2 text-base text-gray-100";
@@ -31,7 +33,9 @@ export function SignLinkSend({ endpoint, picks, signer, office, defaultPosition,
     setBusy(true); setError(null);
     const r = await fetch(endpoint, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ drafts: picks.map((p) => ({ id: p.id, version: p.version })), includePhotos: photos, lobosPosition: position, lobosSignature: sig }),
+      body: JSON.stringify(office
+        ? { drafts: picks.map((p) => ({ id: p.id, version: p.version })), includePhotos: photos }
+        : { drafts: picks.map((p) => ({ id: p.id, version: p.version })), includePhotos: photos, lobosPosition: position, lobosSignature: sig }),
     }).catch(() => null);
     setBusy(false);
     if (!r) return setError("No signal - nothing was sent. Try again.");
@@ -66,7 +70,7 @@ export function SignLinkSend({ endpoint, picks, signer, office, defaultPosition,
       </div>
     );
   }
-  const missing = !picks.length ? "Tick the dockets to send." : position.trim().length < 2 ? "Your position." : !sig ? "Sign for Lobos." : null;
+  const missing = !picks.length ? "Tick the dockets to send." : office ? null : position.trim().length < 2 ? "Your position." : !sig ? "Sign for Lobos." : null;
   return (
     <div className="space-y-3 rounded-2xl border border-brand-500/40 bg-panel p-4">
       <div className="flex items-start justify-between gap-2">
@@ -74,20 +78,22 @@ export function SignLinkSend({ endpoint, picks, signer, office, defaultPosition,
         <button type="button" aria-label="Close" className="p-1 text-gray-400" onClick={onClose}><X size={18} /></button>
       </div>
       <ul className="list-disc space-y-0.5 pl-5 text-sm text-gray-300">{picks.map((p) => <li key={p.id}>{p.label}</li>)}</ul>
-      <p className="text-sm text-gray-400">You sign for Lobos now. The client opens the link, reads each docket and signs it (or says they don&apos;t agree). Each signed docket gets its number straight away. While it&apos;s with the client, the draft can&apos;t be changed.</p>
+      <p className="text-sm text-gray-400">{office ? "No Lobos signature from the office - the docket says it was sent from the office by you." : "You sign for Lobos now."} The client opens the link, reads each docket and signs it (or says they don&apos;t agree). Each signed docket gets its number straight away. While it&apos;s with the client, the draft can&apos;t be changed.</p>
       <div>
-        <label className="block text-sm text-gray-300">Signed for Lobos by</label>
+        <label className="block text-sm text-gray-300">{office ? "Sent from the office by" : "Signed for Lobos by"}</label>
         <div className="mt-1 rounded-xl border border-edge bg-panel2 px-3 py-2 text-base text-gray-200">{signer}</div>
       </div>
-      <div>
-        <label className="block text-sm text-gray-300">Your position</label>
-        <input className={input} maxLength={80} value={position} onChange={(e) => setPosition(e.target.value)} placeholder={office ? "e.g. Operations Manager" : "e.g. Site supervisor"} />
-      </div>
+      {!office && (
+        <div>
+          <label className="block text-sm text-gray-300">Your position</label>
+          <input className={input} maxLength={80} value={position} onChange={(e) => setPosition(e.target.value)} placeholder="e.g. Site supervisor" />
+        </div>
+      )}
       <button type="button" onClick={() => setPhotos(!photos)} aria-pressed={photos} className="flex w-full items-start gap-3 text-left text-sm text-gray-200">
         <span className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded border ${photos ? "border-brand-400 bg-brand-500 text-white" : "border-gray-500"}`}>{photos && <Check size={16} />}</span>
         Include photos (the client sees the docket&apos;s photos)
       </button>
-      <SignaturePad label="Your signature (Lobos)" onChange={setSig} />
+      {!office && <SignaturePad label="Your signature (Lobos)" onChange={setSig} />}
       {error && <div className="rounded-xl bg-red-900/30 px-4 py-3 text-sm text-red-300">{error}</div>}
       <button type="button" className={primary} disabled={!!missing || busy} onClick={send}>{busy ? <Loader2 size={20} className="animate-spin" /> : <Link2 size={20} />} {busy ? "Making the link…" : "Make the link"}</button>
       <p className={`text-center text-xs ${missing ? "text-amber-300" : "text-gray-500"}`}>{missing ?? "The system doesn't email or text it - you send it."}</p>

@@ -3257,11 +3257,14 @@ model VariationSignRequest {
   createdByName    String
   createdLinkId    String? // LINK: the site link it was sent from
   createdLinkKind  String? // LINK: SUPERVISOR | HANDOVER
-  lobosName        String // who signed for Lobos
+  createdIp        String? // VSL-005: the sender's cf-connecting-ip when the link was made (information only)
+  // Who signed for Lobos (a phone send). An office send has no Lobos signature (Ilies, 16 Dec 2026: "no signature require
+  // from office") - these are null and the office user is createdById / createdByName.
+  lobosName        String?
   lobosPosition    String?
-  lobosPng         Bytes // the Lobos signature (checked PNG) - one for every docket on the link
-  lobosBytes       Int
-  lobosSha256      String
+  lobosPng         Bytes? // the Lobos signature (checked PNG) - one for every docket on the link
+  lobosBytes       Int?
+  lobosSha256      String?
   includePhotos    Boolean                    @default(false)
   createdAt        DateTime                   @default(now())
   expiresAt        DateTime

@@ -35,6 +35,25 @@ export default function ClientSignPage({ params: paramsP }: { params: Promise<{ 
   }, [api]);
   useEffect(() => { void load(); }, [load]);
 
+  // VSL-009 (Ilies approved 16 Dec 2026): a photo's address holds a 10-minute ticket. Fresh ones are fetched when the page
+  // comes back into view (tab / app switched back, phone unlocked) and every 8 minutes while it's open - without moving
+  // the client off the docket they're on or touching what they've typed.
+  const hasPhotos = !!page?.dockets.some((d) => d.photos.length > 0);
+  const renew = useCallback(async () => {
+    const r = await fetch(api, { cache: "no-store" }).catch(() => null);
+    if (!r?.ok) return;
+    const j = await r.json().catch(() => null);
+    if (j?.page) setPage(j.page);
+  }, [api]);
+  useEffect(() => {
+    if (!hasPhotos) return;
+    const seen = () => { if (document.visibilityState === "visible") void renew(); };
+    document.addEventListener("visibilitychange", seen);
+    window.addEventListener("focus", seen);
+    const t = window.setInterval(() => { if (document.visibilityState === "visible") void renew(); }, 8 * 60_000);
+    return () => { document.removeEventListener("visibilitychange", seen); window.removeEventListener("focus", seen); window.clearInterval(t); };
+  }, [hasPhotos, renew]);
+
   if (loadError) return <Shell><div className={card}><p className="text-base text-gray-200">{loadError}</p></div></Shell>;
   if (!page) return <Shell><p className="text-sm text-gray-400">Loading…</p></Shell>;
   if (page.state !== "OPEN") return <Shell><div className={card}><p className="text-base text-gray-200">{page.message}</p></div></Shell>;

@@ -24,6 +24,9 @@ const nextConfig = {
           { key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=(self)" },
         ],
       },
+      // VSL-009 (Ilies approved 16 Dec 2026): the client's "Send to client to sign" page and its API are never indexed.
+      { source: "/site/vsign/:path*", headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" }] },
+      { source: "/api/site/vsign/:path*", headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" }] },
     ];
   },
 };

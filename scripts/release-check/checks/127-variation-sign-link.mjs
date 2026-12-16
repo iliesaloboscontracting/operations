@@ -1,6 +1,7 @@
 // "Send to client to sign" (Ilies, 16 Dec 2026: "i need a way to send variation dockets to clients to sign ... they sign and the
 // links closes"; "i want the ability to send to client from the office as well. myself and alex"; a "Don't agree" button;
-// photos "an option"; and the same day: when the office sends, "myself or alex" sign for Lobos - no counter-sign path).
+// photos "an option"; no counter-sign path; then the same day "no signature require from office" - an office send has no
+// Lobos signature; and VSL-001..VSL-010, Ilies "Approve all").
 //   (1) A supervisor's link sends two of its OPEN drafts of one project, signing for Lobos: 201 with a /site/vsign/<43> address
 //       (only its sha256 kept), 7 days; refused with nothing made: drafts of two projects, an unfinished draft, a stale
 //       version, no Lobos signature, a driver / poster / switched-off link, another supervisor's draft.
@@ -13,17 +14,20 @@
 //       VariationDocketForm vsign-<item>, the office docket page's remote record; signing it again 409.
 //   (5) "Don't agree" on the other: 200, its draft OPEN again (saves), and with nothing waiting the link closes - the page
 //       then shows only its state and every write 409.
-//   (6) The office: the owner and the COORDINATOR send (with their own Lobos signature - the signer is the login's name, kept
-//       as OFFICE); MANAGER, ADMIN, the Building Agent, VIEWER, DIRECTOR 403, no login 401; the client signs -> the docket
-//       says it was signed for Lobos in the office; the unsigned list shows each draft's link and the signer.
+//   (6) The office: the owner and the COORDINATOR send - no pad, no position, no Lobos signature (anything sent for them is
+//       ignored), kept as OFFICE with the login's name and the sender's address (createdIp); MANAGER, ADMIN, the Building
+//       Agent, VIEWER, DIRECTOR 403, no login 401; the client signs -> the docket has the CUSTOMER signature only, no LOBOS
+//       row, and says "Sent from the office by <name> - no Lobos signature"; the unsigned list shows the link and the sender.
 //   (7) Cancel: a reason needed; another supervisor 404; the owner cancels; the page shows CANCELLED only, writes 409, the
-//       draft unlocked; a second cancel 409.
+//       draft unlocked; a second cancel 409; MANAGER, ADMIN, DIRECTOR and the Building Agent 403 on the office cancel.
 //   (8) Expired: a link past its 7 days shows EXPIRED only, writes 409, the draft unlocked.
 //   (9) Caps: 30 links a sender a Sydney day (the 31st 429), the client's page 60 reads a minute a link (429), a sign body
 //       over 400 KB 413.
 //  (10) In a tsx child (stub push host, throwaway VAPID keys - nothing leaves the machine): "Don't agree" alerts the
 //       supervisor link that may finish the draft, the owner and the coordinator - "Client didn't agree to a variation
-//       docket - <project>", never the reason; the kill switches VARIATION_SIGN_LINKS=off and VARIATION_DOCKETS=off -> 503.
+//       docket - <project>", never the reason; the kill switches VARIATION_SIGN_LINKS=off and VARIATION_DOCKETS=off -> 503;
+//       VSL-003: with the links switched off a draft that is on a live link saves (not locked), and once they're back on the
+//       client's sign on the old link is 409.
 //  (11) No dollar figure in any link or client reply; no outbound call.
 // WRITES on the test copy: made-up people, two projects with a job today each, links, drafts, sign links and dockets (kept -
 // append-only), one media row, test push devices. Links revoked and people switched off at the end.
@@ -201,18 +205,19 @@ export default {
 
       // ---- (6) the office ----
       const B3 = await dRow(B.id);
-      const sendO = (who, drafts, x = {}) => c.req("POST", "/api/variations/sign-links", who, { drafts, includePhotos: false, lobosPosition: "Project Coordinator", lobosSignature: CHROME_PNG, ...x });
+      // "no signature require from office" (Ilies, 16 Dec 2026): no pad, no position.
+      const sendO = (who, drafts, x = {}) => c.req("POST", "/api/variations/sign-links", who, { drafts, includePhotos: false, ...x });
       t.status(await sendO(null, pick(B3)), 401, "office send: no login");
       for (const k of OFFICE_NO) t.status(await sendO(k, pick(B3)), 403, `office send: ${k}`);
       t.status((await c.req("GET", "/api/variations/sign-links", "OWNER")).status, 405, "no list here (POST only)");
-      t.status(await sendO("COORDINATOR", pick(B3), { lobosSignature: "" }), 400, "office send: the coordinator must sign for Lobos");
-      const os1 = await sendO("COORDINATOR", pick(B3));
+      t.status(await sendO("COORDINATOR", []), 400, "office send: nothing ticked");
+      const os1 = await sendO("COORDINATOR", pick(B3), { lobosPosition: "Ignored", lobosSignature: CHROME_PNG });
       const osb = await os1.json().catch(() => null);
-      t.status(os1.status, 201, "the coordinator sends a draft to the client, signing for Lobos in the office");
+      t.status(os1.status, 201, "the coordinator sends a draft to the client from the office - no pad needed");
       const sec2 = secretOf(osb?.url);
       const q2 = await db.variationSignRequest.findFirst({ where: { tokenHash: createHash("sha256").update(sec2).digest("hex") } });
       const coName = (await db.user.findUnique({ where: { id: c.users.COORDINATOR.id }, select: { name: true } }))?.name;
-      t.ok(q2?.createdKind === "OFFICE" && q2.createdById === c.users.COORDINATOR.id && q2.lobosName === coName && q2.lobosPosition === "Project Coordinator", "kept as an office send - the coordinator's own name and position");
+      t.ok(q2?.createdKind === "OFFICE" && q2.createdById === c.users.COORDINATOR.id && q2.createdByName === coName && q2.lobosName === null && q2.lobosPosition === null && q2.lobosPng === null && q2.lobosSha256 === null, "kept as an office send - the coordinator's name, no Lobos signature or position (what was sent for them ignored)");
       const ul = await c.json("/api/variations/drafts", "COORDINATOR");
       const ulRow = (await c.json(`/api/variations/drafts/${B.id}`, "COORDINATOR")).body?.draft; // other checks' drafts may fill the first page
       t.ok(ulRow?.signLink?.state === "WITH_CLIENT" && ulRow.signLink.fromOffice === true && ul.body?.signer === coName && ul.body?.signLinks === true, "the unsigned list: With client, sent from the office; the signer is the login", JSON.stringify(ulRow?.signLink));
@@ -222,9 +227,14 @@ export default {
       const it2 = await db.variationSignRequestItem.findFirst({ where: { requestId: q2?.id ?? "-" } });
       const od2 = await c.json(`/api/variations/${it2?.docketId}`, "OWNER");
       const rem2 = od2.body?.docket?.remote ?? od2.body?.remote;
-      t.ok(rem2?.lobosWhere === "OFFICE" && rem2.lobosName === coName && rem2.sentBy === coName, "the docket says Lobos signed in the office, by whom", JSON.stringify(rem2));
-      const dk2 = await db.variationDocket.findUnique({ where: { id: it2?.docketId ?? "-" } });
-      t.ok(dk2?.resourceId === S.id && dk2.lobosName === coName && (await dRow(B.id))?.status === "SENT", "the docket stays under the supervisor; signed for Lobos by the coordinator; the draft SENT");
+      t.ok(rem2?.lobosWhere === "OFFICE" && rem2.noLobosSignature === true && rem2.sentBy === coName, "the docket says it was sent from the office by whom, no Lobos signature", JSON.stringify(rem2));
+      t.ok(od2.body?.docket?.signatures?.customer === true && od2.body?.docket?.signatures?.lobos === false, "the office page: the client's signature only", JSON.stringify(od2.body?.docket?.signatures));
+      t.ok(/^Sent from the office by .+ - no Lobos signature$/.test((await c.json("/api/variations", "OWNER")).body?.rows?.find((r) => r.id === it2?.docketId)?.supervisor ?? ""), "the Variations list: Sent from the office by <name> - no Lobos signature");
+      const dk2 = await db.variationDocket.findUnique({ where: { id: it2?.docketId ?? "-" }, include: { signatures: true } });
+      t.ok(dk2?.resourceId === S.id && dk2.lobosName === coName && dk2.lobosPosition === null && (await dRow(B.id))?.status === "SENT", "the docket stays under the supervisor; the office person is its Lobos name; the draft SENT");
+      t.ok(dk2?.signatures.length === 1 && dk2.signatures[0].role === "CUSTOMER", "one signature - the client's; no LOBOS row", JSON.stringify(dk2?.signatures.map((x) => x.role)));
+      t.status((await c.req("GET", `/api/variations/${dk2?.id}/signature/lobos`, "OWNER")).status, 404, "no Lobos signature image to serve");
+      t.status((await c.req("GET", `/api/variations/${dk2?.id}/signature/customer`, "OWNER")).status, 200, "the client's signature image");
 
       // ---- (7) cancel ----
       const C1 = await dRow(C.id);
@@ -234,7 +244,7 @@ export default {
       t.status(s3.status, 201, "a link for the other project's draft");
       t.status((await call("POST", L.sup, `/variation/sign-links/${q3?.id}/cancel`, { reason: "x" })).status, 400, "cancel: a reason needed");
       t.status((await call("POST", L.sup2, `/variation/sign-links/${q3?.id}/cancel`, { reason: "not mine" })).status, 404, "cancel: another supervisor");
-      t.status((await c.req("POST", `/api/variations/sign-links/${q3?.id}/cancel`, "MANAGER", { reason: "Needs a change" })).status, 403, "cancel: a Manager in the office");
+      for (const k of ["MANAGER", "ADMIN", "DIRECTOR", "OPS_AI"]) t.status((await c.req("POST", `/api/variations/sign-links/${q3?.id}/cancel`, k, { reason: "Needs a change" })).status, 403, `cancel in the office: ${k}`);
       t.status((await c.req("POST", `/api/variations/sign-links/${q3?.id}/cancel`, "OWNER", { reason: "Needs a change" })).status, 200, "the owner cancels it");
       t.status((await c.req("POST", `/api/variations/sign-links/${q3?.id}/cancel`, "OWNER", { reason: "Needs a change" })).status, 409, "a second cancel");
       const gx = (await client("GET", sec3)).body?.page;
@@ -266,6 +276,13 @@ export default {
       t.ok(capped.status === 429 && /30 links/.test(capped.body?.error ?? ""), "the 31st link of a sender's day 429", `${capped.status}`);
 
       // ---- (10) the decline alert + kill switches (tsx child, stub push host) ----
+      // VSL-003: C on a fresh live link - the child switches the links off, saves C (not locked), then signs on the old link (409).
+      const C5 = await dRow(C.id);
+      const s5 = await sendL(L.sup, pick(C5));
+      const sec5 = secretOf(s5.body?.url);
+      t.status(s5.status, 201, "VSL-003: a fresh link for C");
+      const c5Locked = await call("POST", L.sup, `/variation/drafts/${C.id}`, { ...full(JQ.id), version: (await dRow(C.id)).version });
+      t.status(c5Locked.status, 409, "VSL-003: with the links on, C is locked");
       const tsxCli = path.join(c.p.appDir, "node_modules", "tsx", "dist", "cli.mjs");
       const guard = path.join(c.p.appDir, "scripts", "release-check", "lib", "outbound-guard.cjs");
       const fileUrl = (rel) => "file:///" + path.join(c.p.appDir, ...rel.split("/")).split(path.sep).join("/").replace(/\[/g, "%5B").replace(/\]/g, "%5D");
@@ -294,7 +311,16 @@ export default {
           `const off1 = await m.clientPage(${JSON.stringify(sec3)}); const off2 = await m.clientAct(${JSON.stringify(sec3)}, {}, null);`,
           `const n1 = seen.length; const quiet = await m.alertDeclined(${JSON.stringify(C.id)}, "x"); const n2 = seen.length;`,
           `process.env.VARIATION_SIGN_LINKS = ""; process.env.VARIATION_DOCKETS = "off"; const off3 = await m.clientPage(${JSON.stringify(sec3)});`,
-          `console.log("RESULT " + JSON.stringify({ a, off1, off2, off3, n1, n2, quiet, seen })); process.exit(0);`,
+          `process.env.VARIATION_DOCKETS = ""; process.env.VARIATION_SIGN_LINKS = "off";`,
+          `const st = await import(${JSON.stringify(fileUrl("src/lib/variations/store.ts"))}); const dr = await import(${JSON.stringify(fileUrl("src/lib/variations/drafts.ts"))});`,
+          `const lk = await st.resolveVariationLink(${JSON.stringify(L.sup.secret)}); const pr = await import(${JSON.stringify(fileUrl("src/lib/prisma.ts"))});`,
+          `const ver = (await pr.prisma.variationDraft.findUnique({ where: { id: ${JSON.stringify(C.id)} } })).version;`,
+          `const offSave = lk ? await dr.saveDraft(lk, ${JSON.stringify(C.id)}, { ...${JSON.stringify(full(JQ.id, { note: "Saved while links were off" }))}, version: ver }) : { error: "no link" };`,
+          `process.env.VARIATION_SIGN_LINKS = "";`,
+          `const pg5 = await m.clientPage(${JSON.stringify(sec5)}); const mk5 = pg5?.page?.dockets?.[0]?.mark ?? "";`,
+          `const onSign = await m.clientAct(${JSON.stringify(sec5)}, { action: "SIGN", n: 1, mark: mk5, name: "Late Signer", position: "PM", ack: true, signature: ${JSON.stringify(PNG)} }, null);`,
+          `const offSaveOk = !!offSave && !("error" in offSave);`,
+          `console.log("RESULT " + JSON.stringify({ a, off1, off2, off3, n1, n2, quiet, seen, offSaveOk, offSaveErr: offSave?.error ?? null, onSign: { status: onSign?.status ?? 200, error: onSign?.error ?? null } })); process.exit(0);`,
         ].join("\n"));
         let out = "";
         try { out = execFileSync(process.execPath, [tsxCli, script], { cwd: c.p.appDir, env: { ...process.env, ...(c.childEnv ?? {}), NODE_OPTIONS: `--require ${JSON.stringify(guard)}`, RELEASE_CHECK_NET_LOG: c.p.netLog }, encoding: "utf8", timeout: 120_000 }); }
@@ -310,6 +336,10 @@ export default {
         t.ok(payload?.body === `Client didn't agree to a variation docket - ${P.name}` && !JSON.stringify(payload).includes("Hours are wrong") && noMoney(JSON.stringify(payload)), "its words - the project, never the reason, no money", JSON.stringify(payload));
         t.ok(res?.off1?.status === 503 && res?.off2?.status === 503 && res?.n2 === res?.n1, "VARIATION_SIGN_LINKS=off: 503, no alert");
         t.ok(res?.off3?.status === 503, "VARIATION_DOCKETS=off: 503 too");
+        t.ok(res?.offSaveOk === true, "VSL-003: with VARIATION_SIGN_LINKS=off, a draft on a live link saves (not locked)", String(res?.offSaveErr));
+        t.ok(res?.onSign?.status === 409, "VSL-003: links back on - the client's sign on the old link is 409", JSON.stringify(res?.onSign));
+        const c6 = await dRow(C.id);
+        t.ok(c6?.status === "OPEN" && !(await db.variationSignRequestItem.findFirst({ where: { draftId: C.id, signedAt: { not: null } } })), "VSL-003: no docket made, the draft still OPEN");
       } else t.block("no tsx in the candidate's node_modules - the alert and the kill switch couldn't be run");
 
       // ---- (11) ----

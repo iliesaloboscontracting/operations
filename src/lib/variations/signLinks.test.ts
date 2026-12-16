@@ -9,7 +9,7 @@ import path from "node:path";
 import { linkSafe } from "./rules";
 import { parseDraft, type DraftContent } from "./draftRules";
 import {
-  DRAFT_WITH_CLIENT, ONE_PROJECT, SIGN_LINK_LIMITS, allDone, buildSnapshot, clientDocket, closedPage, declinedAlert, isLive, itemState,
+  CLIENT_DECLARATION, DRAFT_WITH_CLIENT, ONE_PROJECT, SIGN_LINK_LIMITS, allDone, buildSnapshot, clientDocket, closedPage, declinedAlert, isLive, itemState,
   linkExpiry, parseCancel, parseClient, parseSend, projectKeyOf, readSnapshot, requestState, signLinksOn, snapshotJson, type Snapshot, type SnapshotJob,
 } from "./signLinkRules";
 
@@ -84,7 +84,15 @@ test("what a sender sends", () => {
   assert.ok("error" in parseSend({ ...good, lobosPosition: "x" }));
   assert.ok("error" in parseSend({ ...good, lobosPosition: "Boss $500" }));
   assert.ok("error" in parseSend({ ...good, lobosPosition: "Ma​nager" }), "hidden characters refused");
-  assert.ok("error" in parseSend({ ...good, lobosSignature: "" }), "an office send needs a Lobos signature");
+  assert.ok("error" in parseSend({ ...good, lobosSignature: "" }), "a phone send still needs a Lobos signature");
+  assert.ok("error" in parseSend({ drafts: good.drafts, includePhotos: false }), "a phone send without a signature or position is refused");
+  // An office send has no Lobos signature or position (Ilies, 16 Dec 2026: "no signature require from office").
+  const off = parseSend({ drafts: good.drafts, includePhotos: true }, true);
+  assert.ok(!("error" in off), "an office send without a pad is fine");
+  if (!("error" in off)) { assert.equal(off.lobosSignature, null); assert.equal(off.lobosPosition, null); }
+  const offExtra = parseSend(good, true);
+  assert.ok(!("error" in offExtra) && offExtra.lobosSignature === null && offExtra.lobosPosition === null, "anything sent for them from the office is ignored");
+  assert.ok("error" in parseSend({ drafts: [], includePhotos: true }, true));
   assert.ok("error" in parseSend({ ...good, drafts: Array.from({ length: SIGN_LINK_LIMITS.draftsPerLink + 1 }, (_, i) => ({ id: `draftdraft${String(i).padStart(2, "0")}`, version: 1 })) }));
   const dup = parseSend({ ...good, drafts: [good.drafts[0], good.drafts[0]] });
   assert.ok(!("error" in dup) && dup.drafts.length === 1);
@@ -155,8 +163,10 @@ test("the store: conditional writes, nothing deleted, the docket made the same w
   assert.match(s, /serial\(/);
   assert.match(s, /formKey: `vsign-\$\{item\.id\}`/, "VariationDocketForm idempotency");
   assert.match(s, /void alertSigned\(made\.id\)/, "the usual signed alert");
-  assert.match(s, /role: "CUSTOMER"[\s\S]*role: "LOBOS"/, "both signatures on every docket");
-  assert.match(s, /client\.sha256 === q\.lobosSha256/, "the two signatures can't be identical");
+  assert.match(s, /role: "CUSTOMER"[\s\S]*role: "LOBOS"/, "both signatures on a phone-sent docket");
+  assert.match(s, /\.\.\.\(lobos\.lobosPng && lobos\.lobosBytes != null && lobos\.lobosSha256 \? \[\{ role: "LOBOS"/, "an office send: the client's signature only, no LOBOS row");
+  assert.match(s, /q\.lobosSha256 && client\.sha256 === q\.lobosSha256/, "the two signatures can't be identical - where there is a Lobos one");
+  assert.match(s, /if \(sender\.kind === "LINK"\) \{\s*const parsed = parseSignature/, "only the phone signs for Lobos");
   assert.ok(!/waiting for the supervisor|countersign|counter-sign/i.test(s), "no counter-sign path (Ilies, 16 Dec 2026)");
   // No outbound connection, no email or SMS.
   assert.ok(!/fetch\(|nodemailer|twilio|sendMail|smtp/i.test(s));
@@ -178,4 +188,102 @@ test("the routes: POST only for the office, no-login client page under /site and
   assert.match(client, /signBodyBytes/);
   assert.ok(client.indexOf("isVSignSecret(secret)", client.indexOf("export const POST")) < client.indexOf("cappedBody("), "the link's shape before the body");
   for (const f of walk(path.join(process.cwd(), "src/app/api/site/vsign"))) assert.ok(!/export const (PUT|PATCH|DELETE)/.test(readFileSync(f, "utf8")), f);
+});
+
+test("VSL-001: the address is checked first, the link only once it's found; the map is capped (source)", () => {
+  const r = src("src/app/api/site/vsign/[secret]/route.ts");
+  for (const m of ["GET", "POST"]) {
+    const at = r.indexOf(`export const ${m}`);
+    assert.ok(r.indexOf("ipTooFast(", at) > at && r.indexOf("ipTooFast(", at) < r.indexOf(m === "GET" ? "clientPage(" : "clientAct(", at), m);
+  }
+  assert.match(r, /clientPage\(secret, new Date\(\), \(id\) => linkTooFast\("read", id\)\)/);
+  assert.match(r, /clientAct\(secret, read\.b, ipOf\(req\), new Date\(\), \(id\) => linkTooFast\("write", id\)\)/);
+  const s = src("src/lib/variations/signLinks.ts");
+  for (const f of ["clientPage", "clientAct"]) {
+    const at = s.indexOf(`export async function ${f}(`);
+    const found = s.indexOf("requestFor(", at);
+    assert.ok(found > at && s.indexOf("tooFast?.(", at) > found, `${f}: the link's count only after requestFor finds it`);
+  }
+  const route = src("src/lib/variations/signLinkRoute.ts");
+  assert.match(route, /MAX_KEYS = 10_000/);
+  assert.ok(!/clientTooFast/.test(route + r));
+});
+
+test("VSL-002: no secret from a vsign / sign address is logged", async () => {
+  const { logPath } = await import("../apiHandler");
+  const secret = "S3cretS3cretS3cretS3cretS3cretS3cretS3cretAB";
+  assert.equal(logPath(`/api/site/vsign/${secret}`), "/api/site/vsign/[secret]");
+  assert.equal(logPath(`/api/site/vsign/photo/${secret}`), "/api/site/vsign/photo/[ticket]");
+  assert.equal(logPath(`/api/site/sign/${secret}`), "/api/site/sign/[secret]");
+  assert.equal(logPath(`/api/site/${secret}/variation`), "/api/site/[link]/variation");
+  assert.equal(logPath(`/api/site/in/${secret}`), "/api/site/in/[code]");
+  // A route that throws: the log line never carries the secret.
+  const { withErrorHandling } = await import("../apiHandler");
+  const lines: string[] = [];
+  const was = console.error;
+  console.error = (...a: unknown[]) => { lines.push(a.map(String).join(" ")); };
+  try {
+    const h = withErrorHandling(async () => { throw new Error("boom"); });
+    const req = { method: "POST", nextUrl: { pathname: `/api/site/vsign/${secret}` } } as unknown as Parameters<typeof h>[0];
+    const res = await h(req, {} as never);
+    assert.equal(res.status, 500);
+  } finally { console.error = was; }
+  assert.ok(lines.length > 0 && lines.every((l) => !l.includes(secret)), lines.join("\n"));
+});
+
+test("VSL-003 / VSL-004 / VSL-008: switched off = not locked; a stray tidy and the reminder skip a draft with the client (source)", () => {
+  const lock = src("src/lib/variations/signLinkLock.ts");
+  assert.match(lock, /requestId: string \} \| null> \{\s*if \(!signLinksOn\(\)\) return null;/);
+  assert.match(lock, /if \(on\) out\.set\(r\.draftId, \{ \.\.\.base, state: "WITH_CLIENT"/);
+  assert.match(src("src/lib/variations/store.ts"), /if \(stray && !\(await liveItemFor\(stray\.id, now, tx\)\)\)/);
+  const rem = src("src/lib/variations/draftReminder.ts");
+  assert.ok(rem.indexOf("if (await liveItemFor(d.id, now)) continue;") > 0 && rem.indexOf("if (await liveItemFor(d.id, now)) continue;") < rem.indexOf("remindedAt: now"));
+});
+
+test("VSL-006: the client's words name the internet address", () => {
+  assert.match(CLIENT_DECLARATION, /my name, my signature and the internet address I signed from/);
+});
+
+test("VSL-007: links are made only with the https photos address (loopback http for tests); never the request's host", async () => {
+  const { vsignBase, vsignUrl } = await import("./signLinkRoute");
+  assert.equal(vsignBase({ SITE_BASE_URL: "https://photos.lobostools.com.mx" }), "https://photos.lobostools.com.mx");
+  assert.equal(vsignBase({ SITE_BASE_URL: "https://photos.lobostools.com.mx/" }), "https://photos.lobostools.com.mx");
+  assert.equal(vsignBase({}), null);
+  assert.equal(vsignBase({ SITE_BASE_URL: "" }), null);
+  assert.equal(vsignBase({ SITE_BASE_URL: "http://photos.lobostools.com.mx" }), null, "plain http refused");
+  assert.equal(vsignBase({ SITE_BASE_URL: "http://127.0.0.1:3011" }), "http://127.0.0.1:3011", "loopback for the release check");
+  assert.equal(vsignBase({ SITE_BASE_URL: "https://u:p@photos.lobostools.com.mx" }), null);
+  assert.equal(vsignBase({ SITE_BASE_URL: "not a url" }), null);
+  assert.equal(vsignUrl("https://photos.lobostools.com.mx", "abc"), "https://photos.lobostools.com.mx/site/vsign/abc");
+  for (const f of ["src/app/api/variations/sign-links/route.ts", "src/app/api/site/[token]/variation/sign-links/route.ts"]) {
+    const r = src(f);
+    assert.match(r, /if \(!base\) return draftReply\(\{ error: SIGN_LINKS_NOT_SET_UP \}, 503\)/, f);
+    assert.ok(!/req\.(nextUrl|url|headers\.get\("host"\))/.test(r.replace(/req\.headers\.get\("cf-connecting-ip"\)/g, "")), f);
+  }
+});
+
+test("VSL-009: noindex on the client's page and its API", () => {
+  const cfg = src("next.config.js");
+  assert.match(cfg, /source: "\/site\/vsign\/:path\*", headers: \[\{ key: "X-Robots-Tag", value: "noindex/);
+  assert.match(cfg, /source: "\/api\/site\/vsign\/:path\*", headers: \[\{ key: "X-Robots-Tag", value: "noindex/);
+  assert.match(src("src/app/site/vsign/[secret]/layout.tsx"), /robots: \{ index: false, follow: false/);
+  assert.match(src("src/app/site/vsign/[secret]/page.tsx"), /visibilitychange/, "photo tickets renewed when the page comes back");
+});
+
+test("VSL-005 / VSL-010 and the office send: what the docket page shows (source)", () => {
+  const st = src("src/lib/variations/store.ts");
+  assert.match(st, /sameIp: !!i\.ip && !!q\.createdIp && i\.ip === q\.createdIp/);
+  assert.match(st, /supervisor: person\?\.name \?\? draft\?\.personName \?\? null/);
+  assert.match(st, /noLobosSignature: !q\.lobosName/);
+  const page = src("src/app/variations/[id]/page.tsx");
+  assert.match(page, /Signed from the same internet address that made the link\./);
+  assert.match(page, /Supervisor on site: \{d\.remote\.supervisor\}/);
+  assert.match(page, /Sent from the office by \{d\.remote\.sentBy\} on \{when\(d\.remote\.lobosSignedAt\)\} - no Lobos signature\./);
+  assert.match(page, /d\.remote\?\.noLobosSignature\s*\? <OfficeSent/);
+  const send = src("src/lib/variations/signLinks.ts");
+  assert.match(send, /createdIp: sender\.ip/);
+  assert.match(send, /parseSend\(body, sender\.kind === "OFFICE"\)/);
+  // The office panel sends no pad and no position.
+  const ui = src("src/components/variations/SignLinkSend.tsx");
+  assert.match(ui, /\{!office && <SignaturePad/);
 });

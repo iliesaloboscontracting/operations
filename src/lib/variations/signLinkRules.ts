@@ -48,7 +48,7 @@ export const ALREADY_ON_LINK = "is already with the client on another link - can
 export const SENDER_DAY_FULL = "That's 30 links today - call the office.";
 export const LINK_NOT_VALID = "This link isn't valid. Ask Lobos Contracting for a new one.";
 export const LINK_GONE = "This link has already been used, cancelled or has run out. Ask Lobos Contracting for a new one.";
-export const CLIENT_DECLARATION = "I have read this docket. Lobos Contracting keeps this docket, my name and my signature as the record of this work.";
+export const CLIENT_DECLARATION = "I have read this docket. Lobos Contracting keeps this docket, my name, my signature and the internet address I signed from as the record of this work.";
 export const CLIENT_TOO_FAST = "Too many tries - wait a minute and try again.";
 
 // ---------- what goes on the link ----------
@@ -117,10 +117,12 @@ export const stateWords: Record<Exclude<RequestState, "OPEN">, string> = {
 // ---------- what people send ----------
 
 const ID = /^[a-z0-9]{10,40}$/;
-export type SendInput = { drafts: { id: string; version: number }[]; includePhotos: boolean; lobosPosition: string; lobosSignature: string };
-// A send from the phone or the office: which drafts (and the version the sender looked at), photos or not, who signs for
-// Lobos (the position - the name is the sender's own) and the Lobos signature (checked by ./signature.ts).
-export function parseSend(b: Record<string, unknown>): SendInput | { error: string } {
+export type SendInput = { drafts: { id: string; version: number }[]; includePhotos: boolean; lobosPosition: string | null; lobosSignature: string | null };
+// A send from the phone or the office: which drafts (and the version the sender looked at), photos or not, and - from the
+// phone only - who signs for Lobos (the position - the name is the sender's own) and the Lobos signature (checked by
+// ./signature.ts). An office send has no Lobos signature or position (Ilies, 16 Dec 2026: "no signature require from
+// office"); anything sent for them is ignored.
+export function parseSend(b: Record<string, unknown>, office = false): SendInput | { error: string } {
   const raw = Array.isArray(b.drafts) ? b.drafts : [];
   if (!raw.length) return { error: "Tick the dockets to send." };
   if (raw.length > SIGN_LINK_LIMITS.draftsPerLink) return { error: `At most ${SIGN_LINK_LIMITS.draftsPerLink} dockets on one link.` };
@@ -132,6 +134,7 @@ export function parseSend(b: Record<string, unknown>): SendInput | { error: stri
     drafts.push({ id: d.id, version: d.version });
   }
   if (typeof b.includePhotos !== "boolean") return { error: "Say whether the photos go on the link." };
+  if (office) return { drafts, includePhotos: b.includePhotos, lobosPosition: null, lobosSignature: null };
   const pos = typeof b.lobosPosition === "string" ? b.lobosPosition : "";
   if (UNSAFE_TEXT.test(pos)) return { error: "Your position has a hidden character in it - type it again." };
   const lobosPosition = line(pos, SIGN_LINK_LIMITS.position + 1);
@@ -254,5 +257,11 @@ export function clientDocket(s: Snapshot, n: number, state: ItemState, mark: str
 // The office's docket page: how it was signed when it came by link.
 export type RemoteSignDTO = {
   clientSignedAt: string; lobosSignedAt: string; lobosWhere: "SITE" | "OFFICE"; lobosName: string; lobosPosition: string | null;
+  // An office send: no Lobos signature - "Sent from the office by <sentBy> - no Lobos signature".
+  noLobosSignature: boolean;
   sentBy: string; photosShown: boolean;
+  // VSL-010: the supervisor the docket is under (the draft's person), apart from whoever signed for Lobos.
+  supervisor: string | null;
+  // VSL-005: the client signed from the same internet address that made the link - information only, never blocks.
+  sameIp: boolean;
 };
