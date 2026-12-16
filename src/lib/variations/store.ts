@@ -25,7 +25,7 @@ import { formKeyOf, startedEarlier } from "./draftRules";
 import { closedReason, draftForSend, draftList, draftPhotoProblem, jobForDraft, jobNote, sentWithKey } from "./draftAccess";
 import { SIGNED_CHANGED, signedMark } from "./signedMark";
 import { serial } from "./serial";
-import { signLinksOn, type RemoteSignDTO } from "./signLinkRules";
+import { isOfficeSend, signLinksOn, type RemoteSignDTO } from "./signLinkRules";
 import { liveItemFor } from "./signLinkLock";
 import { IDENTICAL_SIGNATURES, identicalSignatures, parseSignature } from "./signature";
 
@@ -289,13 +289,14 @@ async function correctionsOf(ids: string[]): Promise<Map<string, { id: string; n
 
 type Row = { id: string; number: number; day: string; projectId: string | null; projectName: string; jobNo: string | null; client: string | null; ticks: string; lobosName: string; customerName: string; createdAt: Date; replacesId: string | null; photoIds: string; tasks: { hours: number | null }[]; _count: { items: number } };
 // Dockets sent to the client from the office (no Lobos signature - Ilies, 16 Dec 2026: "no signature require from office").
+// VSL-011: by the link's kind (signLinkRules.ts isOfficeSend), never by an empty name.
 async function officeSentOf(ids: string[]): Promise<Set<string>> {
   if (!ids.length) return new Set();
-  const rows = await prisma.variationSignRequestItem.findMany({ where: { docketId: { in: ids }, request: { lobosName: null } }, select: { docketId: true } });
+  const rows = await prisma.variationSignRequestItem.findMany({ where: { docketId: { in: ids }, request: { createdKind: "OFFICE" } }, select: { docketId: true } });
   return new Set(rows.map((x) => x.docketId!));
 }
 export const officeSentWords = (name: string) => `Sent from the office by ${name} - no Lobos signature`;
-function officeRow(r: Row, status: Status, repl: Map<string, string>, by: Map<string, { id: string; number: string }[]>, office: Set<string> = new Set()): OfficeRowDTO {
+function officeRow(r: Row, status: Status, repl: Map<string, string>, by: Map<string, { id: string; number: string }[]>, office: Set<string>): OfficeRowDTO {
   const fixes = by.get(r.id) ?? [];
   return {
     id: r.id, number: docketNo(r.number), day: r.day, projectId: r.projectId ?? "", project: r.projectName, jobNo: r.jobNo, client: r.client,
@@ -391,7 +392,7 @@ async function remoteSign(docketId: string): Promise<RemoteSignDTO | null> {
   return {
     clientSignedAt: i.signedAt.toISOString(), lobosSignedAt: q.createdAt.toISOString(), lobosWhere: q.createdKind === "OFFICE" ? "OFFICE" : "SITE",
     lobosName: q.lobosName ?? q.createdByName, lobosPosition: q.lobosPosition, sentBy: q.createdByName, photosShown: q.includePhotos,
-    noLobosSignature: !q.lobosName,
+    noLobosSignature: isOfficeSend(q), // VSL-011
     supervisor: person?.name ?? draft?.personName ?? null,
     sameIp: !!i.ip && !!q.createdIp && i.ip === q.createdIp, // VSL-005: information only, never blocks
   };

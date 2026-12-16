@@ -25,6 +25,12 @@ import type { DraftContent } from "./draftRules";
 
 // Kill switch: VARIATION_SIGN_LINKS=off -> every sign-link route 503 and the buttons are hidden. Off too whenever
 // VARIATION_DOCKETS=off.
+// VSL-011 (Ilies approved 16 Dec 2026: "fix VSL-011"): THE one test of an office send (no Lobos signature) - the kind the link was
+// made as, never whether a name or signature happens to be empty (a supervisor with a blank name still signed for Lobos).
+export const isOfficeSend = (q: { createdKind: string }) => q.createdKind === "OFFICE";
+// The client page's Lobos line: who signed for Lobos before sending, or none for an office send.
+export const clientLobosLine = (q: { createdKind: string; lobosName: string | null; lobosPosition: string | null }) =>
+  isOfficeSend(q) ? null : { name: linkLabel(q.lobosName ?? "", "Lobos Contracting"), position: q.lobosPosition };
 export const signLinksOn = (env: Record<string, string | undefined> = process.env) =>
   variationsOn(env) && (env.VARIATION_SIGN_LINKS ?? "").trim().toLowerCase() !== "off";
 export const SIGN_LINKS_OFF = "Sending dockets to the client by link is switched off right now - get them signed on the phone, or call the office.";

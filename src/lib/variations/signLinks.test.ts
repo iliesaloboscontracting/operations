@@ -9,7 +9,7 @@ import path from "node:path";
 import { linkSafe } from "./rules";
 import { parseDraft, type DraftContent } from "./draftRules";
 import {
-  CLIENT_DECLARATION, DRAFT_WITH_CLIENT, ONE_PROJECT, SIGN_LINK_LIMITS, allDone, buildSnapshot, clientDocket, closedPage, declinedAlert, isLive, itemState,
+  CLIENT_DECLARATION, DRAFT_WITH_CLIENT, ONE_PROJECT, SIGN_LINK_LIMITS, allDone, buildSnapshot, clientDocket, clientLobosLine, closedPage, isOfficeSend, declinedAlert, isLive, itemState,
   linkExpiry, parseCancel, parseClient, parseSend, projectKeyOf, readSnapshot, requestState, signLinksOn, snapshotJson, type Snapshot, type SnapshotJob,
 } from "./signLinkRules";
 
@@ -274,7 +274,7 @@ test("VSL-005 / VSL-010 and the office send: what the docket page shows (source)
   const st = src("src/lib/variations/store.ts");
   assert.match(st, /sameIp: !!i\.ip && !!q\.createdIp && i\.ip === q\.createdIp/);
   assert.match(st, /supervisor: person\?\.name \?\? draft\?\.personName \?\? null/);
-  assert.match(st, /noLobosSignature: !q\.lobosName/);
+  assert.match(st, /noLobosSignature: isOfficeSend\(q\)/);
   const page = src("src/app/variations/[id]/page.tsx");
   assert.match(page, /Signed from the same internet address that made the link\./);
   assert.match(page, /Supervisor on site: \{d\.remote\.supervisor\}/);
@@ -286,4 +286,24 @@ test("VSL-005 / VSL-010 and the office send: what the docket page shows (source)
   // The office panel sends no pad and no position.
   const ui = src("src/components/variations/SignLinkSend.tsx");
   assert.match(ui, /\{!office && <SignaturePad/);
+});
+
+test("VSL-011: an office send is told by the link's kind only - a phone send whose supervisor has an empty name is still signed by Lobos", () => {
+  const phone = { createdKind: "LINK", lobosName: "", lobosPosition: "Site supervisor", lobosSha256: "b".repeat(64) };
+  assert.equal(isOfficeSend(phone), false);
+  assert.deepEqual(clientLobosLine(phone), { name: "Lobos Contracting", position: "Site supervisor" }, "the client page still shows a Lobos sign-off");
+  const office = { createdKind: "OFFICE", lobosName: null, lobosPosition: null, lobosSha256: null };
+  assert.equal(isOfficeSend(office), true);
+  assert.equal(clientLobosLine(office), null);
+  // The same one test everywhere: the docket page's record, the office list / card, the client page and the docket's position.
+  const st = src("src/lib/variations/store.ts");
+  assert.match(st, /request: \{ createdKind: "OFFICE" \}/);
+  assert.doesNotMatch(st, /lobosName: null \}/);
+  assert.doesNotMatch(st, /!q\.lobosName/);
+  assert.match(st, /officeRow\(r, "TO_PRICE", repl, new Map\(\), office\)/, "the coordinator's card passes the office set");
+  assert.match(st, /office: Set<string>\): OfficeRowDTO/, "no default - every caller says which dockets were office sends");
+  const send = src("src/lib/variations/signLinks.ts");
+  assert.match(send, /lobos: clientLobosLine\(q\)/);
+  assert.match(send, /lobosPosition: isOfficeSend\(q\) \? null : q\.lobosPosition/);
+  assert.doesNotMatch(send, /lobos: q\.lobosName \?/);
 });

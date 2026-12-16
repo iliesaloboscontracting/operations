@@ -37,7 +37,7 @@ import { alertSigned, dayStart } from "./store";
 import { liveItemFor } from "./signLinkLock";
 import {
   ALREADY_ON_LINK, CLIENT_DECLARATION, CLIENT_TOO_FAST, LINK_GONE, LINK_NOT_VALID, ONE_PROJECT, SENDER_DAY_FULL, SIGN_LINKS_OFF, SIGN_LINK_LIMITS,
-  buildSnapshot, clientDocket, closedPage, declinedAlert, itemState, linkExpiry, parseCancel, parseClient, parseSend, projectKeyOf,
+  buildSnapshot, clientDocket, clientLobosLine, isOfficeSend, closedPage, declinedAlert, itemState, linkExpiry, parseCancel, parseClient, parseSend, projectKeyOf,
   readSnapshot, requestState, signLinksOn, snapshotJson, type ClientPageDTO, type SentLinkDTO, type Snapshot,
 } from "./signLinkRules";
 
@@ -208,7 +208,7 @@ export async function clientPage(secret: unknown, now = new Date(), tooFast?: To
   return {
     page: {
       state: "OPEN", message: null, project: head.job.projectName, jobNo: head.job.jobNo, address: head.job.address, client: head.job.client,
-      lobos: q.lobosName ? { name: linkLabel(q.lobosName, "Lobos Contracting"), position: q.lobosPosition } : null, expiresAt: q.expiresAt.toISOString(),
+      lobos: clientLobosLine(q), expiresAt: q.expiresAt.toISOString(),
       declaration: CLIENT_DECLARATION, dockets,
     },
   };
@@ -277,7 +277,7 @@ export async function clientAct(secret: unknown, body: Record<string, unknown>, 
               projectName: snap.job.projectName.slice(0, 200), jobNo: snap.job.jobNo, address: snap.job.address, client: snap.job.client,
               ticks: JSON.stringify(snap.ticks), otherText: snap.otherText, note: snap.note, photoIds: JSON.stringify(snap.photoIds),
               // An office send: the office user is the Lobos person on the docket, with no Lobos signature.
-              customerName: a.name, customerPosition: a.position, lobosName: (q.lobosName ?? q.createdByName).slice(0, 80), lobosPosition: q.lobosName ? q.lobosPosition : null,
+              customerName: a.name, customerPosition: a.position, lobosName: (q.lobosName ?? q.createdByName).slice(0, 80), lobosPosition: isOfficeSend(q) ? null : q.lobosPosition,
               signedAt: now, replacesId: replaced?.id ?? null,
               siteLinkId: q.createdLinkId ?? draft.siteLinkId, linkKind: q.createdLinkKind ?? draft.linkKind,
               resourceId: q.createdKind === "LINK" ? q.createdById : draft.resourceId, createdAt: now,
