@@ -166,7 +166,12 @@ export default {
       const det = await go("GET", `/api/variations/${dk?.id}`, "COORDINATOR");
       const dd = det.body?.docket ?? det.body;
       t.ok(dd?.officePreparedBy === coName && dd.remote?.supervisor === null && dd.remote?.noLobosSignature === true && dd.draftStartedBy === null && dd.supervisor === `Prepared in the office by ${coName}`, "the docket page: Prepared in the office by <name>, no 'Supervisor on site', no Lobos signature", JSON.stringify({ p: dd?.officePreparedBy, s: dd?.remote?.supervisor }));
-      t.ok((await go("GET", "/api/variations", "MANAGER")).body?.rows?.find((r) => r.id === dk?.id)?.supervisor === `Prepared in the office by ${coName}`, "the Variations list: Prepared in the office by <name>");
+      // The whole list holds other checks' made-up projects (108 / 127 put "$" in their client names on purpose) - only this
+      // docket's own row is scanned for money.
+      const lr = await c.json("/api/variations", "MANAGER");
+      const mine = lr.body?.rows?.find((r) => r.id === dk?.id);
+      keep("GET /api/variations (this docket's row)", JSON.stringify(mine ?? null));
+      t.ok(mine?.supervisor === `Prepared in the office by ${coName}`, "the Variations list: Prepared in the office by <name>", mine?.supervisor);
 
       // ---- (6) the phone is unchanged; discard ----
       const phone = await link(L, "/variation", "POST", { ...content(JL.id), customerName: "Kim Builder", customerPosition: "PM", customerSignature: PNG, lobosPosition: "Site supervisor", lobosSignature: "", signedMark: "x" });
