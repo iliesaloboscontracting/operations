@@ -7,25 +7,25 @@
     "imported": "2026-12-01"
   },
   "sign-in": {
-    "seconds": 294.9,
-    "bytes": 6258610,
-    "sha256": "100564ee34570338645aae501c7b9590bff40cf9aa1e56270d950d819427c2ac",
+    "seconds": 302.3,
+    "bytes": 6050876,
+    "sha256": "e9a0e399138e9d3cdd00a58bc88337ab54fcddac193c1f0072e89bcc91a47108",
     "source": "sign-in.html",
-    "imported": "2026-12-01"
+    "imported": "2026-12-16"
   },
   "site-documents": {
-    "seconds": 375.2,
-    "bytes": 8007771,
-    "sha256": "b08d8f6876142c94955279a974c8277ca979b90fd67287d6a67b4d41e79530f3",
+    "seconds": 468.9,
+    "bytes": 8016851,
+    "sha256": "7df4ab00d7b3df6ad050d3e7c8ae270bebc4f9c37a1ec09aef491f796bc6910a",
     "source": "site-documents.html",
-    "imported": "2026-12-01"
+    "imported": "2026-12-16"
   },
   "variation-docket": {
-    "seconds": 295.2,
-    "bytes": 6383841,
-    "sha256": "470b3bc17740c1cff271bf0915028a2783dcae5f5cf7a1bbdf77395570cc4809",
+    "seconds": 368,
+    "bytes": 6708642,
+    "sha256": "7f8f5d7632b52729bf213562fedcd615f3e2d41e1399bdfb1c592e05d1349fa0",
     "source": "variation-docket.html",
-    "imported": "2026-12-01"
+    "imported": "2026-12-16"
   },
   "yard": {
     "seconds": 246.9,
